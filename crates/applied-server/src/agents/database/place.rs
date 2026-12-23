@@ -7,6 +7,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use applied_contracts::change::BrickFields;
 use applied_contracts::database::named_at;
 use applied_contracts::database_layout::TableSize;
 use applied_contracts::layout::LayoutBox;
@@ -38,14 +39,12 @@ type Set = (Option<usize>, Vec<At>);
 ///
 /// Args:    model: its blocks with their sizes; sizes: its tables' rows; region: the page's
 /// Returns: the names of the groups moved whole; every block has a place, every group's frame is
-///          around its tables
+///          around its tables and its types
 pub(super) fn place(model: &mut Model, sizes: &[TableSize], region: &Region) -> Vec<String> {
-    let groups: Vec<Vec<usize>> = model
-        .groups
-        .iter()
-        .map(|group| model.members(group))
+    let groups: Vec<Vec<At>> = (0..model.groups.len())
+        .map(|at| held_by(model, at))
         .collect();
-    let grouped: HashSet<usize> = groups.iter().flatten().copied().collect();
+    let grouped: HashSet<At> = groups.iter().flatten().copied().collect();
     let mut sets: Vec<Set> = Vec::new();
     let mut moved = Vec::new();
 
@@ -54,10 +53,8 @@ pub(super) fn place(model: &mut Model, sizes: &[TableSize], region: &Region) -> 
             continue;
         }
 
-        let (settled, fresh): (Vec<usize>, Vec<usize>) = members
-            .iter()
-            .partition(|table| model.tables[**table].placed);
-        let fresh: Vec<At> = fresh.into_iter().map(At::Table).collect();
+        let (settled, fresh): (Vec<At>, Vec<At>) =
+            members.iter().partition(|at| is_placed(model, **at));
 
         if settled.is_empty() {
             if !fresh.is_empty() || model.groups[at].id.is_none() {
@@ -67,9 +64,9 @@ pub(super) fn place(model: &mut Model, sizes: &[TableSize], region: &Region) -> 
             continue;
         }
 
-        // Its new tables under those it has, then its frame around them all
+        // What it has new under what it has, then its frame around them all
         if !fresh.is_empty() {
-            let held = around(settled.iter().map(|table| box_of(model, At::Table(*table))));
+            let held = around(settled.iter().map(|at| box_of(model, *at)));
             let corner = (held.x, held.y + held.height + GAP);
             lay_out(model, sizes, &[(None, fresh)], |_, _| corner);
         }
@@ -84,7 +81,7 @@ pub(super) fn place(model: &mut Model, sizes: &[TableSize], region: &Region) -> 
             .any(|other| overlap(&frame, other));
         let locked = members
             .iter()
-            .any(|table| model.tables[*table].brick.locked);
+            .any(|at| brick_of(model, *at).is_some_and(|brick| brick.locked));
 
         if covers && !locked {
             sets.push((None, vec![At::Whole(at)]));
@@ -92,16 +89,10 @@ pub(super) fn place(model: &mut Model, sizes: &[TableSize], region: &Region) -> 
         }
     }
 
-    let mut loose: Vec<At> = (0..model.tables.len())
-        .filter(|at| !grouped.contains(at) && !model.tables[*at].deleted)
-        .filter(|at| !model.tables[*at].placed)
-        .map(At::Table)
+    let loose: Vec<At> = blocks(model)
+        .into_iter()
+        .filter(|at| !grouped.contains(at) && !is_placed(model, *at))
         .collect();
-    loose.extend(
-        (0..model.types.len())
-            .filter(|at| !model.types[*at].deleted && !model.types[*at].placed)
-            .map(At::Type),
-    );
 
     if !loose.is_empty() {
         sets.push((None, loose));
@@ -130,10 +121,8 @@ pub(super) fn place_again(model: &mut Model, sizes: &[TableSize], region: &Regio
     let mut loose = Vec::new();
 
     for at in blocks(model) {
-        let brick = match at {
-            At::Table(at) => &model.tables[at].brick,
-            At::Type(at) => &model.types[at].brick,
-            At::Whole(_) | At::Free(_) => continue,
+        let Some(brick) = brick_of(model, at) else {
+            continue;
         };
 
         match model.group_of(brick) {
@@ -337,10 +326,10 @@ fn ties(model: &Model, sizes: &[TableSize], going: &[(At, usize)]) -> Vec<Tie> {
     for (i, (at, _)) in going.iter().enumerate() {
         index.insert(*at, i);
 
-        // The tables of a group moved whole are tied by it
+        // What a group moved whole holds is tied by it
         if let At::Whole(group) = at {
-            for table in model.members(&model.groups[*group]) {
-                index.insert(At::Table(table), i);
+            for own in held_by(model, *group) {
+                index.insert(own, i);
             }
         }
     }
@@ -381,7 +370,7 @@ fn ties(model: &Model, sizes: &[TableSize], going: &[(At, usize)]) -> Vec<Tie> {
 
         for column in &model.tables[table].def.columns {
             if let Some(one) = named_at(&column.kind, &names)
-                && let Some(&to) = index.get(&At::Type(one))
+                && let Some(&to) = index.get(&At::Type(one)).filter(|to| **to != from)
             {
                 ties.push(Tie {
                     from,
@@ -403,10 +392,9 @@ fn ties(model: &Model, sizes: &[TableSize], going: &[(At, usize)]) -> Vec<Tie> {
     ties
 }
 
-// A group's frame set around its tables; whether it changed. One the person drew larger than its
-// tables keeps its sides where they reach further
-fn framed(model: &mut Model, group: usize, members: &[usize]) -> bool {
-    let held = around(members.iter().map(|table| box_of(model, At::Table(*table))));
+// A group's frame set around what it holds; whether it changed. One the person drew larger keeps its sides where they reach further
+fn framed(model: &mut Model, group: usize, members: &[At]) -> bool {
+    let held = around(members.iter().map(|at| box_of(model, *at)));
     let mut wanted = LayoutBox {
         x: held.x - MARGIN,
         y: held.y - MARGIN,
@@ -438,14 +426,10 @@ fn holds(outer: &LayoutBox, inner: &LayoutBox) -> bool {
 }
 
 // The boxes a group's frame must not cover: the blocks placed that are not its own, the other frames
-fn others(model: &Model, group: usize, members: &[usize]) -> Vec<LayoutBox> {
+fn others(model: &Model, group: usize, members: &[At]) -> Vec<LayoutBox> {
     let mut boxes: Vec<LayoutBox> = blocks(model)
         .into_iter()
-        .filter(|at| match at {
-            At::Table(table) => model.tables[*table].placed && !members.contains(table),
-            At::Type(list) => model.types[*list].placed,
-            At::Whole(_) | At::Free(_) => false,
-        })
+        .filter(|at| is_placed(model, *at) && !members.contains(at))
         .map(|at| box_of(model, at))
         .collect();
     boxes.extend(
@@ -469,6 +453,31 @@ fn blocks(model: &Model) -> Vec<At> {
         .map(At::Type);
 
     tables.chain(enums).collect()
+}
+
+// What a group holds, its tables then its enums and named types
+fn held_by(model: &Model, group: usize) -> Vec<At> {
+    let tables = model.members(group).into_iter().map(At::Table);
+    let types = model.type_members(group).into_iter().map(At::Type);
+
+    tables.chain(types).collect()
+}
+
+// The brick of a table or of a type, none for what is no block
+fn brick_of(model: &Model, at: At) -> Option<&BrickFields> {
+    match at {
+        At::Table(at) => Some(&model.tables[at].brick),
+        At::Type(at) => Some(&model.types[at].brick),
+        At::Whole(_) | At::Free(_) => None,
+    }
+}
+
+fn is_placed(model: &Model, at: At) -> bool {
+    match at {
+        At::Table(at) => model.tables[at].placed,
+        At::Type(at) => model.types[at].placed,
+        At::Whole(_) | At::Free(_) => false,
+    }
 }
 
 fn box_of(model: &Model, at: At) -> LayoutBox {
@@ -507,7 +516,7 @@ fn frame_box(model: &Model, at: usize) -> LayoutBox {
     }
 }
 
-// A block at its place; a group moved whole with its tables, as they were among themselves
+// A block at its place; a group moved whole with all it holds, as they were among themselves
 fn put(model: &mut Model, at: At, x: f64, y: f64) {
     match at {
         At::Table(at) => {
@@ -521,13 +530,17 @@ fn put(model: &mut Model, at: At, x: f64, y: f64) {
             item.placed = true;
         }
         At::Whole(group) => {
-            let members = model.members(&model.groups[group]);
+            let members = held_by(model, group);
             let frame = &mut model.groups[group].brick;
             let (dx, dy) = (x - frame.x, y + TITLE - frame.y);
             (frame.x, frame.y) = (snapped(x), snapped(y + TITLE));
 
-            for table in members {
-                let brick = &mut model.tables[table].brick;
+            for own in members {
+                let brick = match own {
+                    At::Type(at) => &mut model.types[at].brick,
+                    At::Table(at) => &mut model.tables[at].brick,
+                    At::Whole(_) | At::Free(_) => continue,
+                };
                 (brick.x, brick.y) = (snapped(brick.x + dx), snapped(brick.y + dy));
             }
         }

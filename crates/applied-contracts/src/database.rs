@@ -127,14 +127,17 @@ pub struct Column {
 
 /// Index
 ///
-/// Usage:  an index of a table: its columns by their numbers, in its order, and the rows it holds when
-///         it does not hold all of them ("revoked_at is null"), as written.
+/// Usage:  an index of a table: its columns by their numbers, in its order; those of them it holds from
+///         the last value to the first, in the same order; the rows it holds when it does not hold all of
+///         them ("revoked_at is null"), as written; and what it is for.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Index {
     pub name: String,
     pub unique: bool,
     pub columns: Vec<u32>,
+    pub descending: Vec<u32>,
     pub condition: String,
+    pub purpose: String,
 }
 
 /// Rule
@@ -226,8 +229,8 @@ pub const ON_DELETE: [&str; 5] = ["", "restrict", "cascade", "setNull", "setDefa
 /// Usage:  an arrow's definition: the columns it joins, one pair or more, each the number of a column of
 ///         the table its start is on (the one that points) then of one of the table its end is on, no
 ///         column twice on a side; whether many rows may stand at each end, and what a deletion of the
-///         row pointed at does. `unenforced` is a tie by meaning that no foreign key guarantees, as between
-///         two databases: a deletion then does nothing there.
+///         row pointed at does. `unenforced` is a relation of the database whose foreign key was left out
+///         on purpose: nothing guarantees it, and a deletion does nothing there.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Relation {
     pub pairs: Vec<(u32, u32)>,
@@ -378,19 +381,28 @@ fn read_table(value: &Value) -> Option<Table> {
     let indexes = list_of(value, "indexes", MAX_INDEXES)?
         .iter()
         .map(|index| {
-            let columns = list_of(index, "columns", MAX_COLUMNS)?
-                .iter()
-                .map(|id| {
-                    let id = u32::try_from(id.as_u64()?).ok()?;
-                    seen.contains(&id).then_some(id)
-                })
-                .collect::<Option<Vec<_>>>()?;
+            let ids = |name: &str| {
+                list_of(index, name, MAX_COLUMNS)?
+                    .iter()
+                    .map(|id| {
+                        let id = u32::try_from(id.as_u64()?).ok()?;
+                        seen.contains(&id).then_some(id)
+                    })
+                    .collect::<Option<Vec<_>>>()
+            };
+            let columns = ids("columns")?;
+            let descending = ids("descending")?;
+            // Among its columns, in their order: there is one way to say them
+            let mut left = columns.iter();
+            let ordered = descending.iter().all(|id| left.any(|column| column == id));
 
-            (!columns.is_empty()).then_some(Index {
+            (!columns.is_empty() && ordered).then_some(Index {
                 name: text_of(index, "name", MAX_LINE, false)?,
                 unique: flag_of(index, "unique")?,
                 columns,
+                descending,
                 condition: text_of(index, "condition", MAX_EXPRESSION, true)?,
+                purpose: text_of(index, "purpose", MAX_PURPOSE, true)?,
             })
         })
         .collect::<Option<Vec<_>>>()?;
@@ -582,7 +594,13 @@ pub fn write_table(table: &Table) -> String {
             out.told("name", &index.name);
             out.flag("unique", index.unique);
             out.list("columns", index.columns.iter(), u32::to_string);
+
+            if !index.descending.is_empty() {
+                out.list("descending", index.descending.iter(), u32::to_string);
+            }
+
             out.told("condition", &index.condition);
+            out.told("purpose", &index.purpose);
             out.end()
         });
     }
@@ -748,11 +766,27 @@ pub fn renamed_word(
     })
 }
 
+/// The tints a group takes when it is given none, by their colours' numbers, in the order they are taken:
+/// violet first, as blue is what a table of no group has; neither ink nor grey, which would not tell it apart.
+const TINTS: [u8; 6] = [7, 2, 3, 4, 5, 6];
+
+/// next_tint
+///
+/// Args:    used: the colours of the page's groups
+/// Returns: the tint the fewest of them have, for one made without a colour
+pub fn next_tint(used: &[u8]) -> u8 {
+    TINTS
+        .into_iter()
+        .min_by_key(|tint| used.iter().filter(|color| *color == tint).count())
+        .unwrap_or(TINTS[0])
+}
+
 /// holds_once
 ///
 /// Args:    table; columns: some of its columns, by their numbers
 /// Returns: whether no two of its rows may hold the same values there: one of them is unique, or they
-///          have among them the whole primary key or all the columns of a unique index. A relation that
+///          have among them the whole primary key or all the columns of a unique index. One with a
+///          condition says nothing of the rows it does not hold, and does not count. A relation that
 ///          leaves them comes from one row at most
 pub fn holds_once(table: &Table, columns: &[u32]) -> bool {
     let within = |ids: &[u32]| !ids.is_empty() && ids.iter().all(|id| columns.contains(id));
@@ -771,7 +805,7 @@ pub fn holds_once(table: &Table, columns: &[u32]) -> bool {
         || table
             .indexes
             .iter()
-            .any(|index| index.unique && within(&index.columns))
+            .any(|index| index.unique && index.condition.is_empty() && within(&index.columns))
 }
 
 /// linking_column

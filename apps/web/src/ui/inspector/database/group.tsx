@@ -1,7 +1,8 @@
 // A group's panel (docs/specs/database-diagram.md, items 8 and 10): its name, what it is for, its colour, its
-// state, and the tables it holds, a press on one going to it. In the place of a frame's panel, whose layout,
+// state, and the tables and types it holds, a press on one going to it. In the place of a frame's panel, whose layout,
 // clip and corners mean nothing for a set of tables.
 import type { ReactElement } from 'react';
+import { fullName } from '@applied/contracts/database';
 import type { DatabaseDesk } from '../../../database/editing/desk.js';
 import type { DatabaseModel, GroupBlock } from '../../../database/model.js';
 import { Section } from '../controls.js';
@@ -19,7 +20,10 @@ export function GroupPanel({
   model: DatabaseModel;
 }): ReactElement {
   const { key, def, name } = group;
-  const tables = [...model.tables.values()].filter(({ parent }) => parent === key);
+  const held = [
+    { title: 'Tables', blocks: [...model.tables.values()] },
+    { title: 'Types', blocks: [...model.types.values()] },
+  ].map(({ title, blocks }) => ({ title, blocks: blocks.filter(({ parent }) => parent === key) }));
 
   return (
     <>
@@ -45,23 +49,26 @@ export function GroupPanel({
           desk.setGroup(key, { state });
         }}
       />
-      {tables.length > 0 && (
-        <Section title={`Tables (${String(tables.length)})`}>
-          <div className="db-insp-columns">
-            {tables.map((table) => (
-              <button
-                key={table.key}
-                type="button"
-                title={table.def.purpose}
-                onClick={() => {
-                  desk.goTo(table);
-                }}
-              >
-                {table.def.schema === '' ? table.def.name : `${table.def.schema}.${table.def.name}`}
-              </button>
-            ))}
-          </div>
-        </Section>
+      {held.map(
+        ({ title, blocks }) =>
+          blocks.length > 0 && (
+            <Section key={title} title={`${title} (${String(blocks.length)})`}>
+              <div className="db-insp-columns">
+                {blocks.map((block) => (
+                  <button
+                    key={block.key}
+                    type="button"
+                    title={block.def.purpose}
+                    onClick={() => {
+                      desk.goTo(block);
+                    }}
+                  >
+                    {fullName(block.def)}
+                  </button>
+                ))}
+              </div>
+            </Section>
+          ),
       )}
     </>
   );

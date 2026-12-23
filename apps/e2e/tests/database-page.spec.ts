@@ -1,5 +1,6 @@
 // What a database page does as a whole (docs/specs/database-diagram.md, step DB4), with the real mouse:
 // - a group moved with its tables, a table dropped in it joins it and dragged out leaves it, its own panel;
+// - a group drawn round an enum holds it, and each group drawn has a tint of its own;
 // - Arrange: the tables placed by their relations in a block a screen holds, in one step undone at once;
 // - the marks listed, one gone to and gone once put right; what is planned shown alone;
 // - the search: two schemas told apart, a column gone to; the layers saying the schema too;
@@ -23,17 +24,18 @@ interface Placed {
   y: number;
   width: number;
   height: number;
+  color: number;
   parent: number | null;
   /** A group's. */
   name: string;
   definition: string;
 }
 
-const stored = async (id: number): Promise<{ tables: Placed[]; groups: Placed[] }> =>
-  (await (await fetch(`${E2E.apiUrl}/v1/pages/${String(id)}/database`)).json()) as {
-    tables: Placed[];
-    groups: Placed[];
-  };
+const stored = async (id: number): Promise<Record<'tables' | 'types' | 'groups', Placed[]>> =>
+  (await (await fetch(`${E2E.apiUrl}/v1/pages/${String(id)}/database`)).json()) as Record<
+    'tables' | 'types' | 'groups',
+    Placed[]
+  >;
 
 async function tableOf(id: number, name: string): Promise<Placed> {
   const { tables } = await stored(id);
@@ -154,6 +156,34 @@ test('a group moves its tables, takes one dropped in it and lets go one dragged 
       return [said, (JSON.parse(definition) as { state?: string }).state];
     })
     .toEqual(['Shop', 'planned']);
+});
+
+test('a group drawn round an enum holds it, each group with a tint of its own', async ({
+  page,
+}) => {
+  const id = await drawn(page, [
+    { op: 'add_table', name: 'orders', columns: [ID] },
+    { op: 'add_enum', name: 'states', values: ['new', 'sent'] },
+  ]);
+  const { tables, types } = await stored(id);
+
+  for (const { x, y, width, height } of [...types, ...tables]) {
+    await page.keyboard.press('g');
+    await drag(
+      page,
+      await screen(page, x - 12, y - 12),
+      await screen(page, x + width + 12, y + height + 12),
+    );
+    // A new frame has its name open
+    await page.keyboard.press('Escape');
+    await rest(page);
+  }
+
+  await expect.poll(async () => (await stored(id)).groups.length).toBe(2);
+  const { groups, types: held } = await stored(id);
+  expect(groups.map(({ color }) => color)).toEqual([7, 2]);
+  await expect.poll(async () => (await stored(id)).types[0]?.parent).toBe(groups[0]?.id);
+  expect(held[0]?.color).toBe(types[0]?.color);
 });
 
 test('arranges the tables by their relations in one step, undone in one', async ({ page }) => {

@@ -77,9 +77,11 @@ are there, and that sentence is as easy to write and to read as the name.
     "one" or "many"; the inspector sets them, and what a deletion does.
     **It may join several columns**, as a foreign key on several does: an ordered list of pairs, and still one line, that
     ends on the rows of the last pair.
-    **It may be "not enforced":** two columns tied by meaning, with no foreign key, as between two databases. It is drawn
-    dotted, and has no "what a deletion does". Both tables are on the same page; the database a table belongs to is told
-    by its group.
+    **It may be "not enforced":** two columns of the database whose foreign key was left out on purpose. It is drawn
+    dotted, and has no "what a deletion does".
+    **A page holds one database** (decided by the user, 2026-12-23), and databases have no relations between them: an id
+    that comes from another database is opaque there, an ordinary column whose "what it is for" may say what it
+    identifies. A group is then a domain, or a schema, of the page's database.
 13. **Hovering or selecting** a table, a column or a relation lights up what it is tied to and dims the rest.
 
 ### Reading a large one
@@ -284,9 +286,36 @@ What it shows is HTML over the canvas (`ui/database/database-layer.tsx`), in the
   40 without groups at 60 % (25 %, in one column).
 - **Left as it is:**
   - on a page with a dark background a group's ground stays pastel, as every fill of a whiteboard does; a group given a
-    colour out of the eight has a white ground. Both want a see-through tint, which a fill's number does not hold;
+    colour out of the eight has a white ground. The user wants no dark version of this page (2026-12-23);
   - relations that leave the same column share their first steps, so a table tied to many has one thick line at its side;
   - Arrange frames the tables, not a free note that stands apart.
+
+### DB5: what a real database showed to be falsified or lost
+
+An agent drew five real databases (38 tables, 274 columns, 56 relations) through the MCP. Tables and columns were exact;
+these were not, and are now.
+
+- **One page, one database** (see item 12): the tools say so, and that an id from another database is an ordinary
+  column. A full name stays unique on a page. The example has two databases on two pages, without a tie between them.
+- **Ends:** a unique index with a condition holds nothing once, since it says nothing of the other rows; one on several
+  columns does only for a relation that has them all. When `edit_database` leaves "ends" out, they are decided once
+  the whole call is made, its indexes known, and the answer lists under "ends" each relation set to one to one.
+- **Indexes** have an order (`descending`, the columns read from the last to the first; ascending is not said) and what
+  they are for, in the definition, the inspector, the tools and the search. Both are left out when empty: a page saved
+  before is written back the same, byte for byte.
+- **Enums and named types may be in a group,** by dragging them in or by the tools (`group`, or a group's `types`).
+  Arrange and what the tools add put them in the group's frame with its tables; those of no group are as before. A
+  type's name is still looked for over the whole page. The group's panel lists them; a group planned lights them.
+- **Refusals:** a call refused tells every change that cannot be made, 20 at the most and how many more, and not those
+  that only follow from another: a change naming what a refused one would have made is counted, not explained.
+- **Tool texts:** a relation made by "references" can say what it is for (`referencesPurpose`); a table's rule takes an
+  EXCLUDE as it is written, and a CHECK of one column whose name matters.
+- **Colours:** a group made without one takes the tint the fewest groups of the page have, by the tools and by G; a table
+  or a type made in a group without one takes its group's. What was there keeps its own.
+
+**What still has no place** on the page: views, functions, triggers, rights, row security, the names of the foreign keys,
+the order of a primary key's columns, and an index's method, its expressions and where it puts the empty values. An agent
+can only write them in "what it is for".
 
 ### For DB2 and DB3
 

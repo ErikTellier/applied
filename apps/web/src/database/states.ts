@@ -14,7 +14,7 @@ export type Shown = Exclude<State, 'inPlace'>;
  * Args:    model: a page's; state: the one shown
  * Returns: the tables, the types and the groups of that state, or with a column or a table of it, and its
  *          relations, those of a table of that state with them; its columns as the rows lit; and how many
- *          things are of it. A group's tables are of its state unless they say their own
+ *          things are of it. A group's tables and types are of its state unless they say their own
  */
 export function inState(model: DatabaseModel, state: Shown): Focus & { count: number } {
   const blocks = new Set<string>();
@@ -50,9 +50,12 @@ export function inState(model: DatabaseModel, state: Shown): Focus & { count: nu
     }
   }
 
-  for (const [key, { def }] of model.types) {
-    if (def.state === state) {
-      count += 1;
+  for (const [key, { def, parent }] of model.types) {
+    if (
+      def.state === state ||
+      (def.state === 'inPlace' && parent !== undefined && whole.has(parent))
+    ) {
+      count += def.state === state ? 1 : 0;
       blocks.add(key);
     }
   }

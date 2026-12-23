@@ -27,6 +27,7 @@ import {
   holdsOnce,
   linkingColumn,
   namedAt,
+  nextTint,
   renamedWord,
   readDefinition,
   sameType,
@@ -289,6 +290,7 @@ describe('the shared fixtures', () => {
       }[];
       names: { word: string; at: number }[];
       renames: { word: string; at: number; before: Named[]; after: Named[]; now: string | null }[];
+      tints: { used: number[]; next: number }[];
       types: { definition: string; level: Level; layout: TypeLayout }[];
       ends: { name: string; from: PlacedCase; to: PlacedCase; ends: unknown }[];
       drawn: { definition: string; pair: number[] }[];
@@ -303,8 +305,9 @@ describe('the shared fixtures', () => {
         same: boolean;
       }[];
     }
-    const [{ definitions, layouts, types, names, renames, ends, drawn, once, widths, links }] =
-      read('database') as [Cases];
+    const [
+      { definitions, layouts, types, names, renames, tints, ends, drawn, once, widths, links },
+    ] = read('database') as [Cases];
 
     for (const { text, read: recorded, valid } of definitions) {
       const got = readDefinition(text);
@@ -332,6 +335,10 @@ describe('the shared fixtures', () => {
 
     for (const { word, at, before, after, now } of renames) {
       expect(renamedWord(word, at, before, after), word).toBe(now);
+    }
+
+    for (const { used, next } of tints) {
+      expect(nextTint(used), String(used)).toBe(next);
     }
 
     for (const { name, from, to, ends: recorded } of ends) {

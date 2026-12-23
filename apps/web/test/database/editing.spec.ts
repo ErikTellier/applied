@@ -2,8 +2,10 @@
 // which comes next, the types offered as they are typed, where a column dragged lands, which columns a
 // relation dragged joins, where a table made by the keyboard goes; then the desk itself over a real
 // editor and its history, the selection and the shell answered for.
+import { SHAPE_FRAME } from '@applied/contracts/brick';
 import { writeDefinition, type ColumnDef, type TableDef } from '@applied/contracts/database';
 import { ROW, tableLayout, typeLabel } from '@applied/contracts/database-layout';
+import { newBrick } from '../../src/board/creation.js';
 import {
   faceAt,
   faceOf,
@@ -260,6 +262,35 @@ describe('DatabaseDesk', () => {
     undo();
     undo();
     expect(table('customers')).toBeUndefined();
+  });
+
+  it('gives a table and a type made in a group its colour, and each new group a tint of its own', async () => {
+    const { shell, history, key, write, desk, tables, table } = await opened();
+    expect(desk.tint).toEqual({ fill: 7, color: 7 });
+    history.apply([
+      {
+        op: 'create',
+        ref: 'g1',
+        brick: {
+          ...newBrick({ x: 0, y: 0 }, { x: 1000, y: 800 }, true, SHAPE_FRAME),
+          text: 'Sales',
+          definition: '{"kind":"group"}',
+          fill: 7,
+          color: 7,
+        },
+      },
+    ]);
+    // The next one is not of the tint taken
+    expect(desk.tint).toEqual({ fill: 2, color: 2 });
+    shell.set({ tool: 'table' });
+    key('Enter');
+    write('customers', 'enter');
+    write('', 'enter');
+    expect(table('customers')?.color).toBe(7);
+    shell.set({ tool: 'enum' });
+    key('Enter');
+    write('states', 'enter');
+    expect([...tables.model.types.values()].map(({ color }) => color)).toEqual([7]);
   });
 
   it('gives the keys to the column selected, then to its table', async () => {

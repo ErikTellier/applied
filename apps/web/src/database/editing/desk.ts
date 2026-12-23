@@ -4,7 +4,13 @@
 // it answers false: a table is still dragged, copied and deleted whole by the board's selection. What it
 // shows is drawn by layer.tsx, what it changes goes through the database's edits, one step of the
 // history each; where things are and what a drag comes to are pure (fields.ts, gestures.ts).
-import type { GroupDef, RelationDef, TableDef, TypeDef } from '@applied/contracts/database';
+import {
+  nextTint,
+  type GroupDef,
+  type RelationDef,
+  type TableDef,
+  type TypeDef,
+} from '@applied/contracts/database';
 import { HEADER, partAt } from '@applied/contracts/database-layout';
 import { isArrowKey } from '../../board/arrows.js';
 import type { KeyInput } from '../../board/board-controls.js';
@@ -984,7 +990,7 @@ export class DatabaseDesk {
   }
 
   /** The view moved to a table, selected. */
-  goTo({ key, x, y, width, height }: TableBlock): void {
+  goTo({ key, x, y, width, height }: TableBlock | TypeBlock): void {
     this.host.go(key, { x, y, width, height });
   }
 
@@ -1002,6 +1008,12 @@ export class DatabaseDesk {
       draft.setGroup(now, { ...def, ...said }, name);
       return true;
     });
+  }
+
+  /** The look of the next group drawn: the tint the fewest of the page's groups have, its fill and its colour. */
+  get tint(): { fill: number; color: number } {
+    const color = nextTint([...this.state.model.groups.values()].map((group) => group.color));
+    return { fill: color, color };
   }
 
   setColour(key: string, color: number): void {
@@ -1037,7 +1049,7 @@ export class DatabaseDesk {
    *
    * Args:    at: where the pointer is; the nearest free place to the view's middle without it
    * Purpose: the block of the tool in use made there, its name open: one step of the history with the
-   *          name it is given
+   *          name it is given. In a group, it takes the group's colour
    */
   private place(at?: Point): void {
     const { tool } = this.host.shell.get();
@@ -1053,6 +1065,17 @@ export class DatabaseDesk {
     const corner = at
       ? { x: at.x - size.width / 2, y: at.y - HEADER / 2 }
       : freePlace(model, { x, y }, size);
+    // The group it will lie in, the innermost its middle is in, as the board puts it (containers.ts)
+    const middle = { x: corner.x + size.width / 2, y: corner.y + size.height / 2 };
+    const color = [...model.groups.values()]
+      .filter(
+        (group) =>
+          group.x <= middle.x &&
+          group.y <= middle.y &&
+          group.x + group.width > middle.x &&
+          group.y + group.height > middle.y,
+      )
+      .sort((a, b) => a.width * a.height - b.width * b.height)[0]?.color;
     let key: string | undefined;
     this.close();
     this.host.history.begin();
@@ -1064,8 +1087,8 @@ export class DatabaseDesk {
         const free = freeName(def.name, names);
         key =
           def.kind === 'table'
-            ? draft.addTable({ ...def, name: free }, corner)
-            : draft.addType({ ...def, name: free }, corner);
+            ? draft.addTable({ ...def, name: free }, corner, color)
+            : draft.addType({ ...def, name: free }, corner, color);
         return true;
       },
       () => {

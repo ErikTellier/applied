@@ -99,7 +99,7 @@ export function RelationPanel({
         </div>
         <Switch
           label="Not enforced"
-          tip="Two columns tied by meaning, without a foreign key"
+          tip="Its foreign key was left out of the database on purpose"
           value={def.unenforced}
           set={(unenforced) => {
             set({ unenforced });

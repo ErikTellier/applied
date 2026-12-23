@@ -13,6 +13,7 @@ import {
   holdsOnce,
   linkingColumn,
   namedAt,
+  nextTint,
   readDefinition,
   renamedWord,
   sameType,
@@ -70,8 +71,15 @@ const orders = table(
     state: 'planned',
     level: 'keys',
     indexes: [
-      { name: '', unique: false, columns: [2, 3], condition: '' },
-      { name: 'orders_once', unique: true, columns: [4], condition: "état <> 'closed'" },
+      { name: '', unique: false, columns: [2, 3], descending: [], condition: '', purpose: '' },
+      {
+        name: 'orders_once',
+        unique: true,
+        columns: [4],
+        descending: [],
+        condition: "état <> 'closed'",
+        purpose: '',
+      },
     ],
     rules: [
       { name: '', check: 'total >= 0', purpose: '' },
@@ -129,9 +137,28 @@ const relation = {
   state: 'inPlace',
 };
 
-// A key of two columns, a unique one and a unique index of two
+// Its indexes say an order and what they are for
+const ordered = table(
+  'visits',
+  [1, 2, 3].map((id) => column(id, `c${id}`, 'text')),
+  {
+    indexes: [
+      {
+        name: 'last_first',
+        unique: false,
+        columns: [3, 1, 2],
+        descending: [3, 2],
+        condition: '',
+        purpose: 'The list of the last visits\nof a day',
+      },
+      { name: '', unique: true, columns: [1], descending: [1], condition: 'c2 > 0', purpose: '' },
+    ],
+  },
+);
+
+// A key of two columns, a unique one, a unique index of two, and one that holds a part of the rows
 const ONCE = readDefinition(
-  '{"kind":"table","name":"grants","next":6,"columns":[{"id":1,"name":"tenant","key":true},{"id":2,"name":"code","key":true},{"id":3,"name":"rank"},{"id":4,"name":"place"},{"id":5,"name":"mail","unique":true}],"indexes":[{"unique":true,"columns":[3,4]},{"columns":[3]}]}',
+  '{"kind":"table","name":"grants","next":6,"columns":[{"id":1,"name":"tenant","key":true},{"id":2,"name":"code","key":true},{"id":3,"name":"rank"},{"id":4,"name":"place"},{"id":5,"name":"mail","unique":true}],"indexes":[{"unique":true,"columns":[3,4]},{"columns":[3]},{"unique":true,"columns":[4],"condition":"rank > 0"}]}',
 );
 
 const definitions = [
@@ -159,6 +186,7 @@ const definitions = [
     ],
   },
   { ...relation, pairs: Array.from({ length: 32 }, (_, i) => [i + 1, 40 - i]) },
+  ordered,
 ].map(writeDefinition);
 
 // Read, but not as they are written: the server refuses them; or not definitions at all
@@ -193,6 +221,21 @@ const others = [
   '{"kind":"table","name":"a","next":1,"columns":[],"rules":["b > 0"]}',
   `{"kind":"table","name":"a","next":1,"columns":[],"rules":[${Array.from({ length: 101 }, () => '{"check":"b"}').join()}]}`,
   '{"kind":"table","name":"a","next":3,"columns":[{"id":2,"name":"b"}],"indexes":[{"columns":[2],"condition":3}]}',
+  ...[
+    '{"columns":[2,3],"descending":[3,2]}',
+    '{"columns":[2,3],"descending":[2,2]}',
+    '{"columns":[2],"descending":[3]}',
+    '{"columns":[2],"descending":[4]}',
+    '{"columns":[2],"descending":true}',
+    '{"columns":[2],"purpose":1}',
+    // Read, but not as they are written
+    '{"columns":[2],"descending":[]}',
+    '{"descending":[2],"columns":[2]}',
+    '{"columns":[2],"purpose":"a","condition":"b"}',
+  ].map(
+    (index) =>
+      `{"kind":"table","name":"a","next":4,"columns":[{"id":2,"name":"b"},{"id":3,"name":"c"}],"indexes":[${index}]}`,
+  ),
   '{"kind":"type","name":""}',
   '{"kind":"type","name":"a","values":[]}',
   `{"kind":"type","name":"a","check":"${'b'.repeat(1001)}"}`,
@@ -325,6 +368,9 @@ export const DATABASE_CASES = [
       const after = NAMES.map((one, i) => (i === at ? to : one));
       return { word, at, before: NAMES, after, now: renamedWord(word, at, NAMES, after) };
     }),
+    tints: [[], [7], [7, 2, 3], [7, 2, 3, 4, 5, 6], [7, 7, 2, 3, 4, 5, 6, 1, 0], [2, 2]].map(
+      (used) => ({ used, next: nextTint(used) }),
+    ),
     ends,
     widths: ['', 'id', 'customer_id', 'Ünïcode', '顧客', 'Ω', '🙂'].map((text) => ({
       text,
@@ -335,7 +381,7 @@ export const DATABASE_CASES = [
     drawn: definitions
       .filter((text) => readDefinition(text).kind === 'relation')
       .map((text) => ({ definition: text, pair: drawnPair(readDefinition(text)) })),
-    once: [[1], [2], [3], [5], [1, 2], [2, 3], [3, 4], [2, 3, 4], []].flatMap((columns) =>
+    once: [[1], [2], [3], [4], [5], [1, 2], [2, 3], [3, 4], [2, 3, 4], []].flatMap((columns) =>
       [ONCE, orders].map((table) => ({
         definition: writeDefinition(table),
         columns,

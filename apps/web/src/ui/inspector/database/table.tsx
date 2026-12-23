@@ -1,6 +1,6 @@
 // A table's panel (docs/specs/database-diagram.md, item 8): its schema and its colour, what it is for, how
-// much of it is shown, its state, its indexes with the condition of those that hold not every row, and
-// its rules. A condition and a rule are kept as they are written: nothing reads them.
+// much of it is shown, its state, its indexes with their order, the condition of those that hold not every row and
+// what they are for, and its rules. A condition and a rule are kept as they are written: nothing reads them.
 import { useState, type ReactElement } from 'react';
 import type { IndexDef, Level, TableDef } from '@applied/contracts/database';
 import type { DatabaseDesk } from '../../../database/editing/desk.js';
@@ -98,9 +98,6 @@ export function TablePanel({
   );
 }
 
-const namesOf = (def: TableDef, columns: readonly number[]): string =>
-  columns.map((id) => def.columns.find((one) => one.id === id)?.name ?? '').join(', ');
-
 function Indexes({
   desk,
   table,
@@ -115,6 +112,8 @@ function Indexes({
     desk.setTable(table, (now) => setIndex(now, at, index));
   };
   const first = def.columns.find(({ key }) => !key) ?? def.columns[0];
+  const nameOf = (column: number): string =>
+    def.columns.find((one) => one.id === column)?.name ?? '';
 
   return (
     <Section
@@ -131,7 +130,9 @@ function Indexes({
                 name: '',
                 unique: false,
                 columns: [first.id],
+                descending: [],
                 condition: '',
+                purpose: '',
               });
             }
           }}
@@ -139,7 +140,7 @@ function Indexes({
       }
     >
       {def.indexes.map((index, at) => {
-        const words = namesOf(def, index.columns);
+        const words = index.columns.map(nameOf).join(', ');
         const change = (fields: Partial<IndexDef>): void => {
           set(at, { ...index, ...fields });
         };
@@ -152,7 +153,11 @@ function Indexes({
             open={at === fresh}
             face={
               <>
-                <span className="db-insp-words">{words}</span>
+                <span className="db-insp-words">
+                  {index.columns
+                    .map((id) => `${nameOf(id)}${index.descending.includes(id) ? ' \u2193' : ''}`)
+                    .join(', ')}
+                </span>
                 {index.unique && <span className="insp-muted">unique</span>}
               </>
             }
@@ -165,6 +170,13 @@ function Indexes({
               chosen={index.columns}
               set={(columns) => {
                 change({ columns });
+              }}
+            />
+            <Order
+              index={index}
+              nameOf={nameOf}
+              set={(descending) => {
+                change({ descending });
               }}
             />
             <TextRow
@@ -188,6 +200,14 @@ function Indexes({
               value={index.unique}
               set={(unique) => {
                 change({ unique });
+              }}
+            />
+            <TextRow
+              label="For"
+              value={index.purpose}
+              hint="Not said yet"
+              set={(purpose) => {
+                change({ purpose });
               }}
             />
           </Item>
@@ -225,6 +245,44 @@ function Columns({
           </button>
         );
       })}
+    </div>
+  );
+}
+
+// The columns of an index it holds from the last to the first: pressed as they are said to be
+function Order({
+  index,
+  nameOf,
+  set,
+}: {
+  index: IndexDef;
+  nameOf: (column: number) => string;
+  set: (descending: number[]) => void;
+}): ReactElement {
+  return (
+    <div className="insp-row">
+      <span className="db-insp-label">Descending</span>
+      <div role="group" aria-label="Descending" className="db-insp-columns">
+        {index.columns.map((id) => {
+          const down = index.descending.includes(id);
+
+          return (
+            <button
+              key={id}
+              type="button"
+              aria-label={`${nameOf(id)} descending`}
+              aria-pressed={down}
+              onClick={() => {
+                set(
+                  down ? index.descending.filter((one) => one !== id) : [...index.descending, id],
+                );
+              }}
+            >
+              {nameOf(id)}
+            </button>
+          );
+        })}
+      </div>
     </div>
   );
 }

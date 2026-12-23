@@ -65,6 +65,14 @@ fn in_table(table: &Table, holds: &dyn Fn(&str) -> bool) -> Vec<Said> {
         }
     }
 
+    for index in &table.indexes {
+        for text in [&index.name, &index.purpose] {
+            if holds(text) {
+                found.push((false, text.clone(), name.clone(), None));
+            }
+        }
+    }
+
     for rule in &table.rules {
         for text in [&rule.name, &rule.purpose] {
             if holds(text) {

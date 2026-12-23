@@ -60,13 +60,16 @@ export interface ColumnDef {
   state: State;
 }
 
-/** An index of a table: its columns by their numbers, in its order, and the rows it holds when it does
- * not hold all of them ("revoked_at is null"), as written. */
+/** An index of a table: its columns by their numbers, in its order; those of them it holds from the last
+ * value to the first, in the same order; the rows it holds when it does not hold all of them ("revoked_at
+ * is null"), as written; and what it is for. */
 export interface IndexDef {
   name: string;
   unique: boolean;
   columns: number[];
+  descending: number[];
   condition: string;
+  purpose: string;
 }
 
 /** A rule over a whole table: its name, '' for one without, the condition its rows keep, as written, and
@@ -145,8 +148,8 @@ export type ColumnPair = readonly [from: number, to: number];
 
 /** An arrow's definition: the columns it joins, one pair or more, from the table its start is on (the
  * one that points) to the one its end is on, no column twice on a side; how many rows may stand at each
- * end, and what a deletion of the row pointed at does. `unenforced` is a tie by meaning that no foreign
- * key guarantees, as between two databases: a deletion then does nothing there. */
+ * end, and what a deletion of the row pointed at does. `unenforced` is one whose foreign key was
+ * left out on purpose: a deletion then does nothing there. */
 export interface RelationDef {
   kind: 'relation';
   pairs: readonly ColumnPair[];
@@ -282,14 +285,20 @@ function tableOf(value: Received, state: State): TableDef {
   const indexes = listOf(value, 'indexes', MAX_INDEXES).map((one) => {
     const index = recordOf(one);
     const held = listOf(index, 'columns', MAX_COLUMNS).map(numberOf);
+    const descending = listOf(index, 'descending', MAX_COLUMNS).map(numberOf);
+    // Those descending are among its columns, in their order: there is one way to say them
+    let from = 0;
+    const ordered = descending.every((id) => (from = held.indexOf(id, from) + 1) > 0);
 
-    return held.length === 0 || held.some((id) => !seen.has(id))
+    return held.length === 0 || held.some((id) => !seen.has(id)) || !ordered
       ? refuse()
       : {
           name: textOf(index, 'name', MAX_LINE, false),
           unique: flagOf(index, 'unique'),
           columns: held,
+          descending,
           condition: textOf(index, 'condition', MAX_EXPRESSION, true),
+          purpose: textOf(index, 'purpose', MAX_PURPOSE, true),
         };
   });
   const rules = listOf(value, 'rules', MAX_RULES).map((one) => {
@@ -436,7 +445,9 @@ export function writeDefinition(definition: Definition): string {
                 name: told(index.name),
                 unique: flag(index.unique),
                 columns: index.columns,
+                descending: index.descending.length === 0 ? undefined : index.descending,
                 condition: told(index.condition),
+                purpose: told(index.purpose),
               })),
         rules:
           definition.rules.length === 0
@@ -622,6 +633,22 @@ export function renamedWord(
   return !whole && namedAt(now.name, after) === at ? now.name : fullName(now);
 }
 
+// The tints a group takes when it is given none, by their colours' numbers, in the order they are taken:
+// violet first, as blue is what a table of no group has; neither ink nor grey, which would not tell it apart
+const TINTS = [7, 2, 3, 4, 5, 6];
+
+/**
+ * nextTint
+ *
+ * Args:    used: the colours of the page's groups
+ * Returns: the tint the fewest of them have, for one made without a colour
+ */
+export function nextTint(used: readonly number[]): number {
+  const count = (tint: number): number => used.filter((color) => color === tint).length;
+
+  return TINTS.reduce((best, tint) => (count(tint) < count(best) ? tint : best));
+}
+
 /**
  * drawnPair
  *
@@ -638,7 +665,8 @@ export function drawnPair({ pairs }: Pick<RelationDef, 'pairs'>): ColumnPair {
  *
  * Args:    table; columns: some of its columns, by their numbers
  * Returns: whether no two of its rows may hold the same values there: one of them is unique, or they
- *          have among them the whole primary key or all the columns of a unique index. A relation that
+ *          have among them the whole primary key or all the columns of a unique index. One with a
+ *          condition says nothing of the rows it does not hold, and does not count. A relation that
  *          leaves them comes from one row at most
  */
 export function holdsOnce(
@@ -651,7 +679,7 @@ export function holdsOnce(
   return (
     within(table.columns.filter(({ key }) => key).map(({ id }) => id)) ||
     table.columns.some(({ id, unique }) => unique && columns.includes(id)) ||
-    table.indexes.some((index) => index.unique && within(index.columns))
+    table.indexes.some((index) => index.unique && index.condition === '' && within(index.columns))
   );
 }
 

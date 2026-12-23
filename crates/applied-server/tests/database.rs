@@ -1095,6 +1095,265 @@ fn finds_what_the_databases_say_and_tells_two_schemas_apart() {
     });
 }
 
+/// Step DB5: what a real database would have been falsified by. An index over a part of the rows makes
+/// nothing hold its values once; what applied sets otherwise than many to one, it says.
+#[test]
+fn sets_one_to_one_only_when_every_row_is_alone_and_says_it() {
+    let board = TempBoard::new();
+
+    serve(&board, async |app| {
+        let page = database_page(&app).await;
+        let table = |name: &str, unique: Value| {
+            json!({ "op": "add_table", "name": name, "columns": [
+                { "name": "id", "type": "uuid", "key": true },
+                { "name": "boat_id", "references": "boats", "referencesPurpose": format!("The boat of {name}") },
+                { "name": "season", "type": "int" }], "indexes": [unique] })
+        };
+        let answer = ok(
+            &app,
+            "edit_database",
+            json!({ "page": page, "changes": [
+                { "op": "add_table", "name": "boats", "columns": [{ "name": "id", "type": "uuid", "key": true }] },
+                table("rentals", json!({ "columns": ["boat_id"], "unique": true, "condition": "returned_at is null" })),
+                table("reviews", json!({ "columns": ["boat_id", "season"], "unique": true })),
+                table("papers", json!({ "columns": ["boat_id"], "unique": true })),
+            ] }),
+        )
+        .await;
+        let told = answer["ends"].as_array().expect("the ends set");
+        assert_eq!(told.len(), 1, "{answer}");
+        assert!(
+            told[0].as_str().expect("a text").contains("papers"),
+            "{answer}"
+        );
+
+        let read = ok(&app, "read_database", json!({ "page": page })).await;
+        let ends: Vec<_> = read["relations"]
+            .as_array()
+            .expect("relations")
+            .iter()
+            .map(|one| {
+                (
+                    one["from"].as_str().expect("from"),
+                    one["ends"].as_str().expect("ends"),
+                    one["purpose"].as_str().expect("what it is for"),
+                )
+            })
+            .collect();
+        assert_eq!(
+            ends,
+            [
+                ("rentals.boat_id", "many to one", "The boat of rentals"),
+                ("reviews.boat_id", "many to one", "The boat of reviews"),
+                ("papers.boat_id", "one to one", "The boat of papers"),
+            ]
+        );
+    });
+}
+
+/// An index says the order of its columns and what it is for, as it was given, and is found by it.
+#[test]
+fn keeps_the_order_and_the_purpose_of_an_index() {
+    let board = TempBoard::new();
+
+    serve(&board, async |app| {
+        let page = database_page(&app).await;
+        let edit = async |changes: Value| {
+            ok(
+                &app,
+                "edit_database",
+                json!({ "page": page, "changes": changes }),
+            )
+            .await
+        };
+        edit(json!([{ "op": "add_table", "name": "tides", "columns": [
+            { "name": "id", "type": "int", "key": true }, { "name": "port", "type": "text" },
+            { "name": "high_at", "type": "timestamp" }],
+            "indexes": [{ "name": "tides_latest", "purpose": "The next high water of a port",
+                "columns": ["port", { "name": "high_at", "descending": true }] }] }]))
+        .await;
+        let indexes = async || {
+            ok(&app, "read_database", json!({ "page": page })).await["tables"][0]["indexes"].clone()
+        };
+        assert_eq!(
+            indexes().await,
+            json!([{ "name": "tides_latest", "unique": false,
+                "columns": ["port", { "name": "high_at", "descending": true }],
+                "purpose": "The next high water of a port" }])
+        );
+
+        for words in ["tides_latest", "high%20water"] {
+            let found = get(&app, &format!("/v1/search?q={words}&page={page}"), &[])
+                .await
+                .json();
+            assert_eq!(
+                found["here"]["found"].as_array().expect("found").len(),
+                1,
+                "{found}"
+            );
+        }
+
+        // What is read can be written back, and a column gone takes its order with it
+        let same = indexes().await;
+        edit(json!([{ "op": "update_table", "table": "tides", "indexes": same }])).await;
+        assert_eq!(indexes().await, same);
+        edit(json!([{ "op": "delete_column", "table": "tides", "column": "high_at" }])).await;
+        assert_eq!(indexes().await[0]["columns"], json!(["port"]));
+    });
+}
+
+/// All that cannot be done is told at once, and not what only follows from it.
+#[test]
+fn tells_every_change_that_cannot_be_made() {
+    let board = TempBoard::new();
+
+    serve(&board, async |app| {
+        let page = database_page(&app).await;
+        let edit = async |changes: Value| {
+            call(
+                &app,
+                "edit_database",
+                json!({ "page": page, "changes": changes }),
+            )
+            .await
+        };
+        let key = json!([{ "name": "id", "type": "int", "key": true }]);
+        let told = edit(json!([
+            { "op": "add_table", "name": "boats", "columns": key },
+            { "op": "add_table", "name": "crews", "columns": [
+                { "name": "id", "type": "int", "key": true }, { "name": "id", "type": "int" }] },
+            { "op": "add_column", "table": "crews", "name": "boat_id", "references": "boats" },
+            { "op": "delete_table", "table": "sails" },
+            { "op": "relate", "from": "boats", "to": "ports" },
+        ]))
+        .await
+        .expect_err("refused");
+
+        for (said, there) in [
+            ("changes[1]", true),
+            ("changes[3]", true),
+            ("changes[4]", true),
+            // Of crews, which was refused: it follows from it
+            ("changes[2]", false),
+            ("changes[0]", false),
+        ] {
+            assert_eq!(told.contains(said), there, "{said} in: {told}");
+        }
+
+        let read = ok(&app, "read_database", json!({ "page": page })).await;
+        assert_eq!(read["tables"], json!([]), "nothing is made");
+
+        // A long list is cut, and says how much is left
+        let many: Vec<Value> = (0..30)
+            .map(|i| json!({ "op": "delete_table", "table": format!("t{i}") }))
+            .collect();
+        let told = edit(json!(many)).await.expect_err("refused");
+        assert_eq!(told.matches("changes[").count(), 20, "{told}");
+        assert!(told.contains("10 more"), "{told}");
+    });
+}
+
+/// A group takes a tint of its own and gives it to what is made in it; a type lies in one as a table does.
+#[test]
+fn colours_a_group_and_what_is_made_in_it_its_types_with_it() {
+    let board = TempBoard::new();
+
+    serve(&board, async |app| {
+        let page = database_page(&app).await;
+        let table = |name: &str| {
+            json!({ "op": "add_table", "name": name, "columns": [
+                { "name": "id", "type": "int", "key": true }, { "name": "state", "type": "states" }] })
+        };
+        let mut red = table("sails");
+        red["color"] = json!("red");
+        ok(
+            &app,
+            "edit_database",
+            json!({ "page": page, "changes": [
+                { "op": "add_enum", "name": "states", "values": ["new", "worn"] },
+                { "op": "add_type", "name": "metres", "type": "decimal(6,2)" },
+                { "op": "add_type", "name": "loose", "type": "text" },
+                table("boats"), red, table("ports"),
+                { "op": "add_group", "name": "The fleet", "tables": ["boats", "sails"], "types": ["states"] },
+                { "op": "add_group", "name": "The coast", "tables": ["ports"] },
+                { "op": "update_type", "type": "metres", "group": "The coast" },
+            ] }),
+        )
+        .await;
+        let named = |read: &Value, what: &str, name: &str| {
+            read[what]
+                .as_array()
+                .expect("a list")
+                .iter()
+                .find(|one| one["name"] == name)
+                .unwrap_or_else(|| panic!("no {name}: {read}"))
+                .clone()
+        };
+        // Each in the group it is said to be in, and in its frame
+        let inside = async || {
+            let read = ok(&app, "read_database", json!({ "page": page })).await;
+            assert_apart(&read);
+
+            for (what, name, group) in [
+                ("tables", "boats", json!("The fleet")),
+                ("tables", "sails", json!("The fleet")),
+                ("tables", "ports", json!("The coast")),
+                ("enums", "states", json!("The fleet")),
+                ("types", "metres", json!("The coast")),
+                ("types", "loose", Value::Null),
+            ] {
+                assert_eq!(named(&read, what, name)["group"], group, "{name}");
+            }
+
+            let page = get(&app, &format!("/v1/pages/{page}/database"), &[])
+                .await
+                .json();
+            let list = |what: &str| page[what].as_array().expect("a list").clone();
+            let held: Vec<Value> = [list("tables"), list("types")]
+                .concat()
+                .into_iter()
+                .filter(|one| !one["parent"].is_null())
+                .collect();
+            assert_eq!(held.len(), 5);
+
+            for one in held {
+                let groups = list("groups");
+                let frame = groups.iter().find(|group| group["id"] == one["parent"]);
+                let sides = |of: &Value| {
+                    let side = |at: &str| of[at].as_f64().expect("a number");
+                    let (x, y) = (side("x"), side("y"));
+                    [x, y, x + side("width"), y + side("height")]
+                };
+                let (frame, own) = (sides(frame.expect("its group")), sides(&one));
+                assert!(
+                    frame[0] <= own[0]
+                        && frame[1] <= own[1]
+                        && frame[2] >= own[2]
+                        && frame[3] >= own[3],
+                    "{one} out of {frame:?}"
+                );
+            }
+
+            read
+        };
+        let read = inside().await;
+        let color = |what: &str, name: &str| named(&read, what, name)["color"].clone();
+        let fleet = color("groups", "The fleet");
+        assert_ne!(fleet, color("groups", "The coast"));
+        assert_eq!(color("tables", "boats"), fleet);
+        assert_eq!(color("enums", "states"), fleet);
+        assert_ne!(color("tables", "sails"), fleet, "a colour given is kept");
+
+        ok(
+            &app,
+            "edit_database",
+            json!({ "page": page, "changes": [{ "op": "arrange" }] }),
+        )
+        .await;
+        inside().await;
+    });
+}
+
 /// A group an agent plans is outlined in dashes, as the window outlines it; plain again once in place.
 #[test]
 fn outlines_a_planned_group_in_dashes() {

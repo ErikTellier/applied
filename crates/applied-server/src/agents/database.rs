@@ -9,6 +9,7 @@
 // columns' rows. It is one batch and one step of the journal, whatever its size. What is surely a slip
 // is told in the answer and refuses nothing (database.rs, marks_of); a change is refused only when it
 // cannot be made: a name that is not there, or one already taken, since names are how the tools point.
+// All that cannot be made is told at once, but what only follows from it.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -18,7 +19,7 @@ use applied_contracts::change::{BrickFields, BrickRef};
 use applied_contracts::chunk::cell_of;
 use applied_contracts::database::{
     Column, Definition, EnumValue, Group, Index, MAX_LINE, MAX_PAIRS, ON_DELETE, Relation, Rule,
-    State, Table, TypeDef, TypeWhat, full_name, holds_once, linking_column, named_at,
+    State, Table, TypeDef, TypeWhat, full_name, holds_once, linking_column, named_at, next_tint,
     read_definition, renamed_word, write_definition, write_table,
 };
 use applied_contracts::database_layout::{
@@ -43,10 +44,12 @@ mod place;
 /// The most changes one call holds.
 pub const MAX_OPERATIONS: usize = 1_000;
 
-// A table's colour when none is given (blue), an enum's and a group's (violet), a relation's (grey)
+/// The most refusals one answer lists.
+const MAX_REFUSALS: usize = 20;
+
+// The colour of a table (blue) and of an enum (violet) in no group, when none is given; a relation's (grey)
 const TABLE_COLOR: u8 = 2;
 const ENUM_COLOR: u8 = 7;
-const GROUP_COLOR: u8 = 7;
 const RELATION_COLOR: u8 = 1;
 
 // Two places closer than this are the same: the board keeps 1/32 of a unit
@@ -106,6 +109,23 @@ pub fn read_database_tool(connection: &Connection, args: &Value) -> ToolResult {
     let region = Region::of(page.region);
     let marks = marks_of(&found);
     let shown_id = |id: i64| model.at_id(id).is_none_or(shown);
+    let type_list = |is_enum: bool| -> Vec<Value> {
+        let own = model
+            .types
+            .iter()
+            .filter(|one| one.def.is_enum() == is_enum);
+        own.map(|one| {
+            let mut value = type_view(one, &region);
+            value.insert("color".into(), color_view(one.brick.color));
+
+            if let Some(group) = model.group_of(&one.brick) {
+                value.insert("group".into(), json!(model.groups[group].brick.text));
+            }
+
+            Value::Object(value)
+        })
+        .collect()
+    };
 
     Ok(json!({
         "page": page.id,
@@ -122,11 +142,18 @@ pub fn read_database_tool(connection: &Connection, args: &Value) -> ToolResult {
 
             value
         }).collect::<Vec<_>>(),
-        "enums": model.types.iter().filter(|one| one.def.is_enum()).map(|one| type_view(one, &region)).collect::<Vec<_>>(),
-        "types": model.types.iter().filter(|one| !one.def.is_enum()).map(|one| type_view(one, &region)).collect::<Vec<_>>(),
-        "groups": model.groups.iter().map(|group| {
+        "enums": type_list(true),
+        "types": type_list(false),
+        "groups": model.groups.iter().enumerate().map(|(at, group)| {
             let mut value = told(&[("name", &group.brick.text), ("purpose", &group.def.purpose)], group.def.state);
-            value.insert("tables".into(), model.members(group).iter().map(|at| json!(model.table_name(*at))).collect());
+            value.insert("color".into(), color_view(group.brick.color));
+            value.insert("tables".into(), model.members(at).iter().map(|at| json!(model.table_name(*at))).collect());
+            let types = model.type_members(at);
+
+            if !types.is_empty() {
+                value.insert("types".into(), types.iter().map(|at| json!(model.type_name(*at))).collect());
+            }
+
             value
         }).collect::<Vec<_>>(),
         "relations": model.links.iter().filter(|link| shown(link.from) || shown(link.to)).map(|link| {
@@ -247,12 +274,23 @@ fn table_view(table: &Table) -> Map<String, Value> {
                 .indexes
                 .iter()
                 .map(|index| {
-                    let columns: Vec<&str> = index.columns.iter().map(|id| name_of(*id)).collect();
+                    let columns: Vec<Value> = index
+                        .columns
+                        .iter()
+                        .map(|id| match index.descending.contains(id) {
+                            true => json!({ "name": name_of(*id), "descending": true }),
+                            false => json!(name_of(*id)),
+                        })
+                        .collect();
                     let mut value =
                         json!({ "name": index.name, "unique": index.unique, "columns": columns });
 
-                    if !index.condition.is_empty() {
-                        value["condition"] = json!(index.condition);
+                    for (field, text) in
+                        [("condition", &index.condition), ("purpose", &index.purpose)]
+                    {
+                        if !text.is_empty() {
+                            value[field] = json!(text);
+                        }
                     }
 
                     value
@@ -323,13 +361,15 @@ fn ends_name(def: &Relation) -> &'static str {
 }
 
 // A block as the call knows it: its brick's id, None for one it makes, its values as they stand, what
-// it is, whether it has a place, and whether the call deletes it
+// it is, whether it has a place, whether its colour is its own (else, made in a group, it takes the
+// group's), and whether the call deletes it
 struct Item<T> {
     id: Option<i64>,
     was: Option<BrickFields>,
     brick: BrickFields,
     def: T,
     placed: bool,
+    colored: bool,
     deleted: bool,
 }
 
@@ -348,18 +388,21 @@ impl<T> Item<T> {
             },
             def,
             placed: false,
+            colored: false,
             deleted: false,
         }
     }
 }
 
-// A relation as the call knows it, its two tables by their places in the model
+// A relation as the call knows it, its two tables by their places in the model; whether applied sets its
+// ends, as it is made without them
 struct Tie {
     id: Option<i64>,
     was: Option<Value>,
     from: usize,
     to: usize,
     def: Relation,
+    unsaid: bool,
     deleted: bool,
 }
 
@@ -445,6 +488,7 @@ impl Model {
                     brick: block.brick.clone(),
                     def: block.def.clone(),
                     placed: true,
+                    colored: true,
                     deleted: false,
                 })
                 .collect()
@@ -465,6 +509,7 @@ impl Model {
                         from: at(link.from)?,
                         to: at(link.to)?,
                         def: link.def.clone(),
+                        unsaid: false,
                         deleted: false,
                     })
                 })
@@ -554,6 +599,11 @@ impl Model {
         format!("{}.{name}", self.table_name(table))
     }
 
+    fn type_name(&self, at: usize) -> String {
+        let def = &self.types[at].def;
+        full_name(&def.schema, &def.name)
+    }
+
     // The names of the enums and the named types, one deleted named by nothing
     fn type_names(&self) -> Vec<(&str, &str)> {
         self.types
@@ -565,12 +615,16 @@ impl Model {
             .collect()
     }
 
-    // An enum, or a named type, by its name
-    fn type_at(&self, name: &str, is_enum: bool) -> Result<usize, ToolError> {
-        let what = if is_enum { "enum" } else { "named type" };
+    // An enum, or a named type, by its name; either when none is said
+    fn type_at(&self, name: &str, is_enum: Option<bool>) -> Result<usize, ToolError> {
+        let what = match is_enum {
+            Some(true) => "enum",
+            Some(false) => "named type",
+            None => "enum nor named type",
+        };
 
         named_at(name, &self.type_names())
-            .filter(|at| self.types[*at].def.is_enum() == is_enum)
+            .filter(|at| is_enum.is_none_or(|is_enum| self.types[*at].def.is_enum() == is_enum))
             .ok_or_else(|| {
                 ToolError(format!(
                     "there is no {what} \"{name}\" on this page, or two schemas have one: say its schema, \"schema.name\""
@@ -605,18 +659,19 @@ impl Model {
             .position(|group| id.is_some() && group.id == id && !group.deleted)
     }
 
-    fn members(&self, group: &Item<Group>) -> Vec<usize> {
-        let Some(at) = self
-            .groups
-            .iter()
-            .position(|other| std::ptr::eq(other, group))
-        else {
-            return Vec::new();
-        };
-
+    // The tables a group holds
+    fn members(&self, group: usize) -> Vec<usize> {
         (0..self.tables.len())
             .filter(|table| !self.tables[*table].deleted)
-            .filter(|table| self.group_of(&self.tables[*table].brick) == Some(at))
+            .filter(|table| self.group_of(&self.tables[*table].brick) == Some(group))
+            .collect()
+    }
+
+    // And its enums and named types
+    fn type_members(&self, group: usize) -> Vec<usize> {
+        (0..self.types.len())
+            .filter(|one| !self.types[*one].deleted)
+            .filter(|one| self.group_of(&self.types[*one].brick) == Some(group))
             .collect()
     }
 
@@ -634,6 +689,66 @@ impl Model {
             .filter(|(at, _)| *at == table)
             .map(|(_, column)| column)
             .collect()
+    }
+
+    // What the call left unsaid, once all of it is made, whatever the order it was given in: a table and a type
+    // made in a group take its colour; a relation comes from one row at most when the columns that point hold
+    // their values once. Told, each of these relations, as it is not what one expects
+    fn settle(&mut self) -> Vec<String> {
+        for at in 0..self.tables.len() {
+            if let Some(group) = self
+                .group_of(&self.tables[at].brick)
+                .filter(|_| !self.tables[at].colored)
+            {
+                self.tables[at].brick.color = self.groups[group].brick.color;
+            }
+        }
+
+        for at in 0..self.types.len() {
+            if let Some(group) = self
+                .group_of(&self.types[at].brick)
+                .filter(|_| !self.types[at].colored)
+            {
+                self.types[at].brick.color = self.groups[group].brick.color;
+            }
+        }
+
+        let mut one = Vec::new();
+
+        for (at, link) in self.links.iter_mut().enumerate() {
+            let pointing: Vec<u32> = link.def.pairs.iter().map(|pair| pair.0).collect();
+
+            if link.unsaid && !link.deleted && holds_once(&self.tables[link.from].def, &pointing) {
+                link.def.from_many = false;
+                one.push(at);
+            }
+        }
+
+        let names: Vec<String> = (0..self.tables.len())
+            .map(|at| self.table_name(at))
+            .collect();
+        let told = one.iter().map(|at| {
+            let Tie { from, to, def, .. } = &self.links[*at];
+            let columns = |table: usize, ids: Vec<u32>| {
+                let own = ids.iter().map(|id| plain_name(&self.tables[table].def, *id));
+                own.collect::<Vec<_>>().join(", ")
+            };
+            let pointing = columns(*from, def.pairs.iter().map(|pair| pair.0).collect());
+            let pointed = columns(*to, def.pairs.iter().map(|pair| pair.1).collect());
+
+            match def.pairs.len() {
+                1 => format!(
+                    "{}.{pointing} to {}.{pointed}: one to one, as no two rows have the same {pointing}",
+                    names[*from], names[*to]
+                ),
+                _ => format!(
+                    "{} ({pointing}) to {} ({pointed}): one to one, as no two rows have the same of these",
+                    names[*from], names[*to]
+                ),
+            }
+        });
+
+        told.collect()
     }
 
     // Every block's definition written and its size set from it; each table's rows, for the ends
@@ -689,8 +804,9 @@ fn same(a: &str, b: &str) -> bool {
 ///
 /// Args:    connection: the writer, in the step's transaction; args: `{ page, changes }` (mcp.rs has
 ///          the schema): each change made in order, a column's `references` once all are
-/// Returns: how many of each were added, changed and deleted, and the page's marks as they are now; one
-///          step of the journal
+/// Returns: how many of each were added, changed and deleted, the relations applied chose the ends of when
+///          they are not the usual ones, and the page's marks as they are now; one step of the journal.
+///          Refused, nothing is done, and every change that cannot be made is told
 pub fn edit_database_tool(connection: &Connection, args: &Value) -> ToolResult {
     let (page, found) = database_page(connection, args)?;
     let region = Region::of(page.region);
@@ -710,27 +826,194 @@ pub fn edit_database_tool(connection: &Connection, args: &Value) -> ToolResult {
         height: bottom - y,
     });
     let mut later = Vec::new();
+    let mut refusals = Refusals::default();
 
     for (i, change) in changes.iter().enumerate() {
-        apply(connection, &mut model, &region, change, &mut later)
-            .map_err(|error| ToolError(format!("changes[{i}]: {}", error.0)))?;
+        let held = later.len();
+
+        if let Err(error) = apply(connection, &mut model, &region, change, &mut later, i) {
+            // What a table refused would have referenced goes with it
+            later.truncate(held);
+            refusals.add(i, change, &error);
+        }
     }
 
     // Relations between tables of one call, whatever the order they are given in
     for reference in later {
-        reference.relate(&mut model)?;
+        let (i, column) = (reference.change, reference.column);
+        let table = reference.table;
+
+        if let Err(error) = reference.relate(&mut model) {
+            let named = ToolError(format!("{}: {}", model.column_name(table, column), error.0));
+            refusals.add(i, &changes[i], &named);
+        }
     }
 
-    write(connection, &page, &region, model)
+    refusals.told()?;
+    let ends = model.settle();
+
+    write(connection, &page, &region, model, ends)
+}
+
+// The changes of a call that cannot be made: all are told, so that the next call is right, but those that
+// only name what another one would have made
+#[derive(Default)]
+struct Refusals {
+    told: Vec<String>,
+    // The names that would be there, or free, had the changes refused been made
+    missing: Vec<String>,
+    following: usize,
+}
+
+impl Refusals {
+    fn add(&mut self, i: usize, change: &Value, error: &ToolError) {
+        if named_in(change).iter().any(|name| self.misses(name)) {
+            self.following += 1;
+        } else {
+            let lines = error.0.lines().map(|line| format!("changes[{i}]: {line}"));
+            self.told.extend(lines);
+        }
+
+        let text = |field: &str| {
+            change[field]
+                .as_str()
+                .map(|text| text.trim().to_lowercase())
+        };
+        let op = change["op"].as_str().unwrap_or_default();
+        let field = match op.split_once('_') {
+            Some(("delete", what)) => what,
+            _ => "name",
+        };
+
+        if let Some(name) = text(field) {
+            self.missing.push(match (op, text("table")) {
+                ("add_column" | "update_column" | "delete_column", Some(table)) => {
+                    format!("{table}.{name}")
+                }
+                _ => name,
+            });
+        }
+    }
+
+    // Whether a name is of something missing, said with its schema or its column, or without
+    fn misses(&self, name: &str) -> bool {
+        self.missing.iter().any(|missing| {
+            name.match_indices(missing.as_str()).any(|(at, _)| {
+                let (before, after) = (&name[..at], &name[at + missing.len()..]);
+                (before.is_empty() || before.ends_with('.'))
+                    && (after.is_empty() || after.starts_with('.'))
+            })
+        })
+    }
+
+    fn told(self) -> Result<(), ToolError> {
+        let Self {
+            mut told,
+            following,
+            ..
+        } = self;
+
+        if told.is_empty() {
+            return Ok(());
+        }
+
+        let more = told.len().saturating_sub(MAX_REFUSALS);
+        told.truncate(MAX_REFUSALS);
+
+        if more > 0 {
+            told.push(format!("and {more} more"));
+        }
+
+        if following > 0 {
+            told.push(format!(
+                "{following} other changes name what these would have made, and were not looked at"
+            ));
+        }
+
+        if told.len() > 1 {
+            told.insert(0, "Nothing was changed. What cannot be done:".into());
+        }
+
+        refuse(told.join("\n"))
+    }
+}
+
+// All that a change names, in lower case
+fn named_in(change: &Value) -> Vec<String> {
+    let mut names: Vec<&str> = Vec::new();
+    let text =
+        |value: &Value, field: &str| -> Option<String> { value[field].as_str().map(str::to_owned) };
+    let columns = change["columns"].as_array().map_or(&[][..], Vec::as_slice);
+    let mut owned: Vec<String> = [
+        "name",
+        "table",
+        "group",
+        "enum",
+        "type",
+        "from",
+        "to",
+        "references",
+    ]
+    .iter()
+    .filter_map(|field| text(change, field))
+    .chain(
+        columns
+            .iter()
+            .filter_map(|column| text(column, "references")),
+    )
+    .collect();
+
+    // A column is missing in its table alone
+    if let Some(table) = text(change, "table") {
+        let own = ["column", "after", "name"]
+            .iter()
+            .filter_map(|field| text(change, field));
+        owned.extend(
+            own.map(|column| format!("{table}.{column}"))
+                .collect::<Vec<_>>(),
+        );
+    }
+
+    // So are those of an index, and those of a relation's pairs
+    let list = |value: &'_ Value| value.as_array().cloned().unwrap_or_default();
+    let column = |one: &Value| one.as_str().or(one["name"].as_str()).map(str::to_owned);
+
+    if let Some(table) = text(change, "table") {
+        let own = list(&change["indexes"]);
+        let own = own.iter().flat_map(|index| list(&index["columns"]));
+        owned.extend(own.filter_map(|one| Some(format!("{table}.{}", column(&one)?))));
+    }
+
+    for pair in list(&change["pairs"]) {
+        for (side, one) in ["from", "to"].iter().zip(list(&pair)) {
+            if let (Some(table), Some(column)) = (text(change, side), column(&one)) {
+                owned.push(format!("{table}.{column}"));
+            }
+        }
+    }
+
+    for field in ["tables", "types"] {
+        let list = change[field].as_array().map_or(&[][..], Vec::as_slice);
+        names.extend(list.iter().filter_map(Value::as_str));
+    }
+
+    owned.extend(names.into_iter().map(str::to_owned));
+    owned
+        .iter()
+        .map(|name| name.trim().to_lowercase())
+        .collect()
 }
 
 // A column's `references`, made a relation once every table of the call is there
 struct Reference {
+    // The change of the call that says it
+    change: usize,
     table: usize,
     column: u32,
     to: String,
-    on_delete: String,
-    unenforced: bool,
+    // What it says of the relation, its columns aside, and whether it says its ends
+    def: Relation,
+    unsaid: bool,
 }
 
 impl Reference {
@@ -739,13 +1022,10 @@ impl Reference {
         let key = key_of(model, to, key)?;
         let link = Relation {
             pairs: vec![(self.column, key)],
-            from_many: true,
-            on_delete: self.on_delete,
-            unenforced: self.unenforced,
-            ..Relation::default()
+            ..self.def
         };
 
-        relate(model, self.table, to, link)
+        relate(model, self.table, to, link, self.unsaid)
     }
 }
 
@@ -854,17 +1134,17 @@ fn free_pairs(
     Ok(())
 }
 
-// A relation added to the model, its columns typed as those they point at when they have no type yet
-fn relate(model: &mut Model, from: usize, to: usize, mut def: Relation) -> Result<(), ToolError> {
+// A relation added to the model, its columns typed as those they point at when they have no type
+// yet; `unsaid`, its ends are set once the call is whole (settle)
+fn relate(
+    model: &mut Model,
+    from: usize,
+    to: usize,
+    def: Relation,
+    unsaid: bool,
+) -> Result<(), ToolError> {
     free_pairs(model, (from, to), &def.pairs, None)?;
     type_pairs(model, (from, to), &def.pairs);
-
-    // Columns that hold their values once at most point from one row at most
-    let pointing: Vec<u32> = def.pairs.iter().map(|pair| pair.0).collect();
-
-    if !def.to_many && holds_once(&model.tables[from].def, &pointing) {
-        def.from_many = false;
-    }
 
     model.links.push(Tie {
         id: None,
@@ -872,6 +1152,7 @@ fn relate(model: &mut Model, from: usize, to: usize, mut def: Relation) -> Resul
         from,
         to,
         def,
+        unsaid,
         deleted: false,
     });
 
@@ -906,6 +1187,7 @@ fn apply(
     region: &Region,
     change: &Value,
     later: &mut Vec<Reference>,
+    i: usize,
 ) -> Result<(), ToolError> {
     let op = required_text(change, "op")?;
 
@@ -925,16 +1207,23 @@ fn apply(
                 TABLE_COLOR,
             );
             let at = model.tables.len();
+            let mut refused = Vec::new();
 
-            for (i, column) in list_arg(change, "columns")?.iter().enumerate() {
-                let within = |error: ToolError| ToolError(format!("columns[{i}]: {}", error.0));
-                add_column(&mut item.def, at, column, None, later).map_err(within)?;
+            for (nth, column) in list_arg(change, "columns")?.iter().enumerate() {
+                if let Err(error) = add_column(&mut item.def, at, column, None, later, i) {
+                    refused.push(format!("columns[{nth}]: {}", error.0));
+                }
+            }
+
+            if !refused.is_empty() {
+                return refuse(refused.join("\n"));
             }
 
             set_table(connection, &mut item, change)?;
             set_place(&mut item, region, change)?;
+            join_group(model, &mut item.brick, change)?;
             model.tables.push(item);
-            join_group(model, at, change)
+            Ok(())
         }
         "update_table" => {
             let at = model.table_at(change.get("table").unwrap_or(&Value::Null), "table")?;
@@ -950,7 +1239,10 @@ fn apply(
             unlocked(&model.tables[at])?;
             set_table(connection, &mut model.tables[at], change)?;
             set_place(&mut model.tables[at], region, change)?;
-            join_group(model, at, change)
+            let mut brick = model.tables[at].brick.clone();
+            join_group(model, &mut brick, change)?;
+            model.tables[at].brick = brick;
+            Ok(())
         }
         "delete_table" => {
             let at = model.table_at(change.get("table").unwrap_or(&Value::Null), "table")?;
@@ -964,7 +1256,7 @@ fn apply(
             let at = model.table_at(change.get("table").unwrap_or(&Value::Null), "table")?;
             unlocked(&model.tables[at])?;
             let after = place_after(model, at, change)?;
-            add_column(&mut model.tables[at].def, at, change, after, later)
+            add_column(&mut model.tables[at].def, at, change, after, later, i)
         }
         "update_column" => {
             let (at, column) = column_arg(model, change)?;
@@ -986,7 +1278,7 @@ fn apply(
                 def.columns.insert(to, moved);
             }
 
-            reference_of(change, at, id, later)
+            reference_of(change, at, id, later, i)
         }
         "delete_column" => {
             let (at, column) = column_arg(model, change)?;
@@ -995,6 +1287,7 @@ fn apply(
 
             for index in &mut def.indexes {
                 index.columns.retain(|other| *other != id);
+                index.descending.retain(|other| *other != id);
             }
 
             def.indexes.retain(|index| !index.columns.is_empty());
@@ -1031,7 +1324,9 @@ fn apply(
             };
             let mut item = Item::made(def, SHAPE_ENUM, ENUM_COLOR);
             set_type(&mut item.def, change)?;
+            set_color(connection, &mut item, change)?;
             set_place(&mut item, region, change)?;
+            join_group(model, &mut item.brick, change)?;
             model.types.push(item);
             Ok(())
         }
@@ -1042,6 +1337,10 @@ fn apply(
             free_type(model, (&schema, &name), Some(at))?;
             rename_type(model, at, schema, name);
             set_type(&mut model.types[at].def, change)?;
+            set_color(connection, &mut model.types[at], change)?;
+            let mut brick = model.types[at].brick.clone();
+            join_group(model, &mut brick, change)?;
+            move_type(model, at, brick.parent);
             set_place(&mut model.types[at], region, change)
         }
         "delete_enum" | "delete_type" => {
@@ -1058,7 +1357,14 @@ fn apply(
                 ));
             }
 
-            let mut item = Item::made(Group::default(), SHAPE_FRAME, GROUP_COLOR);
+            // The tint the fewest of the page's groups have, so that two are told apart
+            let used: Vec<u8> = model
+                .groups
+                .iter()
+                .filter(|group| !group.deleted)
+                .map(|group| group.brick.color)
+                .collect();
+            let mut item = Item::made(Group::default(), SHAPE_FRAME, next_tint(&used));
             item.brick.text = name;
             item.brick.border = 1;
             item.brick.text_size = 1;
@@ -1085,9 +1391,13 @@ fn apply(
             let at = model.group_at(&required_text(change, "group")?)?;
             unlocked(&model.groups[at])?;
 
-            // Its tables stay where they are, in no group
-            for table in model.members(&model.groups[at]) {
+            // Its tables and its types stay where they are, in no group
+            for table in model.members(at) {
                 model.tables[table].brick.parent = BrickRef::None;
+            }
+
+            for one in model.type_members(at) {
+                model.types[one].brick.parent = BrickRef::None;
             }
 
             model.groups[at].deleted = true;
@@ -1117,14 +1427,8 @@ fn apply(
                 ..Relation::default()
             };
             set_relation(&mut def, change)?;
-            relate(model, from, to, def)?;
-
             // Said, the ends are as they are said
-            if let (Some(_), Some(link)) = (text_arg(change, "ends")?, model.links.last_mut()) {
-                set_relation(&mut link.def, change)?;
-            }
-
-            Ok(())
+            relate(model, from, to, def, text_arg(change, "ends")?.is_none())
         }
         "update_relation" => {
             let at = relation_arg(model, change)?;
@@ -1137,6 +1441,7 @@ fn apply(
                 model.links[at].def.pairs = pairs;
             }
 
+            model.links[at].unsaid &= text_arg(change, "ends")?.is_none();
             set_relation(&mut model.links[at].def, change)
         }
         "unrelate" => {
@@ -1252,6 +1557,7 @@ fn add_column(
     given: &Value,
     after: Option<usize>,
     later: &mut Vec<Reference>,
+    change: usize,
 ) -> Result<(), ToolError> {
     let name = name_arg(given, "name")?;
     free_column(table, &name, None)?;
@@ -1267,7 +1573,7 @@ fn add_column(
         .columns
         .insert(after.unwrap_or(table.columns.len()), column);
 
-    reference_of(given, at, id, later)
+    reference_of(given, at, id, later, change)
 }
 
 fn reference_of(
@@ -1275,21 +1581,25 @@ fn reference_of(
     table: usize,
     column: u32,
     later: &mut Vec<Reference>,
+    change: usize,
 ) -> Result<(), ToolError> {
     if let Some(to) = text_arg(given, "references")? {
-        let unenforced = flag_arg(given, "enforced")? == Some(false);
-        let on_delete = on_delete_arg(given)?.unwrap_or_default();
-
-        if unenforced && !on_delete.is_empty() {
-            return refuse(NOT_ENFORCED);
-        }
+        let mut def = Relation {
+            from_many: true,
+            ..Relation::default()
+        };
+        // The column's own purpose and state are its own: the relation's purpose has a field of its own
+        set_ends(&mut def, given)?;
+        set_text(&mut def.purpose, given, "referencesPurpose")?;
+        let unsaid = text_arg(given, "ends")?.is_none();
 
         later.push(Reference {
+            change,
             table,
             column,
             to,
-            on_delete,
-            unenforced,
+            def,
+            unsaid,
         });
     }
 
@@ -1346,47 +1656,48 @@ fn set_table(
     set_text(&mut item.def.purpose, given, "purpose")?;
     set_state(&mut item.def.state, given)?;
 
-    if let Some(color) = text_arg(given, "color")? {
-        item.brick.color = color_named(connection, &color)?;
-    }
+    set_color(connection, item, given)?;
 
     if given.get("indexes").is_some_and(|list| !list.is_null()) {
         let table = &item.def;
         let indexes = list_arg(given, "indexes")?
             .iter()
             .map(|index| {
-                let names = names_arg(index, "columns")?.unwrap_or_default();
+                let given = list_arg(index, "columns")?;
 
-                if names.is_empty() {
+                if given.is_empty() {
                     return refuse("indexes: an index names its columns");
                 }
 
-                let columns = names
-                    .iter()
-                    .map(|name| {
-                        table
-                            .columns
-                            .iter()
-                            .find(|column| same(&column.name, name))
-                            .map(|column| column.id)
-                            .ok_or_else(|| {
-                                ToolError(format!(
-                                    "indexes: {} has no column \"{name}\"",
-                                    table.name
-                                ))
-                            })
-                    })
-                    .collect::<Result<Vec<_>, _>>()?;
-
-                Ok(Index {
+                let mut made = Index {
                     name: line_arg(index, "name")?.unwrap_or_default(),
                     unique: flag_arg(index, "unique")?.unwrap_or(false),
-                    columns,
-                    condition: text_arg(index, "condition")?
-                        .unwrap_or_default()
-                        .trim()
-                        .to_owned(),
-                })
+                    ..Index::default()
+                };
+                set_text(&mut made.condition, index, "condition")?;
+                set_text(&mut made.purpose, index, "purpose")?;
+
+                // Each a name, or one with its order
+                for one in given {
+                    let name = one.as_str().or_else(|| one["name"].as_str());
+                    let Some(name) = name else {
+                        return refuse(
+                            "indexes: each column is a name, or { \"name\": \"created_at\", \"descending\": true }",
+                        );
+                    };
+                    let Some(column) = table.columns.iter().find(|column| same(&column.name, name))
+                    else {
+                        return refuse(format!("indexes: {} has no column \"{name}\"", table.name));
+                    };
+
+                    made.columns.push(column.id);
+
+                    if one.is_object() && flag_arg(one, "descending")? == Some(true) {
+                        made.descending.push(column.id);
+                    }
+                }
+
+                Ok(made)
             })
             .collect::<Result<Vec<_>, ToolError>>()?;
         item.def.indexes = indexes;
@@ -1410,6 +1721,20 @@ fn set_table(
                 Ok(rule)
             })
             .collect::<Result<_, ToolError>>()?;
+    }
+
+    Ok(())
+}
+
+// Its colour, when one is given: it is then its own, whatever its group's
+fn set_color<T>(
+    connection: &Connection,
+    item: &mut Item<T>,
+    given: &Value,
+) -> Result<(), ToolError> {
+    if let Some(color) = text_arg(given, "color")? {
+        item.brick.color = color_named(connection, &color)?;
+        item.colored = true;
     }
 
     Ok(())
@@ -1449,7 +1774,7 @@ fn set_column(column: &mut Column, given: &Value) -> Result<(), ToolError> {
 fn type_arg(model: &Model, op: &str, change: &Value) -> Result<usize, ToolError> {
     let is_enum = op.ends_with("enum");
     let field = if is_enum { "enum" } else { "type" };
-    let at = model.type_at(&required_text(change, field)?, is_enum)?;
+    let at = model.type_at(&required_text(change, field)?, Some(is_enum))?;
     unlocked(&model.types[at])?;
 
     Ok(at)
@@ -1610,7 +1935,7 @@ fn set_group(
             .map(|name| model.table_at(&json!(name), "tables"))
             .collect::<Result<BTreeSet<_>, _>>()?;
 
-        for table in model.members(&model.groups[at]) {
+        for table in model.members(at) {
             if !wanted.contains(&table) {
                 model.tables[table].brick.parent = BrickRef::None;
             }
@@ -1623,24 +1948,61 @@ fn set_group(
         }
     }
 
-    Ok(())
-}
+    if let Some(names) = names_arg(given, "types")? {
+        let wanted = names
+            .iter()
+            .map(|name| model.type_at(name, None))
+            .collect::<Result<BTreeSet<_>, _>>()?;
 
-// A table's `group`: the one it joins, "" for none
-fn join_group(model: &mut Model, at: usize, given: &Value) -> Result<(), ToolError> {
-    match text_arg(given, "group")? {
-        None => {}
-        Some(name) if name.is_empty() => model.tables[at].brick.parent = BrickRef::None,
-        Some(name) => {
-            let group = model.group_at(&name)?;
-            model.tables[at].brick.parent = group_ref(group, &model.groups[group]);
+        for one in model.type_members(at) {
+            if !wanted.contains(&one) {
+                move_type(model, one, BrickRef::None);
+            }
+        }
+
+        let frame = group_ref(at, &model.groups[at]);
+
+        for one in wanted {
+            move_type(model, one, frame.clone());
         }
     }
 
     Ok(())
 }
 
+// The `group` a table or a type says: the one its brick joins, "" for none
+fn join_group(model: &Model, brick: &mut BrickFields, given: &Value) -> Result<(), ToolError> {
+    match text_arg(given, "group")? {
+        None => {}
+        Some(name) if name.is_empty() => brick.parent = BrickRef::None,
+        Some(name) => {
+            let group = model.group_at(&name)?;
+            brick.parent = group_ref(group, &model.groups[group]);
+        }
+    }
+
+    Ok(())
+}
+
+// A type put in a group, or in none. What joins one from elsewhere is given a place in it, unless it is
+// locked: its frame would else reach for it across the page
+fn move_type(model: &mut Model, at: usize, parent: BrickRef) {
+    let item = &mut model.types[at];
+
+    if item.brick.parent != parent {
+        item.placed &= parent == BrickRef::None || item.brick.locked;
+        item.brick.parent = parent;
+    }
+}
+
 fn set_relation(def: &mut Relation, given: &Value) -> Result<(), ToolError> {
+    set_ends(def, given)?;
+    set_text(&mut def.purpose, given, "purpose")?;
+    set_state(&mut def.state, given)
+}
+
+// How many rows stand at its ends, and what guarantees it
+fn set_ends(def: &mut Relation, given: &Value) -> Result<(), ToolError> {
     if let Some(ends) = text_arg(given, "ends")? {
         let Some((_, from, to)) = ENDS.iter().find(|(name, _, _)| *name == ends) else {
             return refuse(format!(
@@ -1667,8 +2029,7 @@ fn set_relation(def: &mut Relation, given: &Value) -> Result<(), ToolError> {
         def.on_delete = on_delete;
     }
 
-    set_text(&mut def.purpose, given, "purpose")?;
-    set_state(&mut def.state, given)
+    Ok(())
 }
 
 fn on_delete_arg(given: &Value) -> Result<Option<String>, ToolError> {
@@ -1764,7 +2125,13 @@ impl Counts {
 }
 
 // The model written: what differs alone, in one batch, one step of the journal
-fn write(connection: &Connection, page: &Page, region: &Region, mut model: Model) -> ToolResult {
+fn write(
+    connection: &Connection,
+    page: &Page,
+    region: &Region,
+    mut model: Model,
+    ends: Vec<String>,
+) -> ToolResult {
     let sizes = model.fit();
     let moved = if model.arranged {
         model.free = free_objects(connection, region)?;
@@ -1926,6 +2293,10 @@ fn write(connection: &Connection, page: &Page, region: &Region, mut model: Model
         "deleted": deleted.0,
         "marks": marks,
     });
+
+    if !ends.is_empty() {
+        answer["ends"] = json!(ends);
+    }
 
     if !moved.is_empty() {
         answer["note"] = json!(format!(

@@ -108,8 +108,17 @@ describe('the inspector of a database page', () => {
     press('button', 'id');
     press('switch', 'Unique');
     write('Rows', 'placed_on is not null');
+    press('button', 'placed_on descending');
+    write('For', 'The last orders first');
     expect(table('orders')?.def.indexes).toEqual([
-      { name: '', unique: true, columns: [2, 1], condition: 'placed_on is not null' },
+      {
+        name: '',
+        unique: true,
+        columns: [2, 1],
+        descending: [2],
+        condition: 'placed_on is not null',
+        purpose: 'The last orders first',
+      },
     ]);
     // A rule that says nothing is not one yet
     press('button', 'index on placed_on, id');
@@ -231,6 +240,11 @@ describe('the inspector of a database page', () => {
       def: { purpose: 'What is sold', state: 'planned' },
     });
     expect(history.undoCount).toBe(steps + 3);
+    // An enum it holds is listed with it, as its tables are
+    act(() => {
+      desk.edit((draft) => draft.addType(newEnum('states'), { x: 40, y: 60 }) !== '');
+    });
+    expect(await screen.findByRole('region', { name: 'Types (1)' })).toBeTruthy();
     // Its keys are the board's: a letter typed is no column's
     expect(desk.get().target?.kind).toBe('group');
   });

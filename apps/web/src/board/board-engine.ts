@@ -335,7 +335,7 @@ const TOOL_SHAPES: Partial<Record<Tool, number>> = {
 const shapeOf = (tool: Tool): number => TOOL_SHAPES[tool] ?? SHAPE_RECTANGLE;
 
 // What makes a frame a group of tables, as writeDefinition writes one that says nothing yet (it is not in
-// the first script): blue until it is given a colour
+// the first script). Its colour is the desk's to choose (`tint`), blue before its code is there
 const GROUP = {
   fill: 2,
   color: 2,
@@ -2958,7 +2958,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     }
 
     // A frame drawn with the Group tool is a group of tables (docs/specs/database-diagram.md, item 4)
-    const brick = shell.get().tool === 'group' ? { ...drawn, ...GROUP } : drawn;
+    const brick = shell.get().tool === 'group' ? { ...drawn, ...GROUP, ...desk?.tint } : drawn;
 
     const ref = nextRef();
 

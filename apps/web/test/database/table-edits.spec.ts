@@ -15,6 +15,14 @@ import {
 } from '../../src/database/table-edits.js';
 
 const add = (table: TableDef, name: string): TableDef => addColumn(table, { name })?.table ?? table;
+const INDEX = {
+  name: '',
+  unique: false,
+  columns: [],
+  descending: [],
+  condition: '',
+  purpose: '',
+};
 const names = (table: TableDef): string[] => table.columns.map((column) => column.name);
 
 describe('table edits', () => {
@@ -57,14 +65,25 @@ describe('table edits', () => {
       name: '',
       unique: false,
       columns: [2],
+      descending: [],
       condition: 'total > 0',
+      purpose: '',
     });
     expect(table.indexes).toHaveLength(1);
-    expect(setIndex(table, 1, { name: '', unique: false, columns: [9], condition: '' })).toBe(
-      table,
-    );
+    expect(setIndex(table, 1, { ...INDEX, columns: [9] })).toBe(table);
     expect(setIndex(table, 0, null).indexes).toEqual([]);
     expect(deleteColumn(table, 2).indexes).toEqual([]);
+    expect(readDefinition(writeDefinition(table))).toEqual(table);
+  });
+
+  it('keeps the descending columns of an index among its own, in their order', () => {
+    const table = setIndex(add(add(newTable('orders'), 'total'), 'placed_on'), 0, {
+      ...INDEX,
+      columns: [3, 2],
+      descending: [2, 1, 3],
+    });
+    expect(table.indexes[0]?.descending).toEqual([3, 2]);
+    expect(deleteColumn(table, 3).indexes).toEqual([{ ...INDEX, columns: [2], descending: [2] }]);
     expect(readDefinition(writeDefinition(table))).toEqual(table);
   });
 

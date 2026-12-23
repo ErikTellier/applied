@@ -8,7 +8,7 @@ use applied_contracts::change::{BoardChange, BrickRef, parse_changes};
 use applied_contracts::chunk::{decode_chunk, encode_chunk};
 use applied_contracts::database::{
     Column, Definition, Level, Table, holds_once, is_definition, linking_column, named_at,
-    read_definition, renamed_word, same_type,
+    next_tint, read_definition, renamed_word, same_type,
 };
 use applied_contracts::database_layout::{
     Placed, relation_ends, table_size, text_width, type_size,
@@ -245,6 +245,11 @@ fn reads_each_definition_and_sizes_its_block_as_recorded() {
         let at = number(&case["at"]) as usize;
         let now = renamed_word(case["word"].as_str().unwrap(), at, &all, &after);
         assert_eq!(json!(now), case["now"], "{case}");
+    }
+
+    for case in list("tints") {
+        let used: Vec<u8> = case["used"].as_array().unwrap().iter().map(small).collect();
+        assert_eq!(json!(next_tint(&used)), case["next"], "{case}");
     }
 
     for case in list("links") {

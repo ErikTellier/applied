@@ -8,6 +8,7 @@ import { placeOfMark, slipsOf } from '../../src/database/slips.js';
 import { inState } from '../../src/database/states.js';
 
 type TableDef = Extract<Definition, { kind: 'table' }>;
+type TypeDef = Extract<Definition, { kind: 'enum' | 'type' }>;
 const read = (definition: object): Definition => {
   const def = readDefinition(JSON.stringify(definition));
 
@@ -46,7 +47,12 @@ const model: DatabaseModel = {
     ['#3', table('#3', { name: 'sites', columns: [column(1, '')] }, '#8')],
     ['#4', table('#4', { name: 'alone', columns: [] })],
   ]),
-  types: new Map(),
+  types: new Map([
+    [
+      '#6',
+      { ...place, key: '#6', parent: '#8', def: read({ kind: 'enum', name: 'kinds' }) as TypeDef },
+    ],
+  ]),
   groups: new Map([
     [
       '#8',
@@ -82,7 +88,7 @@ const idOf = (key: string): number | undefined => (key === 'a#7' ? 7 : undefined
 describe('inState', () => {
   it('has the tables, the columns and the tables of a group of that state, each counted once', () => {
     const planned = inState(model, 'planned');
-    expect([...planned.blocks]).toEqual(['#2', '#3']);
+    expect([...planned.blocks]).toEqual(['#2', '#3', '#6']);
     expect(planned.rows).toEqual([{ key: '#2', column: 2 }]);
     // The group and the column: the table of the group says nothing itself
     expect(planned.count).toBe(2);

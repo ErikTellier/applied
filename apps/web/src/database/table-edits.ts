@@ -190,7 +190,11 @@ export function deleteColumn(table: TableDef, column: number): TableDef {
     ...table,
     columns: table.columns.filter(({ id }) => id !== column),
     indexes: table.indexes
-      .map((index) => ({ ...index, columns: index.columns.filter((id) => id !== column) }))
+      .map((index) => ({
+        ...index,
+        columns: index.columns.filter((id) => id !== column),
+        descending: index.descending.filter((id) => id !== column),
+      }))
       .filter((index) => index.columns.length > 0),
   };
 }
@@ -200,7 +204,8 @@ export function deleteColumn(table: TableDef, column: number): TableDef {
  *
  * Args:    table; at: the place of the index among the table's, its length for a new one; index: what
  *          it is, null to delete it
- * Returns: the table with it; the same one for an index of no column of the table, or one too many
+ * Returns: the table with it, its descending columns those it has, in their order; the same one for an
+ *          index of no column of the table, or one too many
  */
 export function setIndex(table: TableDef, at: number, index: IndexDef | null): TableDef {
   const known = new Set(table.columns.map(({ id }) => id));
@@ -213,7 +218,13 @@ export function setIndex(table: TableDef, at: number, index: IndexDef | null): T
   }
 
   const indexes = [...table.indexes];
-  indexes.splice(at, 1, ...(index ? [index] : []));
+  indexes.splice(
+    at,
+    1,
+    ...(index
+      ? [{ ...index, descending: index.columns.filter((id) => index.descending.includes(id)) }]
+      : []),
+  );
 
   return { ...table, indexes };
 }
