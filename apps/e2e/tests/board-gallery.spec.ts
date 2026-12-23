@@ -1,9 +1,10 @@
 // The gallery in the app (docs/specs/gallery.md): each of its pages opened without an error, its
 // presentation and both its control apps played with clicks alone from the first screen to the last,
-// and its slider's value moved, which its results, its arrow and its test follow. The worker's board
+// and its sliders moved: the wind's, which its results, its arrow and its test follow, and that of the
+// test flights, which the whole dashboard follows, plots and sentence included. The worker's board
 // is the gallery for these tests, and given back as it was after them.
 import { expect, test, type Page } from '../support/test.js';
-import { boardFrame } from '../support/board-view.js';
+import { boardFrame, query } from '../support/board-view.js';
 import { readStats } from '../support/stats.js';
 import { type Hooks, onScreen } from '../support/test-bricks.js';
 import { E2E, E2E_SQUARES, seedBoard, seedGallery } from '../servers.js';
@@ -220,4 +221,56 @@ test('follows the wind to its results, its arrow and its test', async ({ page })
   expect(gives(after, 'Flight time')).not.toBe(gives(before, 'Flight time'));
   const carried = (lines: Lines): string[] => lines.arrows.map((arrow) => arrow.result.text);
   expect(carried(after)).not.toEqual(carried(before));
+});
+
+test('follows the calmer flights in every figure and plot of the dashboard', async ({ page }) => {
+  interface Line {
+    id: number;
+    name: string;
+    home: number;
+    result?: { text: string };
+  }
+  const { id = 0 } = (await pagesOf()).find((one) => one.title === 'Test flights') ?? {};
+  const read = async (): Promise<Map<string, string>> =>
+    new Map(
+      (await get<{ variables: Line[] }>('/v1/variables')).variables
+        .filter((line) => line.home === id)
+        // A plot's result holds what it draws
+        .map((line) => [line.name, JSON.stringify(line.result)]),
+    );
+  const before = await read();
+  expect(before.get('Is it the propeller?')).toContain('The means differ');
+
+  const [slid] = await query<{ brick: number }>(
+    `SELECT f.brick FROM brick_formula f JOIN variable v ON v.id = f.line
+     WHERE v.name = 'Which flights/Wind up to'`,
+    [],
+  );
+  await page.goto(`/?page=${String(id)}&stats`);
+  await page.waitForFunction(() => (window as unknown as Hooks).__board !== undefined);
+  await page.locator('canvas').first().waitFor();
+  await page.waitForTimeout(TRANSITION_MS);
+
+  const box = await boxOf(page, slid?.brick ?? 0);
+  const view = { view: await readStats(page), size: await boardFrame(page) };
+  const at = onScreen(view, box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.click(at.x, at.y);
+  const slider = page.getByRole('group', { name: 'Slider' }).getByRole('slider');
+  await slider.focus();
+  await slider.press('End');
+
+  await expect
+    .poll(async () => (await read()).get('Is it the propeller?'))
+    .toContain('No difference shown');
+  const after = await read();
+  for (const name of [
+    'Flights kept',
+    'Narrow, on average',
+    'Wide, on average',
+    'Minutes in the air',
+    'The wind shortens them',
+    'How often',
+  ]) {
+    expect(after.get(name), name).not.toBe(before.get(name));
+  }
 });

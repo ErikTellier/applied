@@ -1,0 +1,234 @@
+{
+  "style": { "background": "#F4F5F8", "grid": "none" },
+  "steps": [
+    {
+      "tool": "check_sheet",
+      "name": "sheet",
+      "title": "Plots",
+      "lead": "A formula that gives a picture: it is drawn in its box, and follows what it reads.",
+      "groups": [
+        {
+          "title": "Curves",
+          "column": 0,
+          "columns": 2,
+          "with": {
+            "fill": "#FFFFFF",
+            "corners": 10,
+            "stroke": { "color": "#94A3B8", "width": 1.5 },
+            "color": "#111827"
+          },
+          "cell": [340, 240],
+          "samples": [
+            {
+              "name": "Type one",
+              "try": "Select the box, press =, type plot(x^2 - 1), Enter.",
+              "see": "The curve while you type, then in the box.",
+              "draw": {
+                "op": "add",
+                "x": 0,
+                "y": 0,
+                "width": 340,
+                "height": 240,
+                "fill": "#FFFFFF",
+                "corners": 10,
+                "stroke": { "color": "#4F46E5", "width": 2 },
+                "color": "#111827",
+                "text": ""
+              }
+            },
+            {
+              "name": "What matters, marked",
+              "try": "Double-click it, follow the curve with the pointer.",
+              "see": "Its place in decimals. The dots are exact: √2, not 1.414.",
+              "draw": {
+                "formula": "plot(x^2 - 2; 1 - x; x = -3..3; roots; extrema; intersections)"
+              }
+            },
+            {
+              "name": "Letters are sliders",
+              "try": "Press the plot: two sliders show under it. Drag them.",
+              "see": "The curve bends with the hand.",
+              "height": 314,
+              "draw": [
+                {
+                  "op": "add",
+                  "x": 0,
+                  "y": 0,
+                  "width": 165,
+                  "height": 62,
+                  "fill": "#FEF3C7",
+                  "corners": 10,
+                  "stroke": { "color": "#94A3B8", "width": 1.5 },
+                  "color": "#111827",
+                  "name": "a",
+                  "value": "1"
+                },
+                {
+                  "op": "add",
+                  "x": 175,
+                  "y": 0,
+                  "width": 165,
+                  "height": 62,
+                  "fill": "#FEF3C7",
+                  "corners": 10,
+                  "stroke": { "color": "#94A3B8", "width": 1.5 },
+                  "color": "#111827",
+                  "name": "b",
+                  "value": "2"
+                },
+                {
+                  "op": "add",
+                  "x": 0,
+                  "y": 74,
+                  "width": 340,
+                  "height": 240,
+                  "fill": "#FFFFFF",
+                  "corners": 10,
+                  "stroke": { "color": "#94A3B8", "width": 1.5 },
+                  "color": "#111827",
+                  "formula": "plot(a sin(b x); x = -pi..pi)"
+                }
+              ]
+            },
+            {
+              "name": "Its axes have units",
+              "try": "Double-click the formula of Drag, change 0.04 to 0.08.",
+              "see": "Twice the force, on the numbers of the axis.",
+              "height": 314,
+              "draw": [
+                {
+                  "op": "add",
+                  "x": 0,
+                  "y": 0,
+                  "width": 340,
+                  "height": 62,
+                  "fill": "#FFFFFF",
+                  "corners": 10,
+                  "stroke": { "color": "#94A3B8", "width": 1.5 },
+                  "color": "#111827",
+                  "name": "Drag",
+                  "formula": "v -> 0.5 * 1.2 kg/m^3 * 0.04 m^2 * v^2",
+                  "shown": 3
+                },
+                {
+                  "op": "add",
+                  "x": 0,
+                  "y": 74,
+                  "width": 340,
+                  "height": 240,
+                  "fill": "#FFFFFF",
+                  "corners": 10,
+                  "stroke": { "color": "#94A3B8", "width": 1.5 },
+                  "color": "#111827",
+                  "formula": "plot(Drag; v = 0 m/s..25 m/s)"
+                }
+              ]
+            },
+            {
+              "name": "Go inside",
+              "try": "Double-click it, turn the wheel, drag. Escape leaves.",
+              "see": "The numbers follow, and a dot reads the curve.",
+              "draw": { "formula": "plot(sin(x) / x; x = -20..20)" }
+            },
+            {
+              "name": "Pieces on the same axes",
+              "draw": {
+                "formula": "plot(x^2 / 4; points([1; 2; 3; 4]; [0.4; 0.8; 2.5; 3.8]); line([0; 5]; [0; 5]); x = 0..5)"
+              }
+            }
+          ]
+        },
+        {
+          "title": "Paths, equations and regions",
+          "column": 1,
+          "columns": 3,
+          "with": {
+            "fill": "#FFFFFF",
+            "corners": 10,
+            "stroke": { "color": "#94A3B8", "width": 1.5 },
+            "color": "#111827"
+          },
+          "cell": [340, 240],
+          "samples": [
+            {
+              "name": "A path, followed by t",
+              "draw": { "formula": "plot((t cos(t); t sin(t)); t = 0..6pi)" }
+            },
+            {
+              "name": "By the angle",
+              "try": "Select it, press F2, change cos(θ) to cos(3θ).",
+              "see": "A flower of three petals.",
+              "draw": { "formula": "polar(1 + cos(θ))" }
+            },
+            {
+              "name": "An equation and a region",
+              "try": "Drag the box taller by its lower edge.",
+              "see": "The circle stays round.",
+              "draw": { "formula": "plot(x^2 + y^2 = 4; y < x^2 - 1)" }
+            }
+          ]
+        },
+        {
+          "title": "Surfaces, turned by hand",
+          "column": 1,
+          "columns": 3,
+          "with": {
+            "fill": "#FFFFFF",
+            "corners": 10,
+            "stroke": { "color": "#94A3B8", "width": 1.5 },
+            "color": "#111827"
+          },
+          "cell": [340, 240],
+          "samples": [
+            {
+              "name": "Heights over a floor",
+              "try": "Double-click the surface, then drag it.",
+              "see": "It turns and tilts. Escape: the turn is kept.",
+              "span": 2,
+              "height": 300,
+              "draw": {
+                "name": "Waves",
+                "formula": "plot3d(sin(x) cos(y); x = -pi..pi; y = -pi..pi)"
+              }
+            },
+            {
+              "name": "With units",
+              "try": "Double-click it, then point at the surface.",
+              "see": "The place under the pointer, in its units.",
+              "height": 300,
+              "draw": {
+                "name": "Kinetic energy",
+                "formula": "plot3d(0.5 m v^2; m = 0 kg..2 kg; v = 0 m/s..10 m/s)"
+              }
+            },
+            {
+              "name": "Places given by two letters",
+              "try": "Double-click it, then press the arrow keys.",
+              "see": "The ring turns, as long on its three axes.",
+              "draw": {
+                "name": "Torus",
+                "formula": "plot3d(((2 + cos(v)) cos(u); (2 + cos(v)) sin(u); sin(v)); u = 0..2pi; v = 0..2pi)"
+              }
+            },
+            {
+              "name": "Two that cross",
+              "try": "Double-click it, then turn the wheel over it.",
+              "see": "Another range, worked out again; a line where they meet.",
+              "draw": {
+                "name": "A bowl and a slope",
+                "formula": "plot3d((x^2 + y^2) / 4; 2 + x / 2; x = -3..3; y = -3..3)"
+              }
+            },
+            {
+              "name": "Nothing where it has no value",
+              "draw": {
+                "name": "Dome",
+                "formula": "plot3d(sqrt(9 - x^2 - y^2); x = -4..4; y = -4..4)"
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

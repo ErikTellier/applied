@@ -1,0 +1,250 @@
+{
+  "style": { "background": "#F4F5F8", "grid": "none" },
+  "steps": [
+    {
+      "tool": "check_sheet",
+      "name": "sheet",
+      "title": "Statistics",
+      "lead": "Measures kept as a list, what a word says of them, and the chart that shows them.",
+      "groups": [
+        {
+          "title": "A list, and what it says",
+          "column": 0,
+          "columns": 4,
+          "with": {
+            "fill": "#FFFFFF",
+            "corners": 10,
+            "stroke": { "color": "#94A3B8", "width": 1.5 },
+            "color": "#111827"
+          },
+          "cell": [176, 64],
+          "samples": [
+            {
+              "name": "Ten measures in one box",
+              "try": "Double-click the list, change 14.9 to 12.5, Enter.",
+              "see": "The mean and the spread fall; the median stays.",
+              "span": 4,
+              "height": 92,
+              "draw": {
+                "name": "Laps",
+                "formula": "[12.1; 11.8; 12.6; 13.0; 12.2; 11.8; 14.9; 12.4; 12.7; 11.9] s"
+              }
+            },
+            { "name": "How many", "draw": { "formula": "count(Laps)" } },
+            { "name": "Their mean", "draw": { "formula": "mean(Laps)" } },
+            { "name": "The middle one", "draw": { "formula": "median(Laps)" } },
+            { "name": "The most frequent", "draw": { "formula": "mode(Laps)" } },
+            { "name": "The smallest", "draw": { "formula": "min(Laps)" } },
+            { "name": "The largest", "draw": { "formula": "max(Laps)" } },
+            { "name": "From end to end", "draw": { "formula": "range(Laps)" } },
+            { "name": "The middle half", "draw": { "formula": "iqr(Laps)" } },
+            { "name": "Spread of a sample", "draw": { "formula": "stdev(Laps)" } },
+            { "name": "Its square", "draw": { "formula": "var(Laps)" } },
+            { "name": "Of a population", "draw": { "formula": "pstdev(Laps)" } },
+            { "name": "Its square too", "draw": { "formula": "pvar(Laps)" } },
+            { "name": "Nine in ten under", "draw": { "formula": "quantile(Laps; 90 %)" } },
+            {
+              "name": "Mean by weight",
+              "span": 2,
+              "draw": { "formula": "weighted mean([12; 15; 9]; [3; 2; 1])" }
+            },
+            { "name": "All added", "draw": { "formula": "sum(Laps)" } }
+          ]
+        },
+        {
+          "title": "Ordered, chosen, changed",
+          "column": 0,
+          "columns": 2,
+          "with": {
+            "fill": "#FFFFFF",
+            "corners": 10,
+            "stroke": { "color": "#94A3B8", "width": 1.5 },
+            "color": "#111827"
+          },
+          "cell": [380, 64],
+          "samples": [
+            { "name": "From the smallest", "draw": { "formula": "sort(Laps)" } },
+            { "name": "The last one first", "draw": { "formula": "reverse(Laps)" } },
+            { "name": "Each value once", "draw": { "formula": "unique(Laps)" } },
+            {
+              "name": "Those that pass a test",
+              "draw": { "formula": "filter(Laps; t -> t < 12.3 s)" }
+            },
+            { "name": "A function of each", "draw": { "formula": "map([1; 2; 3]; n -> 2^n)" } },
+            { "name": "Each added to those before", "draw": { "formula": "cumsum([3; 1; 2; 2])" } },
+            { "name": "From one to the next", "draw": { "formula": "diff([3; 5; 4; 9])" } },
+            { "name": "Two lists as pairs", "draw": { "formula": "zip([1; 2; 3]; [4; 5; 6])" } }
+          ]
+        },
+        {
+          "title": "Drawn",
+          "column": 1,
+          "columns": 2,
+          "with": {
+            "fill": "#FFFFFF",
+            "corners": 10,
+            "stroke": { "color": "#94A3B8", "width": 1.5 },
+            "color": "#111827"
+          },
+          "cell": [340, 220],
+          "samples": [
+            {
+              "name": "How many in each range",
+              "try": "Press Laps, then Histogram under it.",
+              "see": "A chart of its own, tied by an arrow, in the free room above.",
+              "height": 294,
+              "draw": { "formula": "histogram(Laps)" }
+            },
+            {
+              "name": "Boxes side by side",
+              "try": "Point at the dot apart, once inside.",
+              "see": "The lap that was too long.",
+              "height": 294,
+              "draw": [
+                {
+                  "op": "add",
+                  "x": 0,
+                  "y": 0,
+                  "width": 340,
+                  "height": 62,
+                  "fill": "#FFFFFF",
+                  "corners": 10,
+                  "stroke": { "color": "#94A3B8", "width": 1.5 },
+                  "color": "#111827",
+                  "name": "Next day",
+                  "formula": "[12.9; 13.1; 12.6; 13.4; 12.8; 13.0] s",
+                  "shown": 5
+                },
+                {
+                  "op": "add",
+                  "x": 0,
+                  "y": 74,
+                  "width": 340,
+                  "height": 220,
+                  "fill": "#FFFFFF",
+                  "corners": 10,
+                  "stroke": { "color": "#94A3B8", "width": 1.5 },
+                  "color": "#111827",
+                  "formula": "boxplot(Laps; Next day)"
+                }
+              ]
+            },
+            {
+              "name": "A bar a value",
+              "try": "Select it, press F2, change 14 to 4.",
+              "see": "The bar falls while you type.",
+              "draw": { "formula": "bars([Blades; Tower; Gearbox; Cables]; [14; 9; 6; 3])" }
+            },
+            {
+              "name": "Shares of a whole",
+              "draw": { "formula": "pie([Blades; Tower; Gearbox; Cables]; [14; 9; 6; 3])" }
+            }
+          ]
+        },
+        {
+          "title": "Two lists together",
+          "column": 1,
+          "columns": 2,
+          "with": {
+            "fill": "#FFFFFF",
+            "corners": 10,
+            "stroke": { "color": "#94A3B8", "width": 1.5 },
+            "color": "#111827"
+          },
+          "cell": [340, 364],
+          "samples": [
+            {
+              "name": "One against the other",
+              "draw": [
+                {
+                  "op": "add",
+                  "x": 0,
+                  "y": 0,
+                  "width": 340,
+                  "height": 62,
+                  "fill": "#FFFFFF",
+                  "corners": 10,
+                  "stroke": { "color": "#94A3B8", "width": 1.5 },
+                  "color": "#111827",
+                  "name": "Load",
+                  "formula": "[100; 200; 300; 400; 500; 600] N",
+                  "shown": 5
+                },
+                {
+                  "op": "add",
+                  "x": 0,
+                  "y": 72,
+                  "width": 340,
+                  "height": 62,
+                  "fill": "#FFFFFF",
+                  "corners": 10,
+                  "stroke": { "color": "#94A3B8", "width": 1.5 },
+                  "color": "#111827",
+                  "name": "Stretch",
+                  "formula": "[2.1; 3.9; 6.2; 7.8; 10.4; 11.7] mm",
+                  "shown": 5
+                },
+                {
+                  "op": "add",
+                  "x": 0,
+                  "y": 144,
+                  "width": 340,
+                  "height": 220,
+                  "fill": "#FFFFFF",
+                  "corners": 10,
+                  "stroke": { "color": "#94A3B8", "width": 1.5 },
+                  "color": "#111827",
+                  "formula": "plot(points(Load; Stretch); line(Load; Stretch))"
+                }
+              ]
+            },
+            {
+              "name": "How they go together",
+              "draw": [
+                {
+                  "op": "add",
+                  "x": 0,
+                  "y": 0,
+                  "width": 340,
+                  "height": 88,
+                  "fill": "#FFFFFF",
+                  "corners": 10,
+                  "stroke": { "color": "#94A3B8", "width": 1.5 },
+                  "color": "#111827",
+                  "name": "Along a line",
+                  "formula": "corr(Load; Stretch)"
+                },
+                {
+                  "op": "add",
+                  "x": 0,
+                  "y": 138,
+                  "width": 340,
+                  "height": 88,
+                  "fill": "#FFFFFF",
+                  "corners": 10,
+                  "stroke": { "color": "#94A3B8", "width": 1.5 },
+                  "color": "#111827",
+                  "name": "In the same order",
+                  "formula": "spearman(Load; Stretch)"
+                },
+                {
+                  "op": "add",
+                  "x": 0,
+                  "y": 276,
+                  "width": 340,
+                  "height": 88,
+                  "fill": "#FFFFFF",
+                  "corners": 10,
+                  "stroke": { "color": "#94A3B8", "width": 1.5 },
+                  "color": "#111827",
+                  "name": "With their units",
+                  "formula": "cov(Load; Stretch)"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

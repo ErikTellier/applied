@@ -44,13 +44,26 @@ macro_rules! files {
     };
 }
 
-const FILES: [(&str, &str); 30] = files![
+// What a formula that draws calls, but a surface
+const PLOTS: [&str; 7] = [
+    "plot(",
+    "polar(",
+    "scatter(",
+    "histogram(",
+    "boxplot(",
+    "bars(",
+    "pie(",
+];
+
+const FILES: [(&str, &str); 36] = files![
     "welcome",
     "presentation",
     "idea",
     "airframe",
     "numbers",
     "flight-time",
+    "test-flights",
+    "flight-log",
     "line",
     "station",
     "app",
@@ -73,6 +86,10 @@ const FILES: [(&str, &str); 30] = files![
     "play",
     "formulas",
     "formula-page",
+    "plots",
+    "statistics",
+    "chance",
+    "exact",
     "hand",
     "around"
 ];
@@ -136,13 +153,20 @@ pub fn seed_gallery(
         lines_page(&transaction, page).map_err(|error| at(&page.title, &error))?;
     }
 
-    // Then the whiteboards, the first folder's last: it shows prefabs that the others make
-    let boards = || pages.iter().filter(|page| page.kind != "variables");
+    // Then the whiteboards, those that draw the least first and those with a surface last: each formula
+    // written says again what every block shows (blocks.rs), and a plot is long to say. The first folder's come
+    // after the others that draw as much: they show prefabs that these make
+    let mut boards: Vec<_> = pages
+        .iter()
+        .filter(|page| page.kind != "variables")
+        .collect();
+    boards.sort_by_cached_key(|page| {
+        let given = page.given.to_string();
+        let plots: usize = PLOTS.iter().map(|call| given.matches(call).count()).sum();
+        (given.contains("plot3d("), plots, page.first)
+    });
 
-    for page in boards()
-        .filter(|page| !page.first)
-        .chain(boards().filter(|page| page.first))
-    {
+    for page in boards {
         draw_page(&transaction, page.id, &page.given, &titles)
             .map_err(|error| at(&page.title, &error))?;
     }

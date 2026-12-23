@@ -693,6 +693,36 @@
                   "op": "add",
                   "x": 0,
                   "y": 2,
+                  "width": 152,
+                  "height": 30,
+                  "fill": "#F1F5F9",
+                  "text": "Before the update",
+                  "corners": 8,
+                  "stroke": { "color": "#CBD5E1", "width": 1 },
+                  "color": "#111827",
+                  "textSize": 13,
+                  "font": { "weight": 600 }
+                },
+                {
+                  "op": "add",
+                  "kind": "text",
+                  "x": 164,
+                  "y": 4,
+                  "width": 266,
+                  "height": 26,
+                  "text": "Among them: the project as it was",
+                  "textSize": 14,
+                  "color": "#111827",
+                  "align": "left"
+                }
+              ]
+            },
+            {
+              "draw": [
+                {
+                  "op": "add",
+                  "x": 0,
+                  "y": 2,
                   "width": 71,
                   "height": 30,
                   "fill": "#F1F5F9",
@@ -823,6 +853,48 @@
                   "text": "Those of the page, offered everywhere",
                   "textSize": 14,
                   "color": "#111827",
+                  "align": "left"
+                }
+              ]
+            },
+            {
+              "draw": [
+                {
+                  "op": "add",
+                  "x": 0,
+                  "y": 2,
+                  "width": 80,
+                  "height": 30,
+                  "fill": "#F1F5F9",
+                  "text": "Layers",
+                  "corners": 8,
+                  "stroke": { "color": "#CBD5E1", "width": 1 },
+                  "color": "#111827",
+                  "textSize": 13,
+                  "font": { "weight": 600 }
+                },
+                {
+                  "op": "add",
+                  "kind": "text",
+                  "x": 92,
+                  "y": 4,
+                  "width": 338,
+                  "height": 26,
+                  "text": "With every setting on, a list under the pages",
+                  "textSize": 14,
+                  "color": "#111827",
+                  "align": "left"
+                },
+                {
+                  "op": "add",
+                  "kind": "text",
+                  "x": 92,
+                  "y": 24,
+                  "width": 338,
+                  "height": 22,
+                  "text": "Press a row: its object is selected. Its eye hides it",
+                  "textSize": 12,
+                  "color": "#5B6472",
                   "align": "left"
                 }
               ]
@@ -1036,6 +1108,41 @@
               ]
             }
           ]
+        },
+        {
+          "title": "A page as a card",
+          "column": 2,
+          "columns": 1,
+          "cell": [430, 190],
+          "samples": [
+            {
+              "name": "Its name is read from afar",
+              "try": "Zoom out until the page is small. Then double-click the card.",
+              "see": "The name stays readable; the page opens, and Alt+Left comes back.",
+              "draw": {
+                "op": "add",
+                "x": 0,
+                "y": 0,
+                "width": 430,
+                "height": 190,
+                "fill": "#F8FAFC",
+                "stroke": "none",
+                "corners": 12
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "tool": "place_cards",
+      "name": "card",
+      "cards": [
+        {
+          "card": "{page:The idea}",
+          "x": 1172,
+          "y": 798,
+          "fields": { "width": 350, "height": 158 }
         }
       ]
     }

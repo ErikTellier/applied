@@ -1,7 +1,8 @@
 # The gallery, made again: one project that shows everything
 
 - **Status:** Built on 2026-12-20. Asked the same day: "delete completement la gallery et rework la pour montrer du mieux
-  possible toute les features de l'app".
+  possible toute les features de l'app". Brought up to date on 2026-12-23 with all that was built since ("update l'exemple
+  pour montrer tout ce qu'il est possible de faire"): six pages added, one of them a dashboard; see "As built".
 - **Depends on:** every built spec; the agents' tools (`mcp.md`, `mcp-visual-settings.md`), which draw it; the notebook
   (`notebook.md`); Play (`variables-and-prefabs.md`).
 
@@ -38,6 +39,10 @@ One made-up product, so that every page has a reason to be there, and the pages 
 5. **Numbers** (variables): masses, battery, arm. Units, formulas, tests, notes, three tubes compared as cases.
 6. **How long does it fly?**: the values tried, a slider, formulas set as on paper, arrows that carry values, a test that
    turns red. The page to move a slider on in front of someone.
+   - **Test flights**: a dashboard. Thirty-two flights kept as lists, two propellers compared: five figures, their spread, what
+     the wind takes away with a fit for each, how often, where a battery goes, the power by mass and wind as a surface, a
+     sentence and a test. One slider, the wind up to which a flight counts, moves them all.
+     Under it, **Flight log** (variables), the measures it reads.
 7. **The assembly line**: one calculation written once and placed as several machines, each arrow carrying its flow.
 8. **The control app**: five phones made of prefabs, played through: a list that scrolls under a fixed bar, a switch, a
    dialog, transitions. Under it, **Design tokens** (variables) and **The control app, at night** (the same on a Dark page).
@@ -61,17 +66,26 @@ to do, two short lines: **Try** and **You should see**.
 19. **Pictures, icons and pencil**: fit, crop, flip, picture fills; the icon sets; pens and highlighters.
 20. **Prefabs**: an original and its copies, texts, hidden parts, variants and properties.
 21. **Play**: every event, action and transition, scroll, fixed and sticky.
-22. **Formulas on a whiteboard**: in boxes, among words, only written, letters to fill, on an arrow, a test.
-23. **Formulas on a page** (variables): units, tolerances, a range tried, a value found, sums and primes, the faults in words.
+22. **Formulas on a whiteboard**: in boxes, among words, only written, letters to fill, on an arrow, a test; while typing: the
+    drawing, the shapes, their names, the line as text, what a result offers; the values of a frame.
+23. **Formulas on a page** (variables): units, tolerances, a range tried, a value found, sums and primes, the plain functions,
+    angles and powers, the faults in words.
+    - **Plots**: curves, what matters marked, letters as sliders, axes with units, going inside, points and lines; paths, polar,
+      equations and regions; surfaces.
+    - **Statistics**: a list and every word that sums it up, lists ordered and changed, histogram, box plots, bars, pie, two
+      lists together.
+    - **Fits, chance and tests**: the six fits and their R², the laws of chance, values drawn by chance, tests of hypotheses.
+    - **Exact maths**: the same written otherwise, numbers kept exact, slopes, areas and limits, equations, complex numbers.
 24. **By hand**: samples to move: guides and rulers, snapping, groups, lock, hide, order, align and distribute, quick connect,
     copy and paste of a look.
 25. **Around the board**: what no drawing shows, as a list to go through: search, pages and folders, versions, undo, the
-    page's settings, agents, files. Each with its keys.
+    page's settings, its layers, agents, files. Each with its keys. And a page's card, whose name is read from afar.
 
 ### Kept right by tests
 
 26. A test fails when a shape, an arrow head, an effect, a layout, a route, a Play event, action or transition, or a font
-    the agents' tools know is on no check sheet: a feature added later cannot be forgotten.
+    the agents' tools know is on no check sheet: a feature added later cannot be forgotten. Another fails when a function the
+    formulas know is calculated on no page of the example.
 27. Each page is opened by an e2e test: no error, no fault but those of the faults' group, no text cut by its box.
 28. The presentation and the control app are played from the first screen to the last.
 
@@ -129,3 +143,20 @@ Approved by the user on 2026-12-20 ("Oui, construis"), and its look once they ha
   back to its first page.
 - Found on the way, not corrected: a double click on a value's box may open its title rather than its value; the card of a
   variables page says "Whiteboard"; moving an object nested two frames deep takes two double clicks first.
+
+### Brought up to date, 2026-12-23
+
+- 36 pages, about 2 520 objects: Test flights and Flight log in the project; Plots, Statistics, Fits, chance and tests, and
+  Exact maths among the sheets, now sixteen. The surfaces went from "Formulas on a whiteboard" to Plots; what is met while
+  typing took their place. Welcome, the presentation's fourth slide (a plot) and the last one follow.
+- Each "Try" of the pages added or changed was done in the app by a script, at the zoom the page opens at.
+- Play, and its key, are only there with every setting on (Ctrl+Shift+A). The example said Ctrl+Alt+P alone, which does
+  nothing to someone who opens it for the first time: Welcome, the presentation, the control app and the sheet Play say both.
+- A step's box may say which parts of its line it shows (`shown`), and show a line of a variables page (`show`): no agents'
+  tool does it, the server's own function does (`gallery_steps.rs`).
+- Test 26 also reads every function of the formulas (`Func::names`), and an e2e test moves the dashboard's slider.
+- **Seeded in about 15.5 s against 6.5 s before** (development build, same PC, a busy one), so the sixth criterion is no longer
+  met. Each formula written says again what every block shows, every plot and surface included (`blocks.rs`, `write_blocks`):
+  about 150 ms a write once the surfaces are there. The pages that draw are therefore seeded last, which took it from 32 s to
+  15.5 s; the rest is the app's to correct.
+- In Flight log, the winds carry their unit each, as `[1; 2] m/s` is not read.

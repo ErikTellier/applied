@@ -1,0 +1,262 @@
+{
+  "style": { "background": "#F4F5F8", "grid": "none" },
+  "steps": [
+    {
+      "tool": "check_sheet",
+      "name": "sheet",
+      "title": "Fits, chance and tests",
+      "lead": "A curve through measures, what chance would give, and whether a difference means something.",
+      "groups": [
+        {
+          "title": "A curve through measures",
+          "column": 0,
+          "columns": 2,
+          "with": {
+            "fill": "#FFFFFF",
+            "corners": 10,
+            "stroke": { "color": "#94A3B8", "width": 1.5 },
+            "color": "#111827"
+          },
+          "cell": [340, 220],
+          "samples": [
+            {
+              "name": "The same measures, six fits",
+              "span": 2,
+              "height": 92,
+              "try": "Double-click Mould, change 17.4 to 12, Enter.",
+              "see": "The six curves and their R² follow.",
+              "draw": [
+                {
+                  "x": 0,
+                  "y": 0,
+                  "width": 340,
+                  "height": 92,
+                  "name": "Weeks",
+                  "formula": "[1; 2; 3; 4; 5; 6; 7; 8]"
+                },
+                {
+                  "x": 368,
+                  "y": 0,
+                  "width": 340,
+                  "height": 92,
+                  "name": "Mould",
+                  "formula": "[2.7; 3.5; 4.4; 6.1; 7.6; 10.2; 13.1; 17.4]"
+                }
+              ]
+            },
+            { "name": "A line", "draw": { "formula": "scatter(Weeks; Mould; fit = linear)" } },
+            {
+              "name": "A parabola",
+              "draw": { "formula": "scatter(Weeks; Mould; fit = quadratic)" }
+            },
+            { "name": "An exponential", "draw": { "formula": "scatter(Weeks; Mould; fit = exp)" } },
+            { "name": "A power", "draw": { "formula": "scatter(Weeks; Mould; fit = power)" } },
+            { "name": "A logarithm", "draw": { "formula": "scatter(Weeks; Mould; fit = log)" } },
+            {
+              "name": "Of the degree you say",
+              "draw": { "formula": "scatter(Weeks; Mould; fit = poly(4))" }
+            },
+            {
+              "name": "Which follows best?",
+              "see": "Close to 1. Each fit is a function, that any formula may call.",
+              "span": 2,
+              "height": 158,
+              "draw": [
+                {
+                  "x": 0,
+                  "y": 0,
+                  "width": 230,
+                  "height": 74,
+                  "formula": "r2(linfit(Weeks; Mould))"
+                },
+                {
+                  "x": 239,
+                  "y": 0,
+                  "width": 230,
+                  "height": 74,
+                  "formula": "r2(polyfit(Weeks; Mould; 2))"
+                },
+                {
+                  "x": 478,
+                  "y": 0,
+                  "width": 230,
+                  "height": 74,
+                  "formula": "r2(expfit(Weeks; Mould))"
+                },
+                {
+                  "x": 0,
+                  "y": 84,
+                  "width": 230,
+                  "height": 74,
+                  "formula": "r2(powerfit(Weeks; Mould))"
+                },
+                {
+                  "x": 239,
+                  "y": 84,
+                  "width": 230,
+                  "height": 74,
+                  "formula": "r2(logfit(Weeks; Mould))"
+                },
+                {
+                  "x": 478,
+                  "y": 84,
+                  "width": 230,
+                  "height": 74,
+                  "formula": "expfit(Weeks; Mould)(10)"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "title": "What chance gives",
+          "column": 1,
+          "columns": 3,
+          "with": {
+            "fill": "#FFFFFF",
+            "corners": 10,
+            "stroke": { "color": "#94A3B8", "width": 1.5 },
+            "color": "#111827"
+          },
+          "cell": [340, 220],
+          "samples": [
+            {
+              "name": "Two bells",
+              "draw": { "formula": "plot(pdf(normal(0; 1)); pdf(student(2)))" }
+            },
+            {
+              "name": "Tries, and in orange, events",
+              "draw": { "formula": "plot(pdf(binomial(20; 0.3)); pdf(poisson(6)))" }
+            },
+            {
+              "name": "Waits, squares, all as likely",
+              "draw": {
+                "formula": "plot(pdf(exponential(1)); pdf(chi2(3)); pdf(uniform(1; 3)); x = 0..8)"
+              }
+            },
+            {
+              "name": "How likely, up to a value",
+              "height": 318,
+              "draw": { "formula": "plot(cdf(normal(0; 1)))" }
+            },
+            {
+              "name": "From a value to its chance, and back",
+              "height": 318,
+              "draw": [
+                {
+                  "x": 0,
+                  "y": 0,
+                  "width": 340,
+                  "height": 92,
+                  "name": "Under 1.96",
+                  "formula": "cdf(normal(0; 1); 1.96)"
+                },
+                {
+                  "x": 0,
+                  "y": 113,
+                  "width": 340,
+                  "height": 92,
+                  "name": "What 97.5 % are under",
+                  "formula": "inverse(normal(0; 1); 97.5 %)"
+                },
+                {
+                  "x": 0,
+                  "y": 226,
+                  "width": 340,
+                  "height": 92,
+                  "name": "Exactly six out of twenty",
+                  "formula": "pdf(binomial(20; 0.3); 6)"
+                }
+              ]
+            },
+            {
+              "name": "Drawn by chance",
+              "try": "Press Drawn, then \"Draw again\" under it.",
+              "see": "Other values, the same bell.",
+              "height": 318,
+              "draw": [
+                {
+                  "x": 0,
+                  "y": 0,
+                  "width": 340,
+                  "height": 88,
+                  "name": "Drawn",
+                  "textSize": 13,
+                  "formula": "sample(normal(100 g; 5 g); 200)"
+                },
+                { "x": 0, "y": 98, "width": 340, "height": 220, "formula": "histogram(Drawn)" }
+              ]
+            }
+          ]
+        },
+        {
+          "title": "Does it mean something?",
+          "column": 1,
+          "columns": 2,
+          "with": {
+            "fill": "#FFFFFF",
+            "corners": 10,
+            "stroke": { "color": "#94A3B8", "width": 1.5 },
+            "color": "#111827"
+          },
+          "cell": [524, 74],
+          "samples": [
+            {
+              "name": "Two lists",
+              "try": "Double-click After, change 12.6 to 14.6.",
+              "see": "No difference shown: one value was enough.",
+              "height": 194,
+              "draw": [
+                {
+                  "x": 0,
+                  "y": 0,
+                  "width": 255,
+                  "height": 92,
+                  "name": "Before",
+                  "textSize": 13,
+                  "formula": "[13.1; 13.4; 12.9; 13.8; 13.5]"
+                },
+                {
+                  "x": 269,
+                  "y": 0,
+                  "width": 255,
+                  "height": 92,
+                  "name": "After",
+                  "textSize": 13,
+                  "formula": "[12.1; 11.8; 12.6; 13.0; 12.2]"
+                },
+                {
+                  "x": 0,
+                  "y": 102,
+                  "width": 524,
+                  "height": 92,
+                  "name": "Better",
+                  "formula": "ttest(Before; After)"
+                }
+              ]
+            },
+            {
+              "name": "One list: against a value, then with a known spread",
+              "height": 194,
+              "draw": [
+                { "x": 0, "y": 0, "width": 524, "height": 92, "formula": "ttest(After; 13)" },
+                { "x": 0, "y": 102, "width": 524, "height": 92, "formula": "ztest(After; 13; 0.5)" }
+              ]
+            },
+            {
+              "name": "A die thrown 120 times",
+              "draw": { "formula": "chi2test([18; 22; 16; 25; 20; 19]; [20; 20; 20; 20; 20; 20])" }
+            },
+            {
+              "name": "A test read by other formulas",
+              "draw": [
+                { "x": 0, "y": 0, "width": 255, "height": 74, "formula": "pvalue(Better)" },
+                { "x": 269, "y": 0, "width": 255, "height": 74, "formula": "statistic(Better)" }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

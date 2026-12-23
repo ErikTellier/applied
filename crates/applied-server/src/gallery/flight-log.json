@@ -1,0 +1,62 @@
+{
+  "variables": [
+    {
+      "name": "Which flights/Wind up to",
+      "value": "8 m/s",
+      "note": "Its slider is on \"Test flights\""
+    },
+    {
+      "name": "Narrow propeller/Narrow times",
+      "formula": "[27.8; 26.3; 27.3; 26.5; 27.7; 25.9; 25.3; 24.5; 24.6; 24.4; 24.8; 22.6; 23.1; 21.1; 20.8; 19.7] min",
+      "note": "One flight each, battery full to 15 %"
+    },
+    {
+      "name": "Narrow propeller/Narrow winds",
+      "formula": "[1 m/s; 2 m/s; 2 m/s; 3 m/s; 3 m/s; 4 m/s; 5 m/s; 5 m/s; 6 m/s; 7 m/s; 7 m/s; 8 m/s; 9 m/s; 10 m/s; 11 m/s; 12 m/s]"
+    },
+    {
+      "name": "Narrow propeller/Narrow",
+      "formula": "filter(Narrow times; Narrow winds <= Wind up to)",
+      "note": "The flights kept"
+    },
+    {
+      "name": "Narrow propeller/Narrow wind",
+      "formula": "filter(Narrow winds; Narrow winds <= Wind up to)"
+    },
+    {
+      "name": "Wide propeller/Wide times",
+      "formula": "[29.8; 28.9; 26.8; 27.6; 28.3; 27.7; 27; 27.3; 26.5; 25.7; 25.4; 25.4; 23.4; 21.8; 21.9; 20.8] min",
+      "note": "The same drone, the same weeks"
+    },
+    {
+      "name": "Wide propeller/Wide winds",
+      "formula": "[1 m/s; 1 m/s; 2 m/s; 3 m/s; 4 m/s; 4 m/s; 5 m/s; 6 m/s; 6 m/s; 7 m/s; 8 m/s; 8 m/s; 9 m/s; 10 m/s; 11 m/s; 12 m/s]"
+    },
+    { "name": "Wide propeller/Wide", "formula": "filter(Wide times; Wide winds <= Wind up to)" },
+    {
+      "name": "Wide propeller/Wide wind",
+      "formula": "filter(Wide winds; Wide winds <= Wind up to)"
+    },
+    {
+      "name": "What it needs/Power needed",
+      "formula": "(mass, wind) -> mass * 150 W/kg * (1 + (wind / (20 m/s))^2)",
+      "note": "As in \"How long does it fly?\""
+    },
+    {
+      "name": "What it needs/Power by wind",
+      "formula": "wind -> 500 W * (1 + (wind / (20 m/s))^2)",
+      "note": "For the whole drone, camera included"
+    },
+    {
+      "name": "One battery/Spent",
+      "formula": "[171; 34; 21] Wh",
+      "note": "Hovering, climbing, electronics"
+    },
+    {
+      "name": "One battery/Part of a full one",
+      "formula": "sum(Spent) / 266 Wh",
+      "note": "The rest is kept to land",
+      "unit": "%"
+    }
+  ]
+}

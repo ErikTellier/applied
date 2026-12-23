@@ -2,7 +2,8 @@
 // current: a board holding an older one (another fingerprint, or none but its old title) is seeded
 // again, any other is never touched. Complete: whatever the agents' tools know, a shape, an arrow
 // head, an effect, a layout, a transition of Play, a font, is on one of its check sheets, so that a
-// feature added later cannot be forgotten. Sound: no text cut by its box, no fault but those shown
+// feature added later cannot be forgotten; and every function the formulas know is calculated on one of its
+// pages. Sound: no text cut by its box, no fault but those shown
 // on purpose, every page reached from Welcome by cards, nothing shown twice. The gallery is seeded
 // once per run and each test reads a copy, but where seeding again is what is checked.
 
@@ -12,6 +13,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 
 use applied_contracts::brick::{FONT_FAMILIES, SHAPE_ICON, text_size_code};
+use applied_formulas::parse::Func;
 use applied_server::agents::board::{
     BOX_SHAPES, HEAD_NAMES, LAYOUT_NAMES, ROUTE_NAMES, read_whiteboard,
 };
@@ -302,6 +304,36 @@ fn shows_on_its_sheets_all_that_the_agents_tools_know() {
     }
 }
 
+#[test]
+fn calculates_with_every_function_the_formulas_know() {
+    let board = seeded();
+    let connection = board.migrated();
+    // As they are stored: a function under its one name, whatever word it was typed with
+    let formulas: Vec<String> = connection
+        .prepare("SELECT formula FROM variable WHERE formula IS NOT NULL AND written = 0")
+        .expect("prepared")
+        .query_map([], |row| row.get(0))
+        .expect("read")
+        .collect::<Result<_, _>>()
+        .expect("rows");
+    // "sin(" is not in "asin("
+    let calls = |formula: &str, name: &str| {
+        formula.match_indices(&format!("{name}(")).any(|(at, _)| {
+            !formula[..at]
+                .chars()
+                .next_back()
+                .is_some_and(|before| before.is_alphanumeric())
+        })
+    };
+    let missing: Vec<&str> = Func::names()
+        .filter(|name| !formulas.iter().any(|formula| calls(formula, name)))
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "on no page of the example: {missing:?} (docs/specs/gallery.md, 26)"
+    );
+}
+
 // A text's lines as its box shows them, the last ending in "…" when some do not fit
 fn shown_lines(connection: &Connection, id: i64) -> Option<Vec<String>> {
     let brick = read_brick(connection, id)
@@ -391,7 +423,7 @@ fn cuts_no_text_and_shows_no_fault_but_on_purpose() {
         "Formulas on a page/Faults, in words/By zero",
         "Formulas on a page/Faults, in words/Follows a fault",
         // A box of a formula just typed, whose letters are to be filled
-        "Formulas on a whiteboard/m",
+        "Formulas on a whiteboard/mass",
         "Formulas on a whiteboard/E",
     ];
     assert_eq!(faults, meant.map(str::to_owned).into());

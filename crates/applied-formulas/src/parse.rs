@@ -286,6 +286,15 @@ const FUNCS: &[(&str, Func, usize, usize)] = &[
 ];
 
 impl Func {
+    /// names
+    ///
+    /// Args:    none
+    /// Returns: the name of every function, as a formula is stored
+    /// Purpose: the example project is checked to show each of them (applied-server, tests/gallery.rs)
+    pub fn names() -> impl Iterator<Item = &'static str> {
+        FUNCS.iter().map(|(name, _, _, _)| *name)
+    }
+
     /// The function of a name, as it is stored; n! is written by its sign.
     pub(crate) fn named(name: &str) -> Option<Func> {
         // The mean of the statistics is the average of the spreadsheets

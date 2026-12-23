@@ -65,7 +65,7 @@ page afterwards.
 
 `pnpm seed --kind diagrams` replaces it instead with the gallery (`docs/specs/gallery.md`,
 `crates/applied-server/src/gallery.rs`, a JSON file a page in `src/gallery/`): "Applied, the tour",
-with a Welcome page, a presentation to play (Ctrl+Alt+P), a whole project (a drone) and twelve check
+with a Welcome page, a presentation to play (Ctrl+Alt+P), a whole project (a drone) and sixteen check
 sheets, each sample with what to try and what should be seen. It is the board to look at a feature
 on. A feature adds its sample to its sheet: `tests/gallery.rs` fails when a shape, an arrow head, an
 effect, a layout, a font or anything of Play is on none. Same
