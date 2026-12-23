@@ -450,25 +450,42 @@ fn cuts_no_text_and_shows_no_fault_but_on_purpose() {
 fn shows_the_drone_s_data_as_a_database_with_all_a_page_of_it_holds() {
     let board = seeded();
     let connection = gallery_on(&board);
-    let page = pages(&connection)
-        .into_iter()
-        .find(|page| page.title == "Its data")
-        .expect("the page");
-    let read = read_database_tool(&connection, &json!({ "page": page.id }))
-        .unwrap_or_else(|error| panic!("{}", error.0));
-    let shown = read.to_string();
-    assert_eq!(read["groups"].as_array().map(Vec::len), Some(4));
-    assert_eq!(read["tables"].as_array().map(Vec::len), Some(12));
+    let read = |title: &str| {
+        let pages = pages(&connection);
+        let page = pages.iter().find(|page| page.title == title);
+        let page = page.expect("the page").id;
+        read_database_tool(&connection, &json!({ "page": page }))
+            .unwrap_or_else(|error| panic!("{}", error.0))
+    };
+    let count = |read: &Value| ["groups", "tables"].map(|what| read[what].as_array().map(Vec::len));
+    let (own, workshop) = (read("Its data"), read("The workshop's data"));
+    assert_eq!(count(&own), [Some(3), Some(9)]);
+    assert_eq!(count(&workshop), [Some(2), Some(5)]);
+    let shown = own.to_string();
 
     for said in [
         "\"state\":\"planned\"",
         "\"state\":\"remove\"",
         "\"enforced\":false",
+        "\"descending\":true",
     ] {
         assert!(shown.contains(said), "nothing of it {said}");
     }
-    // The example has no slip, and says what every table is for
-    assert_eq!(read["marks"], json!([]));
+
+    // One database a page: what one knows of the other is an ordinary column, never a relation
+    assert!(!workshop.to_string().contains("\"enforced\":false"));
+
+    // The example has no slip, and says what every table is for; each type is with the tables of its group
+    for page in [own, workshop] {
+        assert_eq!(page["marks"], json!([]));
+
+        for one in ["enums", "types"]
+            .iter()
+            .flat_map(|what| page[*what].as_array().expect("types"))
+        {
+            assert!(one["group"].is_string(), "{one}");
+        }
+    }
 }
 
 #[test]

@@ -93,6 +93,11 @@
         "file": "data"
       },
       {
+        "title": "The workshop's data",
+        "kind": "database",
+        "file": "workshop"
+      },
+      {
         "title": "In flight",
         "file": "states"
       },

@@ -1,0 +1,178 @@
+{
+  "style": {
+    "background": "#F5F7FA"
+  },
+  "steps": [
+    {
+      "tool": "edit_database",
+      "name": "tables",
+      "changes": [
+        {
+          "op": "add_group",
+          "name": "The repairs",
+          "purpose": "What is asked, on which machine, and with what"
+        },
+        {
+          "op": "add_group",
+          "name": "The shelf",
+          "purpose": "What is there, and who sells it"
+        },
+        {
+          "op": "add_enum",
+          "name": "order_state",
+          "purpose": "How far a repair is",
+          "group": "The repairs",
+          "values": [
+            {
+              "name": "asked"
+            },
+            {
+              "name": "waiting",
+              "purpose": "For a part that is not on the shelf"
+            },
+            {
+              "name": "done"
+            }
+          ]
+        },
+        {
+          "op": "add_table",
+          "name": "machines",
+          "group": "The repairs",
+          "purpose": "A turbine, as the workshop knows it: older than the drone, and in a database of its own",
+          "columns": [
+            {
+              "name": "serial_no",
+              "type": "varchar(24)",
+              "key": true,
+              "purpose": "The maker's. The drone's database has the same on its turbines: a number to look up, not a link"
+            },
+            {
+              "name": "model",
+              "type": "varchar(40)"
+            }
+          ]
+        },
+        {
+          "op": "add_table",
+          "name": "orders",
+          "group": "The repairs",
+          "purpose": "A repair asked for",
+          "columns": [
+            {
+              "name": "id",
+              "type": "bigint",
+              "key": true,
+              "increment": true
+            },
+            {
+              "name": "serial_no",
+              "references": "machines",
+              "onDelete": "restrict"
+            },
+            {
+              "name": "fault_ref",
+              "type": "bigint",
+              "empty": true,
+              "purpose": "The number of a fault in the drone's database, typed in by hand; nothing here knows what it is"
+            },
+            {
+              "name": "state",
+              "type": "order_state",
+              "default": "'asked'"
+            },
+            {
+              "name": "due_on",
+              "type": "date"
+            }
+          ],
+          "indexes": [
+            {
+              "name": "orders_by_day",
+              "columns": [
+                {
+                  "name": "due_on",
+                  "descending": true
+                }
+              ],
+              "condition": "state <> 'done'",
+              "purpose": "The list on the workshop's wall"
+            }
+          ]
+        },
+        {
+          "op": "add_table",
+          "name": "order_parts",
+          "group": "The repairs",
+          "purpose": "What one repair takes from the shelf",
+          "columns": [
+            {
+              "name": "order_id",
+              "key": true,
+              "references": "orders",
+              "onDelete": "cascade"
+            },
+            {
+              "name": "part_no",
+              "key": true,
+              "references": "spares",
+              "onDelete": "restrict"
+            },
+            {
+              "name": "quantity",
+              "type": "integer",
+              "check": "quantity > 0"
+            }
+          ]
+        },
+        {
+          "op": "add_table",
+          "name": "spares",
+          "group": "The shelf",
+          "purpose": "What is left of each part",
+          "columns": [
+            {
+              "name": "part_no",
+              "type": "varchar(16)",
+              "key": true
+            },
+            {
+              "name": "supplier_id",
+              "references": "suppliers",
+              "onDelete": "restrict"
+            },
+            {
+              "name": "left_over",
+              "type": "integer",
+              "purpose": "Under two, it is ordered again"
+            }
+          ]
+        },
+        {
+          "op": "add_table",
+          "name": "suppliers",
+          "group": "The shelf",
+          "purpose": "Who sells the parts, and how fast",
+          "columns": [
+            {
+              "name": "id",
+              "type": "bigint",
+              "key": true,
+              "increment": true
+            },
+            {
+              "name": "name",
+              "type": "varchar(80)",
+              "unique": true
+            },
+            {
+              "name": "days",
+              "type": "smallint",
+              "purpose": "From the order to the parcel, as it was the last times"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

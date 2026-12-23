@@ -1,5 +1,7 @@
 {
-  "style": { "background": "#F5F7FA" },
+  "style": {
+    "background": "#F5F7FA"
+  },
   "steps": [
     {
       "tool": "edit_database",
@@ -9,12 +11,22 @@
           "op": "add_enum",
           "name": "flight_state",
           "purpose": "Where a flight stands, from the plan to its photos sorted",
-          "color": "amber",
           "values": [
-            { "name": "planned", "purpose": "A slot is taken, nobody has left" },
-            { "name": "flying" },
-            { "name": "landed", "purpose": "The photos are still on the card" },
-            { "name": "sorted", "purpose": "Every photo was looked at" }
+            {
+              "name": "planned",
+              "purpose": "A slot is taken, nobody has left"
+            },
+            {
+              "name": "flying"
+            },
+            {
+              "name": "landed",
+              "purpose": "The photos are still on the card"
+            },
+            {
+              "name": "sorted",
+              "purpose": "Every photo was looked at"
+            }
           ]
         },
         {
@@ -29,9 +41,22 @@
           "name": "parks",
           "purpose": "A field of turbines, one contract each",
           "columns": [
-            { "name": "id", "type": "bigint", "key": true, "increment": true },
-            { "name": "name", "type": "varchar(80)", "unique": true },
-            { "name": "country", "type": "char(2)", "purpose": "As in its postal address" }
+            {
+              "name": "id",
+              "type": "bigint",
+              "key": true,
+              "increment": true
+            },
+            {
+              "name": "name",
+              "type": "varchar(80)",
+              "unique": true
+            },
+            {
+              "name": "country",
+              "type": "char(2)",
+              "purpose": "As in its postal address"
+            }
           ],
           "color": "green"
         },
@@ -40,10 +65,26 @@
           "name": "turbines",
           "purpose": "One machine, for as long as it stands",
           "columns": [
-            { "name": "id", "type": "bigint", "key": true, "increment": true },
-            { "name": "park_id", "references": "parks", "onDelete": "restrict" },
-            { "name": "height", "type": "metres", "purpose": "From the ground to the hub" },
-            { "name": "built_on", "type": "date" },
+            {
+              "name": "id",
+              "type": "bigint",
+              "key": true,
+              "increment": true
+            },
+            {
+              "name": "park_id",
+              "references": "parks",
+              "onDelete": "restrict"
+            },
+            {
+              "name": "height",
+              "type": "metres",
+              "purpose": "From the ground to the hub"
+            },
+            {
+              "name": "built_on",
+              "type": "date"
+            },
             {
               "name": "serial_no",
               "type": "varchar(24)",
@@ -58,9 +99,22 @@
           "name": "docks",
           "purpose": "The box at the foot of a turbine where a drone waits and charges",
           "columns": [
-            { "name": "id", "type": "bigint", "key": true, "increment": true },
-            { "name": "turbine_id", "references": "turbines", "onDelete": "cascade" },
-            { "name": "installed_on", "type": "date", "empty": true }
+            {
+              "name": "id",
+              "type": "bigint",
+              "key": true,
+              "increment": true
+            },
+            {
+              "name": "turbine_id",
+              "references": "turbines",
+              "onDelete": "cascade"
+            },
+            {
+              "name": "installed_on",
+              "type": "date",
+              "empty": true
+            }
           ],
           "color": "green",
           "state": "planned"
@@ -70,8 +124,16 @@
           "name": "people",
           "purpose": "Who flies, looks at the photos or repairs",
           "columns": [
-            { "name": "id", "type": "bigint", "key": true, "increment": true },
-            { "name": "name", "type": "varchar(80)" },
+            {
+              "name": "id",
+              "type": "bigint",
+              "key": true,
+              "increment": true
+            },
+            {
+              "name": "name",
+              "type": "varchar(80)"
+            },
             {
               "name": "licence",
               "type": "varchar(20)",
@@ -86,8 +148,17 @@
           "name": "flights",
           "purpose": "One take-off, one landing, around one turbine",
           "columns": [
-            { "name": "id", "type": "bigint", "key": true, "increment": true },
-            { "name": "turbine_id", "references": "turbines", "onDelete": "restrict" },
+            {
+              "name": "id",
+              "type": "bigint",
+              "key": true,
+              "increment": true
+            },
+            {
+              "name": "turbine_id",
+              "references": "turbines",
+              "onDelete": "restrict"
+            },
             {
               "name": "pilot_id",
               "purpose": "Nobody when it left its dock by itself",
@@ -95,23 +166,48 @@
               "onDelete": "setNull",
               "empty": true
             },
-            { "name": "state", "type": "flight_state", "default": "'planned'" },
+            {
+              "name": "state",
+              "type": "flight_state",
+              "default": "'planned'"
+            },
             {
               "name": "wind",
               "type": "numeric(4,1)",
               "purpose": "In m/s, the strongest gust; above 12 it does not leave"
             },
-            { "name": "started_at", "type": "timestamp", "empty": true }
+            {
+              "name": "started_at",
+              "type": "timestamp",
+              "empty": true
+            }
           ],
           "color": "amber",
-          "indexes": [{ "name": "flights_of_a_day", "columns": ["turbine_id", "started_at"] }]
+          "indexes": [
+            {
+              "name": "flights_of_a_turbine",
+              "columns": [
+                "turbine_id",
+                {
+                  "name": "started_at",
+                  "descending": true
+                }
+              ],
+              "purpose": "Its page lists them, the last one first"
+            }
+          ]
         },
         {
           "op": "add_table",
           "name": "batteries",
           "purpose": "A pack, followed until it no longer holds its charge",
           "columns": [
-            { "name": "id", "type": "bigint", "key": true, "increment": true },
+            {
+              "name": "id",
+              "type": "bigint",
+              "key": true,
+              "increment": true
+            },
             {
               "name": "flight_id",
               "purpose": "The last it flew",
@@ -132,9 +228,22 @@
           "name": "photos",
           "purpose": "One picture of a blade, as the drone took it",
           "columns": [
-            { "name": "id", "type": "bigint", "key": true, "increment": true },
-            { "name": "flight_id", "references": "flights", "onDelete": "cascade" },
-            { "name": "from_hub", "type": "metres", "purpose": "How far along the blade" },
+            {
+              "name": "id",
+              "type": "bigint",
+              "key": true,
+              "increment": true
+            },
+            {
+              "name": "flight_id",
+              "references": "flights",
+              "onDelete": "cascade"
+            },
+            {
+              "name": "from_hub",
+              "type": "metres",
+              "purpose": "How far along the blade"
+            },
             {
               "name": "file_path",
               "type": "text",
@@ -156,9 +265,21 @@
           "name": "faults",
           "purpose": "A crack, a burn or a wear seen on a photo",
           "columns": [
-            { "name": "id", "type": "bigint", "key": true, "increment": true },
-            { "name": "photo_id", "references": "photos", "onDelete": "cascade" },
-            { "name": "length", "type": "metres" },
+            {
+              "name": "id",
+              "type": "bigint",
+              "key": true,
+              "increment": true
+            },
+            {
+              "name": "photo_id",
+              "references": "photos",
+              "onDelete": "cascade"
+            },
+            {
+              "name": "length",
+              "type": "metres"
+            },
             {
               "name": "sure",
               "type": "numeric(3,2)",
@@ -170,6 +291,15 @@
               "type": "date",
               "purpose": "Empty as long as it is not: the list the workshop opens each morning",
               "empty": true
+            },
+            {
+              "name": "checked_by",
+              "type": "bigint",
+              "purpose": "Who said that the model was right",
+              "empty": true,
+              "references": "people",
+              "enforced": false,
+              "referencesPurpose": "Left without a foreign key on purpose: the answer is kept once the person's row is deleted"
             }
           ],
           "color": "blue"
@@ -179,88 +309,40 @@
           "name": "remarks",
           "purpose": "What was written by hand on the photos before the faults had a table",
           "columns": [
-            { "name": "id", "type": "bigint", "key": true, "increment": true },
-            { "name": "photo_id", "references": "photos", "onDelete": "cascade" },
-            { "name": "text", "type": "text" }
+            {
+              "name": "id",
+              "type": "bigint",
+              "key": true,
+              "increment": true
+            },
+            {
+              "name": "photo_id",
+              "references": "photos",
+              "onDelete": "cascade"
+            },
+            {
+              "name": "text",
+              "type": "text"
+            }
           ],
           "color": "blue",
           "state": "remove"
-        },
-        {
-          "op": "add_table",
-          "name": "machines",
-          "purpose": "The same turbines, as the workshop knows them",
-          "columns": [
-            { "name": "serial_no", "type": "varchar(24)", "key": true },
-            { "name": "model", "type": "varchar(40)" }
-          ],
-          "schema": "workshop",
-          "color": "violet"
-        },
-        {
-          "op": "add_table",
-          "name": "orders",
-          "purpose": "A repair asked for, with what it takes",
-          "columns": [
-            { "name": "id", "type": "bigint", "key": true, "increment": true },
-            { "name": "serial_no", "references": "workshop.machines", "onDelete": "restrict" },
-            {
-              "name": "fault_ref",
-              "type": "bigint",
-              "purpose": "The fault it is for, copied by hand from the other database",
-              "empty": true
-            },
-            { "name": "due_on", "type": "date" }
-          ],
-          "schema": "workshop",
-          "color": "violet"
-        },
-        {
-          "op": "add_table",
-          "name": "spares",
-          "purpose": "What is left of each part on the shelf",
-          "columns": [
-            { "name": "part_no", "type": "varchar(16)", "key": true },
-            {
-              "name": "order_id",
-              "purpose": "The order it is kept aside for",
-              "references": "workshop.orders",
-              "onDelete": "setNull",
-              "empty": true
-            },
-            { "name": "left_over", "type": "integer" }
-          ],
-          "schema": "workshop",
-          "color": "violet"
-        },
-        {
-          "op": "relate",
-          "from": "workshop.machines.serial_no",
-          "to": "turbines.serial_no",
-          "ends": "one to one",
-          "enforced": false,
-          "purpose": "Two databases: the number is the same, and nothing checks it"
-        },
-        {
-          "op": "relate",
-          "from": "workshop.orders.fault_ref",
-          "to": "faults.id",
-          "enforced": false,
-          "purpose": "Typed in by the workshop"
         },
         {
           "op": "add_group",
           "name": "The field",
           "color": "green",
           "purpose": "What stands outside",
-          "tables": ["parks", "turbines", "docks"]
+          "tables": ["parks", "turbines", "docks"],
+          "types": ["metres"]
         },
         {
           "op": "add_group",
           "name": "The flights",
           "color": "amber",
           "purpose": "Who flew what, and when",
-          "tables": ["people", "flights", "batteries"]
+          "tables": ["people", "flights", "batteries"],
+          "types": ["flight_state"]
         },
         {
           "op": "add_group",
@@ -268,13 +350,6 @@
           "color": "blue",
           "purpose": "From a picture to a repair to make",
           "tables": ["photos", "faults", "remarks"]
-        },
-        {
-          "op": "add_group",
-          "name": "The workshop's own database",
-          "color": "violet",
-          "purpose": "Another server, older than the drone: read, never written from here",
-          "tables": ["workshop.machines", "workshop.orders", "workshop.spares"]
         }
       ]
     }

@@ -47,8 +47,9 @@ One made-up product, so that every page has a reason to be there, and the pages 
 8. **The control app**: five phones made of prefabs, played through: a list that scrolls under a fixed bar, a switch, a
    dialog, transitions. Under it, **Design tokens** (variables) and **The control app, at night** (the same on a Dark page).
 9. **The system**: cloud services with their icons; page cards lead into one service, then into its table (three levels).
-10. **Its data** (a database page): twelve tables in four groups, one of them the workshop's own database, tied to the other
-    by links no foreign key guarantees; what is planned, what is to be removed, and what each thing is for.
+10. **Its data** (a database page): nine tables in three groups, with their enums; one tie whose foreign key was left out
+    on purpose; what is planned, what is to be removed, and what each thing is for. Beside it, **The workshop's data**: the
+    workshop's own database, on a page of its own, five tables in two groups, with no tie between the two.
 11. **In flight**: the states of the drone and the decisions of a landing (layers, figures, labels on the arrows).
 12. **The plan**: a board in columns, the team as a tree, what is late.
 13. **The handbook**: a written page: titles, lists, links, highlights, formulas in the sentences.
@@ -147,7 +148,7 @@ Approved by the user on 2026-12-20 ("Oui, construis"), and its look once they ha
 
 ### Brought up to date, 2026-12-23
 
-- 36 pages, about 2 520 objects: Test flights and Flight log in the project; Plots, Statistics, Fits, chance and tests, and
+- 37 pages, about 2 520 objects: Test flights and Flight log in the project; Plots, Statistics, Fits, chance and tests, and
   Exact maths among the sheets, now sixteen. The surfaces went from "Formulas on a whiteboard" to Plots; what is met while
   typing took their place. Welcome, the presentation's fourth slide (a plot) and the last one follow.
 - Each "Try" of the pages added or changed was done in the app by a script, at the zoom the page opens at.
