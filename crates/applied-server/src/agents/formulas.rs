@@ -588,6 +588,7 @@ fn said(line: &Value) -> Value {
         ("worst", "worst"),
         ("list", "list"),
         ("function", "function"),
+        ("surface", "surface"),
     ] {
         if let Some(told) = line["result"].get(from) {
             said[to] = told.clone();
@@ -710,8 +711,8 @@ pub fn find_value_tool(connection: &Connection, args: &Value) -> ToolResult {
 /// Args:    connection; args: `{ formula, page? }`: a formula as a person types it ("mean(Times)",
 ///          "[k^2, k = 1..10]", "f'(2)"), reading the lines of the page named, or of any page by their whole
 ///          names ("Rotor.Times")
-/// Returns: `{ result? | error?, list?, function? }`: what it gives, as a line would, a list's first values and
-///          its count; nothing is changed
+/// Returns: `{ result? | error?, list?, function?, surface? }`: what it gives, as a line would, a list's first values
+///          and its count, a plot3d's axes; nothing is changed
 /// Purpose: an agent works a number out on the project's lines without making a line for it
 ///          (docs/specs/plots-and-algebra.md, item 45)
 pub fn calculate_tool(connection: &Connection, args: &Value) -> ToolResult {
@@ -737,6 +738,7 @@ pub fn calculate_tool(connection: &Connection, args: &Value) -> ToolResult {
         ("range", "range"),
         ("list", "list"),
         ("function", "function"),
+        ("surface", "surface"),
     ] {
         if let Some(told) = result.get(from) {
             said[to] = told.clone();

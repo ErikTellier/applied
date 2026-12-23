@@ -1,14 +1,21 @@
 // The plots' code, out of a whiteboard's first script (docs/specs/plots-and-algebra.md, "As built", the plots' code):
-// few boards hold a plot, and what draws one is several kilobytes. It is asked for as soon as one is seen in the data (a
-// chunk that arrives, a block written, a formula being typed), once for the page; until it is there, plotCode() gives nothing and a
-// plot is left out, never drawn wrong. Kept apart from what it loads, so that whoever meets a text can ask.
+// few boards hold a plot, and what draws one is several kilobytes; fewer still hold a surface, whose code comes apart. Each
+// is asked for as soon as one is seen in the data (a chunk that arrives, a block written, a formula being typed), once
+// for the page; until it is there, codeOf() gives nothing and a plot is left out, never drawn wrong. Kept apart from
+// what it loads, so that whoever meets a text can ask.
 import { PLOT_MARK } from '@applied/contracts/rich-text';
 
-/** What draws, places and reads the plots (plot-drawing.ts). */
+/** What draws, places and reads the plots (plot-drawing.ts), and the surfaces (surface-drawing.ts). */
 export type PlotCode = typeof import('./plot-drawing.js');
+export type SurfaceCode = typeof import('./surface-drawing.js');
 
-// The bytes a plot starts with in a chunk's texts: PLOT_MARK, in UTF-8
+/** What a surface's text starts with, after PLOT_MARK (SURFACE_MARK, board.surface.ts: importing it would bring its
+ * code). */
+export const SURFACE_SIGN = '\u{E038}';
+
+// The bytes a plot starts with in a chunk's texts: PLOT_MARK, in UTF-8; and those a surface has next
 const MARK = [0xee, 0x80, 0x88] as const;
+const NEXT = [0xee, 0x80, 0xb8] as const;
 
 // How long after a failure a code is asked for again: at first, and at most
 const RETRY_MS = 1_000;
@@ -16,18 +23,6 @@ const RETRY_MOST_MS = 30_000;
 
 // The longest a chunk with plots waits for their code, its tile being shown meanwhile
 const PATIENCE_MS = 2_000;
-
-let code: PlotCode | undefined;
-let asked = false;
-let arrive: () => void = () => undefined;
-
-/** Once the plots' code is there: it does not ask for it. */
-export const plotsArrived = /* @__PURE__ */ new Promise<void>((resolve) => {
-  arrive = resolve;
-});
-
-/** The plots' code, undefined until it is there: read at a frame, it costs nothing. */
-export const plotCode = (): PlotCode | undefined => code;
 
 /**
  * untilLoaded
@@ -48,32 +43,55 @@ export async function untilLoaded<T>(load: () => Promise<T>, onFailure?: () => v
   }
 }
 
-// Those who wait for the code or for its first failure, whichever comes first
-let release: () => void = () => undefined;
-const answered = /* @__PURE__ */ new Promise<void>((resolve) => {
-  release = resolve;
-});
-
 /**
- * askPlots
+ * LateCode
  *
- * Returns: once the plots' code is there, asked for at the first call alone
+ * Usage:  a code of the plots: `now` is it, undefined until it is there, read at a frame at no cost; `arrived` is kept once
+ *         it is there, `answered` once it is or once it failed; ask() asks for it, at the first call alone.
  */
-export function askPlots(): Promise<void> {
-  if (!asked) {
-    asked = true;
-    void untilLoaded(() => import('./plot-drawing.js'), release).then((loaded) => {
-      code = loaded;
-      arrive();
-      release();
-    });
-  }
+class LateCode<T> {
+  now: T | undefined;
+  private arrive: () => void = () => undefined;
+  private answer: () => void = () => undefined;
+  readonly arrived = new Promise<void>((resolve) => {
+    this.arrive = resolve;
+  });
+  readonly answered = new Promise<void>((resolve) => {
+    this.answer = resolve;
+  });
+  private asked = false;
 
-  return plotsArrived;
+  constructor(private readonly load: () => Promise<T>) {}
+
+  ask(): Promise<void> {
+    if (!this.asked) {
+      this.asked = true;
+      void untilLoaded(this.load, this.answer).then((loaded) => {
+        this.now = loaded;
+        this.arrive();
+        this.answer();
+      });
+    }
+
+    return this.arrived;
+  }
 }
 
-/** Whether a text holds a plot. */
+/** The curves' code. */
+export const plotCode = /* @__PURE__ */ new LateCode(() => import('./plot-drawing.js'));
+
+/** The surfaces' code. */
+export const surfaceCode = /* @__PURE__ */ new LateCode(() => import('./surface-drawing.js'));
+
+/** Whether a text holds a plot, its curves or its surfaces. */
 export const holdsPlot = (text: string): boolean => text.includes(PLOT_MARK);
+
+/** Whether a text holds the surfaces of a plot3d. */
+export const holdsSurface = (text: string): boolean => text.includes(PLOT_MARK + SURFACE_SIGN);
+
+/** The code of the plot a text holds, whether it is there or not. */
+export const codeOf = (text: string): LateCode<PlotCode> | LateCode<SurfaceCode> =>
+  holdsSurface(text) ? surfaceCode : plotCode;
 
 /**
  * nextPlot
@@ -99,14 +117,29 @@ export function nextPlot(bytes: Uint8Array, from: number): number {
  *          holds none, and all the same when the code fails or takes PATIENCE_MS
  */
 export function withPlots<T extends { texts: { bytes: Uint8Array } }>(chunk: T): T | Promise<T> {
-  if (code || nextPlot(chunk.texts.bytes, 0) < 0) {
+  const { bytes } = chunk.texts;
+  const awaited = new Set<Promise<void>>();
+
+  for (
+    let at = plotCode.now && surfaceCode.now ? -1 : nextPlot(bytes, 0);
+    at >= 0;
+    at = nextPlot(bytes, at + 1)
+  ) {
+    const code = NEXT.every((byte, i) => bytes[at + 3 + i] === byte) ? surfaceCode : plotCode;
+
+    if (!code.now) {
+      void code.ask();
+      awaited.add(code.answered);
+    }
+  }
+
+  if (awaited.size === 0) {
     return chunk;
   }
 
-  void askPlots();
   const late = new Promise<void>((resolve) => {
     setTimeout(resolve, PATIENCE_MS);
   });
 
-  return Promise.race([answered, late]).then(() => chunk);
+  return Promise.race([Promise.all(awaited), late]).then(() => chunk);
 }

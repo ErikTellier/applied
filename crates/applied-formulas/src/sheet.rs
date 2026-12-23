@@ -13,7 +13,7 @@ use crate::eval::{Lines, evaluate};
 use crate::fault::Fault;
 use crate::ids::{IdMap, IdSet};
 use crate::parse::Formula;
-use crate::plot::{Kept, View};
+use crate::plot::{Kept, Sight};
 use crate::unit::{Held, PLAIN, Unit};
 use crate::value::{List, Quantity, Shown, Value};
 
@@ -103,7 +103,7 @@ pub struct Sheet {
     /// The lines that ran out of steps because the change had spent them, to try again.
     starved: BTreeSet<i64>,
     /// The plots zoomed or panned, with what they show.
-    views: IdMap<View>,
+    views: IdMap<Sight>,
     /// The plots whose height is held, with its bottom and its top.
     held: IdMap<(f64, f64)>,
 }
@@ -271,7 +271,7 @@ impl Sheet {
     ///
     /// Args:    id: a line's; view: what its plot shows, None for its formula's own range
     /// Purpose: read by the next `calculate`
-    pub fn set_view(&mut self, id: i64, view: Option<View>) {
+    pub fn set_view(&mut self, id: i64, view: Option<Sight>) {
         match view {
             Some(view) => self.views.insert(id, view),
             None => self.views.remove(&id),
@@ -290,6 +290,7 @@ impl Sheet {
             .iter()
             .filter_map(|(id, outcome)| match outcome {
                 Ok(Value::Plot(plot)) if !but.contains(id) => Some((*id, plot.view.y)),
+                Ok(Value::Surfaces(drawn)) if !but.contains(id) => Some((*id, drawn.height)),
                 _ => None,
             })
             .collect();
@@ -439,15 +440,15 @@ impl Sheet {
                     own: line.id,
                     value: &|id| self.read(id),
                     unit: &|id| self.unit_beside(id),
-                    view: match self.views.get(&line.id) {
-                        Some(view) => Kept {
-                            x: Some(view.x),
-                            y: Some(view.y),
-                        },
-                        None => Kept {
-                            x: None,
-                            y: self.held.get(&line.id).copied(),
-                        },
+                    view: {
+                        let held = self.held.get(&line.id).copied();
+                        let sight = self.views.get(&line.id).copied().unwrap_or_default();
+                        Kept {
+                            x: sight.view.map(|view| view.x),
+                            y: sight.view.map_or(held, |view| Some(view.y)),
+                            turn: sight.turn,
+                            tall: held,
+                        }
                     },
                 };
                 let mut value = evaluate(formula, &lines, line.loose, steps)?;

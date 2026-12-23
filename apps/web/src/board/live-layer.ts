@@ -81,7 +81,7 @@ import {
   effectFlags,
 } from './gpu-layout.js';
 import type { LargeBricks } from './large-bricks.js';
-import { askPlots, holdsPlot } from './plot-code.js';
+import { codeOf, holdsPlot } from './plot-code.js';
 import type { Rect } from './rect.js';
 import { KIND_HIDDEN, setStrokeKind, type ChunkStrokes } from './stroke-shape.js';
 import { drawnStyled } from './styled-bricks.js';
@@ -606,7 +606,7 @@ export class LiveLayer {
 
     // A plot's code is asked for as it is written, not at the frame that draws it
     if (fields?.rich === true && fields.text !== brick.fields?.text && holdsPlot(fields.text)) {
-      void askPlots();
+      void codeOf(fields.text).ask();
     }
 
     brick.fields = fields;

@@ -132,7 +132,7 @@ import {
 } from './images.js';
 import { arrowPaints, seenPaints } from './colour-usage.js';
 import { brickAt, frameInsideAt, MAX_SELECTED } from './hit-test.js';
-import { holdsPlot, plotCode } from './plot-code.js';
+import { codeOf, holdsPlot } from './plot-code.js';
 import { intersects, type Rect } from './rect.js';
 import type { History } from './history.js';
 import {
@@ -4531,7 +4531,11 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
         holdsPlot(shown.text) &&
         blocks.of(alone) &&
         !selection.isLocked(alone) &&
-        plotCode()?.overPlot(shown, input(point, false).board.x, input(point, false).board.y)
+        codeOf(shown.text).now?.overPlot(
+          shown,
+          input(point, false).board.x,
+          input(point, false).board.y,
+        )
       ) {
         blocks.enter(alone);
         return;

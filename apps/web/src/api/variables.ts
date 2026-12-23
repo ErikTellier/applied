@@ -5,7 +5,7 @@
 import { hexOf, parseHex } from '@applied/contracts/brick';
 
 import {
-  endsOf,
+  sightOf,
   parseArrowLines,
   parseCases,
   parseResult,
@@ -14,7 +14,7 @@ import {
   type CasesChange,
   type LineResult,
   type PageCase,
-  type PlotEnds,
+  type PlotSight,
   type ResultForm,
   type SectionChange,
   type VariableSection,
@@ -68,8 +68,9 @@ export interface Variable {
   /** How its result is shown when it is known exactly, both ways when left out. */
   form?: ResultForm;
   loose?: boolean;
-  /** What its plot was zoomed or panned to (docs/specs/plots-and-algebra.md, item 14). */
-  view?: PlotEnds;
+  /** What its plot was zoomed or panned to, and how its surface was turned (docs/specs/plots-and-algebra.md, items
+   * 14 and 15c). */
+  view?: PlotSight;
   /** A formula only written, never calculated; a value nobody has filled yet
    * (docs/specs/formulas-for-people.md, items 16 and 31). */
   written?: boolean;
@@ -276,7 +277,7 @@ function parseVariables(value: unknown): Variable[] | undefined {
       variable.form = entry['form'];
     }
 
-    const view = endsOf(entry['view']);
+    const view = sightOf(entry['view']);
 
     if (view) {
       variable.view = view;

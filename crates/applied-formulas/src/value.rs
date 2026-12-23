@@ -14,6 +14,7 @@ use crate::hypothesis::Tested;
 use crate::laws::Law;
 use crate::parse::Node;
 use crate::plot::Plot;
+use crate::surface::Surfaces;
 use crate::unit::{Dims, Held, PLAIN, Unit, natural};
 
 /// How close two numbers are when they are equal: a billionth.
@@ -211,6 +212,8 @@ pub enum Value {
     List(List),
     Function(Function),
     Plot(Box<Plot>),
+    /// The surfaces a plot3d draws.
+    Surfaces(Box<Surfaces>),
     Law(Box<Chance>),
     /// What an algebra function gives, when it is no number.
     Exact(Box<Answer>),
@@ -414,7 +417,7 @@ impl Value {
                     }
                 }
             }
-            Value::Plot(_) => "Plot".to_owned(),
+            Value::Plot(_) | Value::Surfaces(_) => "Plot".to_owned(),
             Value::Law(chance) => chance.words(),
             Value::Complex(own) => own.text(),
             Value::Exact(answer) => pretty(&answer.typed(&|id| format!("{{{id}}}"))),

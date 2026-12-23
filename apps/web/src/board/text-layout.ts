@@ -56,10 +56,9 @@ import {
 } from '@applied/contracts/brick';
 import { FIGURE_NONE, figureOf, figureTextBox } from '@applied/contracts/look';
 import { NO_STYLE, type StyleMore } from '@applied/contracts/style-more';
-import type { Plot } from '@applied/contracts/plot';
-import { holdsPlot, plotCode, type PlotCode } from './plot-code.js';
-import type { PlotArea } from './plots.js';
-import { faceOf, MATH_FACE, PLOT_FACE } from './text-faces.js';
+import { codeOf, holdsPlot, holdsSurface } from './plot-code.js';
+import type { PlotArea, PlotWords } from './plots.js';
+import { faceOf, MATH_FACE, mediumOf, PLOT_FACE, SURFACE_FACE } from './text-faces.js';
 import { drawnCase, placedDown, spacedMeasure } from './text-looks.js';
 
 /** The space between a brick's edge and its text, in board units. */
@@ -543,21 +542,18 @@ function layoutWithin(
     lower * height + placedDown(style.vertical, roomHeight, block);
   const spacing = style.spacing === undefined ? undefined : style.spacing / 100;
   const plotted = rich && holdsPlot(text);
-  const code = plotted ? plotCode() : undefined;
+  const code = plotted ? codeOf(text).now : undefined;
 
   // Its code not there yet: left out, and laid out again once it is, as a text whose font is loading
   if (plotted && !code) {
-    measure('x', PLOT_FACE);
+    measure('x', holdsSurface(text) ? SURFACE_FACE : PLOT_FACE);
     return richLayout([], fontSize, lineHeight, ALIGN_CENTER, width * across);
   }
 
-  const plot = code?.plotIn(text);
+  const plot = code?.wordsIn(text, width, height, fontSize, textSharesOf(shape, look), 0);
 
-  if (code && plot) {
-    const shares = textSharesOf(shape, look);
-    const area = code.plotAreaOf(text, width, height, fontSize, shares, 0);
-    const seen = code.shownIn(plot, area.width, area.height);
-    const rows = plotRows(code, text, seen, area, height * down, textSize, measure, font);
+  if (plot) {
+    const rows = plotRows(plot, text, height * down, textSize, measure, font);
     return {
       ...richLayout(rows, fontSize, lineHeight, ALIGN_CENTER, width * across),
       offsetY: lower * height,
@@ -1165,10 +1161,8 @@ export function layoutRows(
 // A plot's rows (docs/specs/plots-and-algebra.md, items 6 and 15b): its block's title over it, then its numbers, placed
 // along its axes. What the engine of the board draws is not here (board-plots.ts)
 function plotRows(
-  { marksOf, NUMBER_SIZE }: PlotCode,
+  { area, words }: { area: PlotArea; words: readonly PlotWords[] },
   text: string,
-  plot: Plot,
-  area: PlotArea,
   roomHeight: number,
   textSize: number,
   measure: Measure,
@@ -1196,22 +1190,24 @@ function plotRows(
     rows.push({ ...bare, text: shown, face, fontSize, top: 0, height: top, width });
   }
 
-  const face = faceOf(false, false, false, font);
-  const faced = inFace(measure, face);
-  const marks = marksOf(plot, area.width, area.height).map((mark) => ({
-    text: mark.text,
-    x: mark.x - mark.anchor * faced(mark.text) * NUMBER_SIZE,
-    y: mark.y,
-  }));
-  rows.push({
-    ...bare,
-    text: '',
-    face,
-    fontSize: NUMBER_SIZE,
-    top,
-    height: area.height,
-    width: area.width,
-    marks,
+  // Each face's words over the whole of the plot: those before the last take no room of their own
+  words.forEach(({ size, medium, italic, marks }, i) => {
+    const face = medium ? mediumOf(font, italic) : faceOf(false, italic, false, font);
+    const faced = inFace(measure, face);
+    rows.push({
+      ...bare,
+      text: '',
+      face,
+      fontSize: size,
+      top,
+      height: i < words.length - 1 ? 0 : area.height,
+      width: area.width,
+      marks: marks.map(({ text: said, x, y, anchor }) => ({
+        text: said,
+        x: x - anchor * faced(said) * size,
+        y,
+      })),
+    });
   });
 
   return rows;

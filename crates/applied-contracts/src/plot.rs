@@ -55,27 +55,51 @@ const NUMBER: u32 = 0xE100;
 const NUMBERS: u32 = 4096;
 const CURVE: char = '\u{E030}';
 const LIFT: char = '\u{E031}';
-const UNIT: char = '\u{E032}';
-const NAME: char = '\u{E033}';
+pub(crate) const UNIT: char = '\u{E032}';
+pub(crate) const NAME: char = '\u{E033}';
 const MARK: char = '\u{E034}';
 const SHAPE: char = '\u{E035}';
 const LABEL: char = '\u{E036}';
 const FOCUS: char = '\u{E037}';
 
-fn number(value: u32) -> char {
+pub(crate) fn number(value: u32) -> char {
     char::from_u32(NUMBER + value.min(NUMBERS - 1)).unwrap_or('\u{E100}')
 }
 
 // A number whole: its bits, twelve a character
-fn whole(value: f64) -> impl Iterator<Item = char> {
+pub(crate) fn whole(value: f64) -> impl Iterator<Item = char> {
     let bits = value.to_bits();
     (0..6).map(move |at| number((bits >> (12 * at)) as u32 & (NUMBERS - 1)))
 }
 
+// As many numbers whole as asked for, taken from the characters given
+pub(crate) fn ends_of<const N: usize>(from: &mut std::str::Chars<'_>) -> Option<[f64; N]> {
+    let mut ends = [0.0; N];
+
+    for end in &mut ends {
+        let mut bits = 0_u64;
+
+        for at in 0..6 {
+            let digit = u32::from(from.next()?).checked_sub(NUMBER)?;
+
+            if digit >= NUMBERS {
+                return None;
+            }
+
+            bits |= u64::from(digit) << (12 * at);
+        }
+
+        *end = f64::from_bits(bits);
+    }
+
+    Some(ends)
+}
+
 // Words of a person's, without what would be read as a sign or a line's end
-fn words(text: &str) -> impl Iterator<Item = char> + '_ {
-    text.chars()
-        .filter(|one| !one.is_control() && !('\u{E000}'..='\u{F8FF}').contains(one))
+pub(crate) fn words(text: &str) -> impl Iterator<Item = char> + '_ {
+    text.chars().filter(|one| {
+        !one.is_control() && !('\u{E000}'..='\u{F8FF}').contains(one) && *one < '\u{F0000}'
+    })
 }
 
 /// shape_of
@@ -164,23 +188,7 @@ pub fn read_plot(text: &str) -> Option<PlotShown> {
     let drawn = text.split(MARK).next()?;
     let mut parts = drawn.split(CURVE);
     let first = parts.next()?;
-    let head: Vec<u32> = first.chars().take(24).map_while(digit).collect();
-
-    if head.len() < 24 {
-        return None;
-    }
-
-    let ends: Vec<f64> = head
-        .chunks(6)
-        .map(|digits| {
-            f64::from_bits(
-                digits
-                    .iter()
-                    .rev()
-                    .fold(0, |bits, digit| (bits << 12) | u64::from(*digit)),
-            )
-        })
-        .collect();
+    let ends: [f64; 4] = ends_of(&mut first.chars())?;
     let (x, y) = ((ends[0], ends[1]), (ends[2], ends[3]));
 
     if !((x.1 - x.0).is_finite() && x.1 > x.0 && (y.1 - y.0).is_finite() && y.1 > y.0) {

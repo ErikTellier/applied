@@ -1,6 +1,7 @@
 # Plots, statistics and algebra: a rectangle that draws its formula
 
-- **Status:** Approved on 2026-12-21. Steps 1 to 6 built on 2026-12-22.
+- **Status:** Approved on 2026-12-21. Steps 1 to 6 built on 2026-12-22, steps 7 and 9 by 2026-12-23; step 8 waits for the
+  database.
 - **Depends on:** the formulas (`formulas.md`) and their setting as maths (`formulas-for-people.md`), the
   variables pages (`variables-pages.md`). All built. Step 8 depends on the database (a type is a table, a brick
   is a row), whose spec is not written yet.
@@ -10,7 +11,8 @@
   the formula), C (found by its name) and D (the answer offers the next step), chosen together on 2026-12-21;
   A's line stays as the formula's text. The plots' look was drawn on
   2026-12-22 in three styles, https://claude.ai/artifact/KXDZNsa39Uv6sGN1aZqVWd: C, the squared paper, was chosen
-  the same day (item 15b).
+  the same day (item 15b). The surfaces were drawn in three styles, https://claude.ai/artifact/NWPFuyiPNg4QC8eqoQXhnH:
+  A, the folded paper, was chosen on 2026-12-23 (item 15c).
 
 ## Objective
 
@@ -123,6 +125,23 @@ previews and stay fluid among a million bricks.
       name and value; a mark is a dot ringed in white with its value;
     - a surface keeps its floor without squares, coloured from light to dark blue by its height;
     - made smaller, a plot loses its numbers first, then its squares, and its curve last.
+
+    **15c. The look of a surface: folded paper.** The squared paper follows the surface:
+    - a line at each number of x and of y, a lighter one between; under a dull light, coloured by height. What
+      is hidden stays hidden, and the underside is greyed;
+    - the floor is bare; the axes, in ink, follow its two near edges and one upright, with their numbers and, as in 2D,
+      their titles and units;
+    - **the height fills the block** for z = f(x, y), whose units often differ; a parametric surface keeps
+      one scale on its three axes, so that a circle stays round, and its lines follow u and v;
+    - **no perspective:** two equal lengths stay equal, as on paper;
+    - **entered** (a double click), a ring lies on the floor with its two arrows, and a drag turns the surface: all
+      the way around, z always upright, from the level of the floor to the view from above, never from below. The arrow
+      keys turn it too. "Reset the view" shows only once it is turned or its range changed;
+    - **the wheel** changes the range of x and y, as in 2D, and the surface is calculated again; it never magnifies the picture;
+    - **under the pointer,** two cuts in ink, the curve along x and the curve along y, and the values read;
+    - **a second surface** takes the palette's orange, from light to dark, then green and violet; each bears its name.
+      Where two surfaces z = f(x, y) meet is a line in ink;
+    - made smaller, it loses its numbers first, then its squares, and its blue shape last.
 
 ### Statistics
 
@@ -364,7 +383,7 @@ Each has a recommended answer, taken unless the user says otherwise.
 ## Validation
 
 Approved by the user on 2026-12-21, with the recommended answers to the open questions and the editor
-B + C + D.
+B + C + D. The surfaces' look, A, was chosen by the user on 2026-12-23, with the design's recommended answers.
 
 ## As built
 
@@ -689,6 +708,41 @@ Items 18 and 20, and Sort of item 37. The 3D is not in this piece.
 - **Checked** to a billionth (`src/hypothesis.rs`) against SciPy's two published chi-squared examples, and for the rest
   against values worked out apart from the engine with 50 digits. These agree with what R is known to print for Student's
   sleep data and Mendel's peas; R itself was not run.
+
+### Step 7, second piece: surfaces
+
+`plot3d`, of items 8, 15b and 15c. With it step 7 is whole.
+
+- **Both forms:** `plot3d(f(x, y), x = a..b, y = c..d)`, or a function of two letters by its name, and
+  `plot3d((x(u, v), y(u, v), z(u, v)), u = …, v = …)`. Up to four surfaces, the number of their colours. A letter with no
+  range goes from −5 to 5. Letters nobody made become sliders, unlike units are refused in words, as in `plot`.
+- **Sampled by the server:** a square grid of nodes, each a height (or a place) and which way the surface faces there. As
+  many as the 5 000 characters of a block's text hold: 47 a side for one z = f(x, y), 33 for two or for a torus. The page
+  rounds the surface between them (three parts a cell, cubic), off by a thousandth of the box on a wave.
+- **Holes and poles are left empty:** where a surface stops or breaks between two nodes the place is found by halving and
+  kept with the grid, so that its edge is clean. A surface that leaves the box is cut at its side.
+- **Drawn** by the board's own WebGL 2 context in one antialiased target with a depth buffer, which all the surfaces share,
+  then kept in a picture for each block. It is made again when the surface, its turn, its size on the screen (in steps of √2)
+  or the place pointed at changes, eight a frame at most: a frame that moves the view makes none and sends nothing. A lost
+  context brings all of it back.
+- **Entered:** as 15c says. Turning rewrites the first four characters of the block's text on the page alone. The lowest
+  view is 5° over the floor, where the axes can still be told apart. The wheel changes x and y, for a parametric surface
+  too, which is then cut at the sides of the range. Seen from low, the ring is lowered so as not to cross the numbers.
+- **Kept** in the line's `view`, which needed no migration: four numbers as before, or six, the turn and the tilt after
+  them, the first four empty when only the turn changed. One visit is one step of the history.
+- **Mixed:** heights beside a parametric surface share one scale on the three axes, and no meeting line is drawn.
+- **From afar and small:** the numbers go first, then the thin lines, the lines and the floor, the shape last. The shape stays
+  in its place in the block as the board is zoomed, rather than growing as its numbers go, which would make it jump.
+- **Thumbnails** paint it in the server with the same colours and turn. Painted afresh once (version 9).
+- **Agents** read the axes of a surface, their ends and their units, and how many surfaces there are, not their nodes.
+- **In the editor:** `plot3d` is found by its name and in the Plots tab; a function of two letters offers Surface.
+- **Its code is apart:** 15 kB compressed, with 7 kB shared with the plots, fetched with the first surface,
+  and a page of 2D plots fetches none of it. The first script is 439.7 KB, for a limit of 442.
+- **In the gallery:** a group of four on "Formulas on a whiteboard": waves, a kinetic energy in its units, a torus, a bowl
+  and a slope that cross.
+- **Measured,** in a block of 800 by 640: sampled and answered in 16 to 22 ms (median of 25 trials) for z = f(x, y), one or
+  two surfaces, 40 ms for a torus, on a gallery of 2 190 bricks. A surface's text is 18 kB, 4.6 to 8.5 kB gzipped. Turned by
+  hand, two surfaces, 240 frames: 16.7 ms median, 16.8 at most, 2.5 ms of them on the main thread, at one and two pixels a point.
 
 ### Step 9: complex numbers
 

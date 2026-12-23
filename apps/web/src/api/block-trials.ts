@@ -1,7 +1,7 @@
 // What the blocks would show, asked of the server and nothing written (docs/specs/formulas.md, step 3): while a
 // formula is typed, or a slider dragged. Apart from blocks.ts, which the whiteboard's first script carries.
 import { facesOf, labelsOf, post, type ArrowFace, type BlockFace } from './blocks.js';
-import { isRecord, parseResult, type LineResult } from './lines.js';
+import { isRecord, parseResult, type LineResult, type PlotSight } from './lines.js';
 import { withPoints } from './typed-numbers.js';
 
 /**
@@ -31,7 +31,7 @@ export interface TrialLine {
   written?: boolean;
   fill?: boolean;
   words?: boolean;
-  view?: readonly number[];
+  view?: PlotSight;
 }
 
 /**

@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use applied_contracts::brick::parse_hex;
 use applied_formulas::parse::{Node, Op, Ref};
-use applied_formulas::plot::View;
+use applied_formulas::plot::Sight;
 use applied_formulas::sheet::Given;
 use applied_formulas::{
     Entry, Fault, Formula, Line, Names, Outcome, Place, Quantity, Sheet, Unit, Value as Worth,
@@ -760,6 +760,17 @@ impl Engine {
             .unwrap_or_else(|| format!("{{{id}}}"))
     }
 
+    // What a plot calls a line it draws: its title, or its name when it has none
+    fn said(&self, id: i64) -> String {
+        let title = self.title(id);
+
+        if title.is_empty() {
+            self.name(id)
+        } else {
+            title
+        }
+    }
+
     /// What the blocks and the formulas show a line as: its title, "" for a box without one.
     pub fn title(&self, id: i64) -> String {
         self.titles
@@ -1041,16 +1052,22 @@ impl Engine {
                         value["view"] = json!(plot.view.ends());
                         value["plot"] = json!(crate::formulas_set::plot_text(
                             plot,
-                            &|id| {
-                                let title = self.title(id);
-                                if title.is_empty() {
-                                    self.name(id)
-                                } else {
-                                    title
-                                }
-                            },
+                            &|id| self.said(id),
                             self.comma
                         ));
+                    }
+                    // Its turn is in its text, and beside its view only when it was turned
+                    Worth::Surfaces(drawn) => {
+                        value["view"] = json!(drawn.view.ends());
+                        value["plot"] =
+                            json!(crate::formulas_set::surface_text(drawn, &|id| self.said(id)));
+                        // What an agent reads of it: a picture says nothing to one
+                        value["surface"] = json!({
+                            "axes": drawn.axes.iter().zip(&drawn.letters).map(|(axis, letter)| json!({
+                                "name": letter, "from": axis.from, "to": axis.to, "unit": axis.unit,
+                            })).collect::<Vec<_>>(),
+                            "surfaces": drawn.parts.len(),
+                        });
                     }
                     Worth::Law(_) | Worth::Tested(_) | Worth::Pairs(_) => {}
                     // Read and drawn as a number is, with what it is exactly beside its figures
@@ -1357,7 +1374,7 @@ impl Engine {
         // The units tried, in place of those the lines have
         let mut units: HashMap<i64, Option<Unit>> = HashMap::new();
         // What their plots show; a formula typed shows its own range
-        let mut views: Vec<(i64, Option<View>)> = Vec::new();
+        let mut views: Vec<(i64, Option<Sight>)> = Vec::new();
 
         for (at, entry) in lines.iter().enumerate() {
             let id = entry

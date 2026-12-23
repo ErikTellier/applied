@@ -2,4 +2,4 @@
 // for the texts, and whether a pointer is over one's curves. Nothing of the first script imports it but by its type.
 export { BoardPlots } from './board-plots.js';
 export { overPlot } from './plot-view.js';
-export { marksOf, NUMBER_SIZE, plotAreaOf, plotIn, shownIn } from './plots.js';
+export { wordsIn } from './plots.js';

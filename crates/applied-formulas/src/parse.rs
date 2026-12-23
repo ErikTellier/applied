@@ -105,6 +105,8 @@ pub enum Func {
     Values,
     /// plot(sin(x), x = 0..6): each curve a function, then the range when there is one, a Node::Span.
     Plot,
+    Plot3d,
+    Triple,
     /// Drawn of lists (charts.rs), alone or in a plot: points(xs, ys), line(xs, ys).
     /// Two functions of one letter, a path's x and y: written (cos(t), sin(t)).
     Pair,
@@ -211,6 +213,7 @@ const FUNCS: &[(&str, Func, usize, usize)] = &[
     ("iferror", Func::IfError, 2, 2),
     ("mode", Func::Mode, 1, usize::MAX),
     ("plot", Func::Plot, 1, usize::MAX),
+    ("plot3d", Func::Plot3d, 1, usize::MAX),
     ("range", Func::Spread, 1, usize::MAX),
     ("var", Func::Var, 1, usize::MAX),
     ("stdev", Func::Stdev, 1, usize::MAX),
@@ -625,7 +628,7 @@ impl Formula {
     /// Whether it draws a plot, once all it reads is known.
     pub fn is_plot(&self) -> bool {
         self.over.is_none()
-            && matches!(self.root, Node::Call(func, _) if func == Func::Plot || func.draws_lists())
+            && matches!(self.root, Node::Call(func, _) if matches!(func, Func::Plot | Func::Plot3d) || func.draws_lists())
     }
 
     /// may_plot
@@ -2190,7 +2193,7 @@ impl Reader<'_> {
                     break;
                 }
 
-                let draws = matches!(what, Called::Func(Func::Plot | Func::Polar));
+                let draws = matches!(what, Called::Func(Func::Plot | Func::Plot3d | Func::Polar));
 
                 // "x = 0..10" is a range, "x = 3" the line where it holds
                 if draws && !args.is_empty() && self.range_comes() && self.through_comes() {
@@ -2208,7 +2211,9 @@ impl Reader<'_> {
                 if draws {
                     let before = self.own.len();
                     self.own.extend(self.letters_drawn());
-                    let part = if what == Called::Func(Func::Plot) && self.pair_comes() {
+                    let part = if what == Called::Func(Func::Plot3d) && self.pair_comes() {
+                        self.triple()
+                    } else if what == Called::Func(Func::Plot) && self.pair_comes() {
                         self.pair()
                     } else {
                         self.test()
@@ -2260,7 +2265,10 @@ impl Reader<'_> {
 
         // "sum(k, 1..3)": the letter of the range is missing
         if let (Token::Through, at, end) = self.peek()
-            && matches!(what, Called::Sum | Called::Func(Func::Plot | Func::Polar))
+            && matches!(
+                what,
+                Called::Sum | Called::Func(Func::Plot | Func::Plot3d | Func::Polar)
+            )
         {
             return Err(unreadable(RANGE, at, end));
         }
@@ -2277,6 +2285,10 @@ impl Reader<'_> {
 
         if what == Called::Func(Func::Plot) && !args.is_empty() {
             return plotted(args, ranges).map_err(|why| unreadable(why, start, self.at));
+        }
+
+        if what == Called::Func(Func::Plot3d) && !args.is_empty() {
+            return raised(args, ranges).map_err(|why| unreadable(why, start, self.at));
         }
 
         if what == Called::Func(Func::Polar) && ranges.len() > 1 {
@@ -2537,6 +2549,28 @@ impl Reader<'_> {
         Ok(Node::Call(Func::Pair, vec![x, y]))
     }
 
+    // A surface placed by two letters: "(x(u, v), y(u, v), z(u, v))"
+    fn triple(&mut self) -> Result<Node, Fault> {
+        let (_, open, after) = self.peek();
+        self.at = after;
+        self.bracket(open)?;
+        let mut parts = vec![self.test()?];
+
+        while parts.len() < 3 {
+            match self.bump() {
+                (Token::Sign(','), _, _) => parts.push(self.test()?),
+                (_, start, end) => return Err(unreadable(TRIPLE, start, end)),
+            }
+        }
+
+        if let (Token::Sign(','), start, end) = self.peek() {
+            return Err(unreadable(TRIPLE, start, end));
+        }
+
+        self.close(open)?;
+        Ok(Node::Call(Func::Triple, parts))
+    }
+
     // The letters of what is drawn, that are no units there: those of the ranges to come, and those they have when
     // no range says them
     fn letters_drawn(&self) -> Vec<String> {
@@ -2559,7 +2593,7 @@ impl Reader<'_> {
         }
 
         if self.pair_comes() {
-            letters.push(PATH_LETTER.to_owned());
+            letters.extend([PATH_LETTER, "u", "v"].map(str::to_owned));
         }
 
         letters
@@ -2610,10 +2644,15 @@ const FIT: &str = "A fit is written fit = linear, poly(2) to poly(6), exp, log o
 // What a pair that cannot be read says
 const PAIR: &str = "A path is written with two functions of one letter: (cos(t), sin(t))";
 
+// The same for a surface placed by two letters
+const TRIPLE: &str = "A surface by two letters is written with three functions of them: ((2 + cos(v)) cos(u), (2 + cos(v)) sin(u), sin(v))";
+
 // The letters of a plot whose ranges are left out, that of a path, and those a polar curve may turn by
 const PLOT_LETTER: &str = "x";
 const HEIGHT_LETTER: &str = "y";
 const PATH_LETTER: &str = "t";
+// The letters of a surface placed by two of them, when no range says them
+const SURFACE_LETTERS: [&str; 2] = ["u", "v"];
 const POLAR_LETTERS: [&str; 4] = ["θ", "theta", "t", "x"];
 
 fn span(range: Range) -> Node {
@@ -2725,6 +2764,98 @@ fn plotted(mut args: Vec<Node>, ranges: Vec<Range>) -> Result<Node, &'static str
     Ok(Node::Call(Func::Plot, args))
 }
 
+// A plot3d's parts as functions: sin(x) cos(y) is (x, y) -> sin(x) cos(y), one without its letters a function's name. A
+// surface placed by two letters is three functions of its own, their ranges beside them. The ranges of the floor come last
+fn raised(mut args: Vec<Node>, ranges: Vec<Range>) -> Result<Node, &'static str> {
+    let is_triple = |arg: &Node| matches!(arg, Node::Call(Func::Triple, _));
+    let only_placed = args.iter().all(is_triple);
+    let (own, floor): (Vec<Range>, Vec<Range>) = ranges.into_iter().partition(|range| {
+        let read = |arg: &Node| has_letter(arg, &range.name);
+        only_placed
+            || args.iter().any(|arg| is_triple(arg) && read(arg))
+                && !args.iter().any(|arg| !is_triple(arg) && read(arg))
+    });
+
+    if floor.len() == 1 || floor.len() > 2 {
+        return Err("A surface has a range for each of its two letters: x = a..b, y = c..d");
+    }
+
+    let letters = match floor.as_slice() {
+        [x, y] => vec![x.name.clone(), y.name.clone()],
+        _ => vec![PLOT_LETTER.to_owned(), HEIGHT_LETTER.to_owned()],
+    };
+
+    if letters[0] == letters[1] {
+        return Err("The two ranges of a surface have a letter each: x = a..b, y = c..d");
+    }
+
+    for arg in &mut args {
+        if let Node::Call(Func::Triple, parts) = arg {
+            let read = |name: &str| parts.iter().any(|part| has_letter(part, name));
+            // Those it reads, then those no surface does: a letter may be in none of the three
+            let mut mine: Vec<Range> = own
+                .iter()
+                .chain(&floor)
+                .filter(|range| read(&range.name))
+                .cloned()
+                .collect();
+
+            if mine.len() == 1 && own.len() == 2 {
+                mine = own.clone();
+            }
+
+            let both: Vec<String> = match mine.as_slice() {
+                [u, v] if u.name != v.name => vec![u.name.clone(), v.name.clone()],
+                [] => SURFACE_LETTERS.map(str::to_owned).to_vec(),
+                _ => {
+                    return Err(
+                        "A surface by two letters has a range for each: u = a..b, v = c..d",
+                    );
+                }
+            };
+            *parts = std::mem::take(parts)
+                .into_iter()
+                .map(|part| Node::Lambda {
+                    letters: both.clone(),
+                    body: Box::new(part),
+                })
+                .chain(mine.into_iter().map(span))
+                .collect();
+            continue;
+        }
+
+        // "z = x^2 + y^2" is its height
+        if let Node::Binary(Op::Cmp(Cmp::Eq), left, right) = arg
+            && matches!(&**left, Node::Ref(Ref::Name(parts)) if matches!(parts.as_slice(), [one] if one == "z"))
+            && !has_letter(right, "z")
+        {
+            *arg = std::mem::replace(right, Node::Ref(Ref::Local(String::new())));
+        }
+
+        if holds_or_not(arg) {
+            return Err(
+                "plot3d draws a height over x and y: plot3d(sin(x) cos(y)), not an equation",
+            );
+        }
+
+        // A name alone is a function's, unless ranges say which letters are the floor's
+        if !matches!(arg, Node::Lambda { .. })
+            && (!floor.is_empty()
+                || !matches!(arg, Node::Ref(_))
+                || letters.iter().any(|letter| has_letter(arg, letter)))
+        {
+            let body = std::mem::replace(arg, Node::Ref(Ref::Local(String::new())));
+            *arg = Node::Lambda {
+                letters: letters.clone(),
+                body: Box::new(body),
+            };
+        }
+    }
+
+    args.extend(floor.into_iter().map(span));
+    Ok(Node::Call(Func::Plot3d, args))
+}
+
 /// plot_parts
 ///
 /// Args:    args: a plot's
@@ -2830,6 +2961,59 @@ fn write_plot(args: &[Node], out: &mut String, spelling: &Writing<'_, '_>) {
                 }
             }
             curve => write(curve, out, spelling),
+        }
+    }
+
+    for (letter, range) in said {
+        write_ends(letter, range, out, spelling);
+    }
+
+    out.push(')');
+}
+
+// A plot3d as it is typed: each height's formula alone, its letters being those of the ranges
+fn write_raised(args: &[Node], out: &mut String, spelling: &Writing<'_, '_>) {
+    let (parts, floor) = plot_parts(args);
+    let own = |part: &Node| match part {
+        Node::Lambda { letters, .. } if letters.len() == 2 => Some(letters.clone()),
+        _ => None,
+    };
+    let usual = || vec![PLOT_LETTER.to_owned(), HEIGHT_LETTER.to_owned()];
+    let letters = if floor.is_empty() {
+        usual()
+    } else {
+        parts.iter().rev().find_map(own).unwrap_or_else(usual)
+    };
+    let mut said: Vec<(&str, &Node)> = letters
+        .iter()
+        .map(String::as_str)
+        .zip(floor.iter())
+        .collect();
+    out.push_str("plot3d(");
+
+    for (at, part) in parts.iter().enumerate() {
+        if at > 0 {
+            out.push_str(spelling.between());
+        }
+
+        match part {
+            Node::Lambda { letters: own, body }
+                if *own == letters && (!floor.is_empty() || !matches!(**body, Node::Ref(_))) =>
+            {
+                write(body, out, spelling);
+            }
+            Node::Call(Func::Triple, own) => {
+                write(part, out, spelling);
+
+                if let [Node::Lambda { letters, .. }, _, _, ranges @ ..] = own.as_slice() {
+                    for (letter, range) in letters.iter().zip(ranges) {
+                        if !said.iter().any(|(own, _)| own == letter) {
+                            said.push((letter, range));
+                        }
+                    }
+                }
+            }
+            part => write(part, out, spelling),
         }
     }
 
@@ -3012,10 +3196,12 @@ fn write(node: &Node, out: &mut String, spelling: &Writing<'_, '_>) {
             out.push('!');
         }
         Node::Call(Func::Plot, args) => write_plot(args, out, spelling),
-        Node::Call(Func::Pair, args) => {
+        Node::Call(Func::Plot3d, args) => write_raised(args, out, spelling),
+        Node::Call(func @ (Func::Pair | Func::Triple), args) => {
+            let count = if *func == Func::Pair { 2 } else { 3 };
             out.push('(');
 
-            for (at, part) in args.iter().take(2).enumerate() {
+            for (at, part) in args.iter().take(count).enumerate() {
                 if at > 0 {
                     out.push_str(spelling.between());
                 }

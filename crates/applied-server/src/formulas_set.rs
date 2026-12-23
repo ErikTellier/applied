@@ -8,11 +8,13 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use applied_contracts::plot::{PlotShown, Shape, write_plot};
 use applied_contracts::set_formula::{SetFormula, SetLetter, SetRule, write_set};
+use applied_contracts::surface::{self, PartShown, SurfaceShown, write_surface};
 use applied_formulas::charts::{Kind, Name};
 use applied_formulas::layout::{self, Drawn};
 use applied_formulas::lex::{is_unseen, piece_at};
 use applied_formulas::parse::{Node, Op, Ref, curve_text};
 use applied_formulas::plot::Plot;
+use applied_formulas::surface::{Form, Part, Surfaces};
 use applied_formulas::{Names, Place, bind_typed, typed};
 use serde_json::{Value, json};
 
@@ -50,17 +52,85 @@ fn encoded(drawn: &Drawn) -> String {
     })
 }
 
+// An axis's title, "v (m/s)"
+fn titled(name: &str, unit: &str) -> String {
+    match (name, unit) {
+        (name, "") => name.to_owned(),
+        ("", unit) => unit.to_owned(),
+        (name, unit) => format!("{name} ({unit})"),
+    }
+}
+
+/// surface_text
+///
+/// Args:    drawn: a plot3d calculated; line: a line's name by its id
+/// Returns: it as a rich text's line holds it, each axis titled by its letter and its unit, and each surface with its
+///          name; the upright one has the name of a function drawn alone
+pub fn surface_text(drawn: &Surfaces, line: &dyn Fn(i64) -> String) -> String {
+    let names: Vec<String> = drawn
+        .sources
+        .iter()
+        .map(|source| curve_name(source, line))
+        .collect();
+    let up = match names.as_slice() {
+        [one]
+            if !drawn.equal
+                && one
+                    .chars()
+                    .all(|each| each.is_alphanumeric() || each == ' ') =>
+        {
+            one
+        }
+        _ => &drawn.letters[2],
+    };
+    let [x, y, z] = &drawn.axes;
+    let part = |(nth, (part, name)): (usize, (&Part, &String))| PartShown {
+        color: nth as u8,
+        form: match part.form {
+            Form::Heights => surface::Form::Heights,
+            Form::Placed => surface::Form::Placed,
+        },
+        joined: part.joined,
+        side: part.side,
+        net: part.net,
+        nodes: part
+            .nodes
+            .iter()
+            .map(|node| node.map(|node| (node.spot, node.faces)))
+            .collect(),
+        cuts: part
+            .cuts
+            .iter()
+            .map(|cut| (cut.edge, cut.at, cut.ends))
+            .collect(),
+        name: name.clone(),
+    };
+
+    write_surface(&SurfaceShown {
+        turn: drawn.turn.unwrap_or(surface::TURN),
+        ends: [x, y, z].map(|axis| (axis.from, axis.to)),
+        equal: drawn.equal,
+        titles: [
+            titled(&drawn.letters[0], &x.unit),
+            titled(&drawn.letters[1], &y.unit),
+            titled(up, &z.unit),
+        ],
+        parts: drawn
+            .parts
+            .iter()
+            .zip(&names)
+            .enumerate()
+            .map(part)
+            .collect(),
+    })
+}
+
 /// plot_text
 ///
 /// Args:    plot: one calculated; line: a line's name by its id; comma: whether its numbers have one
 /// Returns: it as a rich text's line holds it, its axes titled "v (m/s)" and "F (N)" when they have a unit. The
 ///          name of a function drawn alone is its axis's; any other curve has its own beside it
 pub fn plot_text(plot: &Plot, line: &dyn Fn(i64) -> String, comma: bool) -> String {
-    let titled = |name: &str, unit: &str| match (name, unit) {
-        (name, "") => name.to_owned(),
-        ("", unit) => unit.to_owned(),
-        (name, unit) => format!("{name} ({unit})"),
-    };
     let mut names: Vec<String> = plot
         .sources
         .iter()

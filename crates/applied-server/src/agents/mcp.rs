@@ -159,7 +159,7 @@ pub const TOOLS: [Tool; 19] = [
     Tool {
         name: "calculate",
         title: "Calculate",
-        description: "What a formula gives, as a line of a variables page would, without making the line: \"mean(Times)\", \"[k^2, k = 1..10]\", \"0..1 step 0.1\", \"f'(2)\". Names are the project's lines; a list gives its first values and its count. Changes nothing: set_variables keeps one.",
+        description: "What a formula gives, as a line of a variables page would, without making the line: \"mean(Times)\", \"[k^2, k = 1..10]\", \"0..1 step 0.1\", \"f'(2)\". Names are the project's lines; a list gives its first values and its count, a plot3d the ends of its axes. Changes nothing: set_variables keeps one.",
         writes: false,
         schema: || {
             json!({
@@ -285,7 +285,7 @@ pub const TOOLS: [Tool; 19] = [
                                 "prefab": prefab_schema(),
                                 "texts": texts_schema(),
                                 "variant": variant_schema(),
-                                "formula": { "type": "string", "maxLength": 4000, "description": "A block that calculates: \"Circuits * 3\", \"180 per min\". Its name is what the others read it by. It shows its name, its formula and its result: give no text." },
+                                "formula": { "type": "string", "maxLength": 4000, "description": "A block that calculates: \"Circuits * 3\", \"180 per min\", or that draws: \"plot(sin(x), x = 0..10)\", \"plot3d(sin(x) cos(y), x = -pi..pi, y = -pi..pi)\", a surface the person turns (give it 420 by 340 or so), also of places \"plot3d((x, y, z), u = 0..1, v = 0..1)\". Its name is what the others read it by. It shows its name, its formula and its result: give no text." },
                                 "value": { "type": ["string", "number"], "description": "A block that shows a value the others read by its name: \"180 /min\". \"\" leaves it for the person to fill." },
                                 "unit": { "type": ["string", "null"], "maxLength": 40, "description": "The unit a formula's result is shown in." },
                                 "written": { "type": "boolean", "description": "true: the formula is only written, set as maths, with no result nor error: \"vec(q) = -K grad(h)\"." },
@@ -366,7 +366,7 @@ pub const TOOLS: [Tool; 19] = [
                                 "clip": clip_schema(),
                                 "frame": { "type": ["integer", "string"], "description": "add, update: the frame it goes in (an id, or the key of a frame added before). In a frame with a layout it takes the last place; in another, x and y say where. Left out, a brick is in the innermost frame holding it wholly." },
                                 "position": { "type": "string", "enum": ["auto", "absolute"], "description": "In a frame with a layout: absolute takes the brick out of the layout (a floating bar, a badge on a corner). It keeps its place, x and y counting from the frame's top-left corner, takes no room, and may go past the frame's edge. auto puts it back." },
-                                "formula": { "type": "string", "maxLength": 4000, "description": "A block that calculates: \"Circuits * 3\", \"180 per min\". Its name is what the others read it by. It shows its name, its formula and its result: give no text." },
+                                "formula": { "type": "string", "maxLength": 4000, "description": "A block that calculates: \"Circuits * 3\", \"180 per min\", or that draws: \"plot(sin(x), x = 0..10)\", \"plot3d(sin(x) cos(y), x = -pi..pi, y = -pi..pi)\", a surface the person turns (give it 420 by 340 or so), also of places \"plot3d((x, y, z), u = 0..1, v = 0..1)\". Its name is what the others read it by. It shows its name, its formula and its result: give no text." },
                                 "value": { "type": ["string", "number"], "description": "A block that shows a value the others read by its name: \"180 /min\". \"\" leaves it for the person to fill." },
                                 "unit": { "type": ["string", "null"], "maxLength": 40, "description": "The unit a formula's result is shown in." },
                                 "written": { "type": "boolean", "description": "true: the formula is only written, set as maths, with no result nor error: \"vec(q) = -K grad(h)\"." },

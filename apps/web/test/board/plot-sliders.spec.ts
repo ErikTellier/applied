@@ -28,6 +28,8 @@ describe('slidersOf', () => {
 
   it('is what a plot reads, the nearest first, through its functions', () => {
     expect(ids(slidersOf(plot, all))).toEqual([2, 1]);
+    const surface = line(7, { formula: 'plot3d(a x + b y)', reads: [1, 2] });
+    expect(ids(slidersOf(surface, [...all, surface]))).toEqual([1, 2]);
   });
 
   it('ends on a loop and holds to a few', () => {

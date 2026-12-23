@@ -291,6 +291,12 @@ fn an_agent_writes_lists_and_functions_and_calculates_on_them() {
         assert_eq!(slope["result"], "10", "{slope}");
         let squares = ok(&app, "calculate", json!({ "formula": "[k^2, k = 1..10]" })).await;
         assert_eq!(squares["list"]["count"], 10, "{squares}");
+        // A surface tells the ends of its axes, for its picture says nothing to an agent
+        let bowl = json!({ "formula": "plot3d(x^2 + y^2, x = 0..2, y = 0..1)" });
+        let bowl = ok(&app, "calculate", bowl).await;
+        assert_eq!(bowl["surface"]["surfaces"], 1, "{bowl}");
+        assert_eq!(bowl["surface"]["axes"][0]["to"], 2.0, "{bowl}");
+        assert_eq!(bowl["surface"]["axes"][2]["name"], "z", "{bowl}");
         let wrong = ok(
             &app,
             "calculate",

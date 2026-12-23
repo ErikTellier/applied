@@ -8,7 +8,7 @@ import {
   type ArrowLine,
   type PageCase,
   type VariableSection,
-  type PlotEnds,
+  type PlotSight,
 } from './lines.js';
 import { KEEPALIVE_MAX, withPoints } from './typed-numbers.js';
 import { listedVariables, readVariables, type Variable } from './variables.js';
@@ -55,7 +55,7 @@ export interface BlockChange {
   /** How its result is shown when it is known exactly (docs/specs/plots-and-algebra.md, item 26). */
   form?: 'exact' | 'decimal' | 'both';
   /** What its plot shows, null for its formula's own range (docs/specs/plots-and-algebra.md, item 14). */
-  view?: PlotEnds | null;
+  view?: PlotSight | null;
   /** Only written, or calculated; a value to fill, with its `name` (items 16 and 31). */
   written?: boolean;
   empty?: true;

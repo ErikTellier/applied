@@ -46,6 +46,7 @@ use applied_contracts::plot::{Shape, read_plot, shape_of};
 use applied_contracts::rich_text::PLOT_MARK;
 use applied_contracts::stroke::{STROKE_HIGHLIGHTER, stroke_points};
 use applied_contracts::style_more::{EffectKind, Shade, StyleMore};
+use applied_contracts::surface::read_surface;
 use applied_formulas::charts::across;
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 
@@ -65,6 +66,7 @@ use crate::png::{FAST, decode_png, encode_png};
 use crate::raster::{
     HIGHLIGHTER_TINT, ICON_TINT, TEXT_BAR, is_pictured, is_rich, rich_bars, tint, title_bar,
 };
+use crate::surface_paint::surface_pixels;
 
 /// A thumbnail's long side, in pixels.
 pub const THUMB_SIDE: usize = 384;
@@ -105,8 +107,8 @@ const TEXT_MIN_PX: f64 = 3.0;
 // docs/specs/shape-settings.md; 4: the texts' fonts and line heights, docs/specs/typography.md,
 // the shadows and the boxes filled with a picture, docs/specs/shadow-and-image-fill.md; 5: the
 // texts' spacing, case, place and lines, their underlines, docs/specs/inspector-looks.md; 6: the
-// blocks' plots, docs/specs/plots-and-algebra.md)
-const PAINT_VERSION: u32 = 8;
+// blocks' plots, docs/specs/plots-and-algebra.md; 9: its surfaces)
+const PAINT_VERSION: u32 = 9;
 
 // A plot's colours (plots.ts, CURVE_COLORS), as 0xRRGGBBAA; the side from which it has its squares, and how far
 // apart they are at least, in a thumbnail's pixels
@@ -1788,6 +1790,67 @@ impl Canvas {
         }
     }
 
+    // A block's surfaces (docs/specs/plots-and-algebra.md, item 15c), under its title's room and turned with it; false for
+    // a brick that shows none
+    fn surface(
+        &mut self,
+        text: &str,
+        (x, y, width, height): (f64, f64, f64, f64),
+        title: f64,
+        (angle, scale): (f64, f64),
+    ) -> bool {
+        let Some(shown) = text
+            .split_once(PLOT_MARK)
+            .and_then(|(_, rest)| read_surface(rest.split('\n').next().unwrap_or(rest)))
+        else {
+            return false;
+        };
+        let tall = height - title;
+        // Larger than the canvas, it is painted at its size: no more of its pixels would be seen
+        let most = (self.width.max(self.height) as f64).max(1.0);
+        let shrink = (most / width.max(tall)).min(1.0);
+        let (columns, rows) = (
+            (width * shrink).round() as usize,
+            (tall * shrink).round() as usize,
+        );
+
+        if columns < 2 || rows < 2 {
+            return true;
+        }
+
+        let pixels = surface_pixels(&shown, (columns, rows), scale * shrink, SUPERSAMPLE as f64);
+        let (sin, cos) = (angle * std::f64::consts::TAU).sin_cos();
+        let (middle_x, middle_y) = (x + width / 2.0, y + height / 2.0);
+        let reach = width.hypot(height) / 2.0;
+        let ends = |middle: f64, most: usize| {
+            let held = |value: f64| value.clamp(0.0, most as f64) as usize;
+            held((middle - reach).floor())..held((middle + reach).ceil())
+        };
+
+        for row in ends(middle_y, self.height) {
+            for column in ends(middle_x, self.width) {
+                let (dx, dy) = (column as f64 + 0.5 - middle_x, row as f64 + 0.5 - middle_y);
+                let across = (dx * cos + dy * sin + width / 2.0) * shrink;
+                let down = (dy * cos - dx * sin + height / 2.0 - title) * shrink;
+
+                if across < 0.0 || down < 0.0 {
+                    continue;
+                }
+
+                let (own_x, own_y) = (across as usize, down as usize);
+
+                if own_x < columns
+                    && own_y < rows
+                    && let Some([red, green, blue]) = pixels[own_y * columns + own_x]
+                {
+                    self.blend(column, row, [red, green, blue, 255], 1.0);
+                }
+            }
+        }
+
+        true
+    }
+
     // A block's plot (docs/specs/plots-and-algebra.md, item 15): its squares when it is large enough, its axes and
     // its curves, under its title's room; false for a brick that shows none
     fn plot(
@@ -1985,7 +2048,8 @@ impl Canvas {
             } else {
                 0.0
             };
-            let drawn = self.plot(text, place, title, angle);
+            let drawn = self.surface(text, place, title, (angle, scale))
+                || self.plot(text, place, title, angle);
             let readable = angle == 0.0 && size * scale >= TEXT_MIN_PX * SUPERSAMPLE as f64;
 
             if title > 0.0 && readable {
