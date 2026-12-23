@@ -600,3 +600,91 @@ fn a_copy_chooses_its_variant_and_keeps_its_named_changes() {
         assert_eq!(part(&app, copy[&f]).await["variant"], json!(["Quiet"]));
     });
 }
+
+// A copy placed of a card's first variant, and a second one with a block the copy has not: the copy's frame, the second
+// variant and its block
+async fn copy_without_a_block(app: &Arc<App>, board: &TempBoard) -> (i64, i64, i64) {
+    let (f, _, _) = card(app).await;
+    let (prefab, _) = make(app, &[f]).await;
+    let added = send_json(
+        app,
+        "POST",
+        &format!("/v1/prefabs/{prefab}/variants"),
+        &json!({ "from": f }),
+    )
+    .await;
+    let quiet = added.json()["original"].as_i64().expect("a variant");
+    let (_, copy) = place(app, prefab, 1000.0, 1000.0).await;
+    let at = brick(board, quiet).expect("the variant");
+    let mut sum = plain(at.x as i64 + 20, at.y as i64 + 60);
+    sum["parent"] = json!(quiet);
+    let made = ok(app, json!([{ "op": "create", "ref": "s", "brick": sum }])).await;
+    let sum = made["ids"]["s"].as_i64().expect("an id");
+    let set = send_json(
+        app,
+        "POST",
+        "/v1/blocks",
+        &json!({ "blocks": [{ "brick": sum, "input": "= 2 + 3" }] }),
+    )
+    .await;
+    assert_eq!(set.status, StatusCode::OK, "{}", set.json());
+
+    (copy[&f], quiet, sum)
+}
+
+fn blocks(board: &TempBoard) -> i64 {
+    board
+        .connect()
+        .query_row("SELECT count(*) FROM brick_formula", [], |row| row.get(0))
+        .expect("a count")
+}
+
+// It waited for the next batch written on the same thread
+#[test]
+fn a_block_gained_with_a_variant_calculates_at_once() {
+    let board = TempBoard::new();
+
+    serve(&board, async |app| {
+        let (copy, quiet, sum) = copy_without_a_block(&app, &board).await;
+        let switched = send_json(
+            &app,
+            "POST",
+            &format!("/v1/bricks/{copy}/prefab/variant"),
+            &json!({ "original": quiet }),
+        )
+        .await;
+        assert_eq!(switched.status, StatusCode::OK, "{}", switched.json());
+        let gained: i64 = board
+            .connect()
+            .query_row(
+                "SELECT count(*) FROM brick_formula JOIN prefab_part ON prefab_part.brick = brick_formula.brick
+                 WHERE prefab_part.source = ?1",
+                [sum],
+                |row| row.get(0),
+            )
+            .expect("a count");
+        assert_eq!(gained, 1);
+    });
+}
+
+// Play shows a variant without writing it: the brick drawn next took the id the copy had there, and its formula
+#[test]
+fn a_brick_drawn_after_play_showed_a_variant_has_no_formula() {
+    let board = TempBoard::new();
+
+    serve(&board, async |app| {
+        let (copy, quiet, _) = copy_without_a_block(&app, &board).await;
+        let uri = format!("/v1/play/variants?switches={copy}:{quiet}");
+
+        // Several times: the batch is not always written on the thread that looked
+        for k in 0..20 {
+            assert_eq!(get(&app, &uri, &[]).await.status, StatusCode::OK);
+            ok(
+                &app,
+                json!([{ "op": "create", "ref": "n", "brick": plain(5000 + 300 * k, 5000) }]),
+            )
+            .await;
+            assert_eq!(blocks(&board), 1, "{k}");
+        }
+    });
+}

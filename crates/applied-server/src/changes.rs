@@ -118,6 +118,7 @@ pub fn apply_changes_with(
     changes: &[BoardChange],
     parts: &Parts,
 ) -> Result<SavedBatch, DbError> {
+    let _copies = crate::blocks::Copies;
     let watch = crate::prefabs::Watch::before(transaction, changes, parts)?;
     let mut ids: HashMap<String, i64> = HashMap::new();
     // The arrows the batch created, by reference: the hosts an end may name before they have an

@@ -564,3 +564,140 @@ fn a_thousand_made_at_random_are_worth_the_same_once_simplified() {
         );
     }
 }
+
+// What is known exactly is written the same whatever was calculated before on the thread: 5π/6 was told as 1
+#[test]
+fn a_writing_says_the_same_after_any_other() {
+    let made = |text: &'static str| within(&mut { GIVEN }, &[], move || read(text)).expect("made");
+    let (one, before) = (made("5*pi/6"), made("(1+sqrt(5))/2"));
+    let said = |one: &Ex| crate::algebra::exact_text(one).expect("short enough to write");
+
+    // Two writings one after the other, then one after a calculation that ends with a few steps to spare, or none
+    assert_eq!(said(&before), "(1 + sqrt(5)) / 2");
+    assert_eq!(said(&one), "5 * pi / 6");
+
+    for left in 1..80 {
+        let _ = here(&mut { left }, || expand(&before));
+        assert_eq!(said(&one), "5 * pi / 6", "{left}");
+    }
+}
+
+// The same for a complex number a letter is worth, which was 0 on a thread that had calculated nothing yet
+#[test]
+fn a_complex_letter_is_worth_the_same_on_any_thread() {
+    std::thread::spawn(|| {
+        let value = super::complex::C(1.0, 2.0);
+        let given =
+            crate::algebra::given(&crate::Value::Complex(Box::new(crate::complex::Complex {
+                value,
+                known: None,
+                meant: false,
+            })))
+            .expect("an expression");
+        assert_eq!(super::complex::known(&given), Some(value));
+    })
+    .join()
+    .expect("the letter's worth");
+}
+
+// Its budget spent at any step, a writing is given up whole, and what is told then is the decimal value or words
+#[test]
+fn a_writing_given_up_is_never_another_number() {
+    use crate::algebra::{Answer, Is};
+
+    let made = |text: &'static str| within(&mut { GIVEN }, &[], move || read(text)).expect("made");
+    let line = |id: i64| format!("{{{id}}}");
+
+    for (text, full) in [
+        ("5*pi/6", "5 * pi / 6"),
+        ("(1+sqrt(5))/2", "(1 + sqrt(5)) / 2"),
+        ("-7/3", "-(7 / 3)"),
+        ("2*pi/3+sqrt(3)/4", ""),
+    ] {
+        let value = made(text);
+        let worth = value.constant().expect("a number");
+        let answer = Answer {
+            is: Is::Solutions {
+                letter: letter("x"),
+                values: vec![value],
+                calculated: false,
+            },
+            decimal: false,
+            rising: false,
+        };
+        let whole = answer.typed(&line);
+        assert!(full.is_empty() || whole == format!("x = {full}"), "{whole}");
+        let (mut given_up, mut written) = (0, 0);
+
+        for most in 1..400 {
+            let said = answer.typed_within(&line, most);
+
+            if said == whole {
+                written += 1;
+                continue;
+            }
+
+            given_up += 1;
+            let (_, near) = said.split_once(" ≈ ").expect("said to be near");
+            let near: f64 = near.parse().expect("a decimal");
+            assert!((near - worth).abs() < 1e-3, "{text} in {most}: {said}");
+        }
+
+        // A fraction is written without a step
+        assert!(written > 0, "{text}");
+        assert_eq!(given_up == 0, text == "-7/3", "{text}: {given_up}");
+    }
+
+    // One with a letter has no decimal value: it is said in words
+    let long = Answer {
+        is: Is::One(made("x^2+5*x/6"), None),
+        decimal: false,
+        rising: false,
+    };
+    assert_eq!(long.typed_within(&line, 2), "\"Too long to write\"");
+}
+
+// The same of a whole calculation: stopped anywhere, it is refused or says what it says with all its steps
+#[test]
+fn a_calculation_out_of_steps_is_refused_or_right() {
+    use crate::eval::{Lines, evaluate};
+
+    let lines = Lines {
+        own: 1,
+        value: &|_| Err(crate::Fault::TooLong),
+        unit: &|_| None,
+        view: crate::plot::Kept::default(),
+    };
+
+    for text in [
+        "solve(x^2 = x + 1, x)",
+        "solve(sin(x) = 1 / 2)",
+        "integrate(x * sin(x), x)",
+        "simplify((x^2 - 1) / (x - 1))",
+        "limit(sin(x) / x, x -> 0)",
+        "diff(x^3 * exp(x), x)",
+        "solve(x^2 = -1, x)",
+        "expand((x + 1)^6)",
+    ] {
+        let formula =
+            crate::Formula::read(text).unwrap_or_else(|fault| panic!("{text}: {fault:?}"));
+        let run = |mut steps: u64| evaluate(&formula, &lines, false, &mut steps);
+        let whole = run(2_000_000);
+        assert!(whole.is_ok(), "{text}: {whole:?}");
+        let (mut steps, mut refused) = (0, 0);
+
+        while steps < 6_000 {
+            let made = run(steps);
+
+            if made.is_err() {
+                refused += 1;
+            } else {
+                assert_eq!(made, whole, "{text} in {steps}");
+            }
+
+            steps += 1 + steps / 40;
+        }
+
+        assert!(refused > 0, "{text}");
+    }
+}

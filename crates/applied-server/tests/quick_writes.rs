@@ -332,7 +332,14 @@ impl Walk<'_> {
     // What a result says of a line beside its value, its name and its tolerance, which chance alone seldom meets:
     // a line that cannot be calculated renamed, then each tolerance changed, every time under lines that read it
     async fn said_of_others(&mut self) {
-        let line = self.read_line().expect("a line read");
+        // A copy's own formulas are its calculation's to change
+        let line = self
+            .pick(
+                "SELECT id FROM variable WHERE kind = 1 AND source IS NULL AND EXISTS
+                   (SELECT 1 FROM variable AS reader WHERE reader.formula LIKE '%{' || variable.id || '}%')
+                 ORDER BY id",
+            )
+            .expect("a line read");
         let toleranced = ids(
             &self.board.connect(),
             "SELECT id FROM variable WHERE tolerance IS NOT NULL ORDER BY id",
@@ -381,6 +388,16 @@ impl Walk<'_> {
             .json();
         let described = describe(self.app).await;
         let mut connection = self.board.connect();
+        let strays = ids(
+            &connection,
+            "SELECT variable.id FROM variable JOIN variable_section AS held ON held.id = section
+             WHERE variable.name <> CASE held.title WHEN '' THEN '' ELSE held.title || '/' END
+                                    || replace(variable.name, rtrim(variable.name, replace(variable.name, '/', '')), '')",
+        );
+        assert!(
+            strays.is_empty(),
+            "{after}: the lines {strays:?} are not named by their section"
+        );
         let transaction = connection
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
             .expect("a transaction");

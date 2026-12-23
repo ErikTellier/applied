@@ -73,6 +73,31 @@ pub(crate) fn copied(from: i64, to: i64) {
     COPIED.with(|copied| copied.borrow_mut().push((from, to)));
 }
 
+/// Copies
+///
+/// Usage:  held while bricks are made from others (`copied`): once dropped, whatever the way out, those whose blocks
+///         were not made are forgotten. A batch refused or a preview is never written: its bricks' ids are given again
+///         to the next ones drawn, which must not take these blocks.
+pub(crate) struct Copies;
+
+impl Drop for Copies {
+    fn drop(&mut self) {
+        COPIED.with(|copied| copied.borrow_mut().clear());
+    }
+}
+
+/// after_copies
+///
+/// Args:    connection: in a write transaction, bricks made from others out of a batch
+/// Returns: once their blocks are made, as at the end of a batch
+pub(crate) fn after_copies(connection: &Connection) -> Result<(), DbError> {
+    if COPIED.with(|copied| !copied.borrow().is_empty()) {
+        after_batch(connection, &[], &[], &Parts::default())?;
+    }
+
+    Ok(())
+}
+
 /// any
 ///
 /// Args:    connection

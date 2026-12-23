@@ -70,6 +70,7 @@ thread_local! {
     static ROOM: Cell<usize> = const { Cell::new(ROOM_HERE) };
     static FLOOR: Cell<usize> = const { Cell::new(0) };
     static FUEL: Cell<u64> = const { Cell::new(0) };
+    static UNDER_WAY: Cell<bool> = const { Cell::new(false) };
     static HALT: Cell<Option<Halt>> = const { Cell::new(None) };
     static POSITIVE: RefCell<Vec<Ex>> = const { RefCell::new(Vec::new()) };
     // Whether i was met: what only holds of real numbers is looked at then, and costs nothing until
@@ -91,10 +92,7 @@ pub fn within<T: Send>(
         std::thread::Builder::new()
             .name("exact".to_owned())
             .stack_size(STACK)
-            .spawn_scoped(scope, || {
-                ROOM.set(STACK / 2);
-                alone(fuel, positive, work)
-            })
+            .spawn_scoped(scope, || alone(STACK / 2, fuel, positive, work))
             .map_err(|_| Halt::TooLong)?
             .join()
             .unwrap_or(Err(Halt::TooLong))
@@ -103,13 +101,12 @@ pub fn within<T: Send>(
 
 /// The same where it is called, for a small one: a stack of its own costs more than it.
 pub fn here<T>(fuel: &mut u64, work: impl FnOnce() -> T) -> Result<T, Halt> {
-    ROOM.set(ROOM_HERE);
-    alone(fuel, &[], work)
+    alone(ROOM_HERE, fuel, &[], work)
 }
 
-/// Whether a calculation is under way, with steps left.
+/// Whether a calculation is under way.
 pub fn busy() -> bool {
-    FUEL.get() > 0
+    UNDER_WAY.get()
 }
 
 // Where the stack is, about
@@ -118,16 +115,54 @@ fn place() -> usize {
     std::ptr::from_ref(&here).addr()
 }
 
-fn alone<T>(fuel: &mut u64, positive: &[Ex], work: impl FnOnce() -> T) -> Result<T, Halt> {
-    FLOOR.set(place());
-    FUEL.set(*fuel);
-    HALT.set(None);
-    MET.set(false);
-    POSITIVE.set(positive.to_vec());
+// What the thread held before a calculation: given back when it ends, whatever the way out, so that nothing of one is
+// left to the next, nor taken from the one it is called in
+struct Before {
+    room: usize,
+    floor: usize,
+    fuel: u64,
+    under_way: bool,
+    halt: Option<Halt>,
+    positive: Vec<Ex>,
+    met: bool,
+}
+
+impl Before {
+    fn begin(room: usize, fuel: u64, positive: &[Ex]) -> Self {
+        Self {
+            room: ROOM.replace(room),
+            floor: FLOOR.replace(place()),
+            fuel: FUEL.replace(fuel),
+            under_way: UNDER_WAY.replace(true),
+            halt: HALT.replace(None),
+            positive: POSITIVE.replace(positive.to_vec()),
+            met: MET.replace(false),
+        }
+    }
+}
+
+impl Drop for Before {
+    fn drop(&mut self) {
+        ROOM.set(self.room);
+        FLOOR.set(self.floor);
+        FUEL.set(self.fuel);
+        UNDER_WAY.set(self.under_way);
+        HALT.set(self.halt);
+        POSITIVE.set(std::mem::take(&mut self.positive));
+        MET.set(self.met);
+    }
+}
+
+fn alone<T>(
+    room: usize,
+    fuel: &mut u64,
+    positive: &[Ex],
+    work: impl FnOnce() -> T,
+) -> Result<T, Halt> {
+    let _before = Before::begin(room, *fuel, positive);
     let made = work();
     *fuel = FUEL.get();
-    POSITIVE.take();
-    match HALT.take() {
+    match HALT.get() {
         Some(halt) => Err(halt),
         None => Ok(made),
     }
@@ -183,8 +218,15 @@ fn halt(why: Halt) {
     }
 }
 
-/// Spends steps.
+/// Spends steps. Out of a calculation there is none to spend, and nobody to hear that they are: what a builder answers
+/// once given up, 0 or 1, would be taken for the result.
 pub fn burn(steps: usize) {
+    debug_assert!(busy(), "an expression built out of a calculation");
+
+    if !busy() {
+        return;
+    }
+
     let left = FUEL.get().saturating_sub(steps as u64);
     FUEL.set(left);
 

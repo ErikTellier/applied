@@ -809,6 +809,17 @@ fn name_of(entry: &Value) -> Result<Option<String>, String> {
     ))
 }
 
+// A line's own name given apart from its section's: a "/" would be read as the end of a section's name
+fn own_name(line: &str) -> Result<String, String> {
+    let line = line.trim();
+
+    if line.contains('/') {
+        return Err("name: a name without \"/\"".into());
+    }
+
+    Ok(line.to_owned())
+}
+
 // A colour given as a hex
 fn colour_of(value: &Value, field: &str) -> Result<u32, String> {
     value
@@ -880,6 +891,30 @@ struct Placed {
     name: String,
 }
 
+// The section a whole name says, made when the page has none of that title: only of a title that could be typed, as
+// it could not be renamed nor read in a formula otherwise. One of before is found all the same
+fn section_named(
+    connection: &Connection,
+    home: i64,
+    group: &str,
+) -> Result<Result<i64, String>, DbError> {
+    if group.contains('/') || group.chars().count() > 80 {
+        let there: bool = connection.query_row(
+            "SELECT EXISTS (SELECT 1 FROM variable_section WHERE page = ?1 AND title = ?2)",
+            params![home, group],
+            |row| row.get(0),
+        )?;
+
+        if !there {
+            return Ok(Err(
+                "name: one section, of up to 80 characters, and a name, as \"Brand/Main\"".into(),
+            ));
+        }
+    }
+
+    Ok(Ok(crate::lines::section_for(connection, home, group)?))
+}
+
 // A line's page, section and whole name: its section given, or its page and the group of its name,
 // or the first variables page (made when there is none) and that group. A number or a test may be on
 // a whiteboard too, a block's, in no section (docs/specs/formulas.md, step 3)
@@ -922,7 +957,10 @@ fn place_of(
         Some(home) if calculates && is_page(connection, home)? => {
             let section = match group {
                 "" => None,
-                group => Some(crate::lines::section_for(connection, home, group)?),
+                group => match section_named(connection, home, group)? {
+                    Ok(section) => Some(section),
+                    Err(message) => return Ok(Err(message)),
+                },
             };
             return Ok(Ok(Placed {
                 home,
@@ -933,7 +971,10 @@ fn place_of(
         Some(_) => return Ok(Err("home: not a variables page".into())),
         None => crate::lines::default_home(connection)?,
     };
-    let section = Some(crate::lines::section_for(connection, home, group)?);
+    let section = match section_named(connection, home, group)? {
+        Ok(section) => Some(section),
+        Err(message) => return Ok(Err(message)),
+    };
 
     Ok(Ok(Placed {
         home,
@@ -1197,8 +1238,8 @@ fn create_variable(
     let named = match name_of(entry)? {
         Some(name) => Some(name),
         None => match (entry.get("line").and_then(Value::as_str), &given.name) {
-            (Some(line), _) => Some(line.trim().to_owned()),
-            (None, Some(name)) => Some(name.clone()),
+            (Some(line), _) => Some(own_name(line)?),
+            (None, Some(name)) => Some(own_name(name)?),
             (None, None) => None,
         },
     };
@@ -1426,17 +1467,10 @@ fn update_variable(
     let line = entry
         .get("line")
         .and_then(Value::as_str)
-        .map(str::trim)
-        .map(str::to_owned)
-        .or(given.name.clone());
-    let name = match (name_of(entry)?, line) {
-        (Some(name), _) => Some(name),
-        (None, Some(line)) => {
-            let (group, _) = crate::lines::split_name(&variable.name);
-            Some(crate::lines::whole_name(group, &line))
-        }
-        (None, None) => None,
-    };
+        .or(given.name.as_deref())
+        .map(own_name)
+        .transpose()?;
+    let whole = name_of(entry)?;
     let note = text_of(entry, "note", MAX_NOTE)?;
     let title = title_of(entry)?;
     let tolerance = tolerance_of(entry)?;
@@ -1483,19 +1517,47 @@ fn update_variable(
     Ok((|| -> Result<i64, DbError> {
         // Moved to another section, of this page or another
         let mut home = variable.home.unwrap_or(0);
-        let mut name = name;
+        let (own_group, _) = crate::lines::split_name(&variable.name);
+        let held = match variable.section {
+            Some(section) => crate::lines::section_of(connection, section)?.map(|(_, title)| title),
+            None => None,
+        };
+        let mut name = match (whole, line) {
+            (Some(name), _) => Some(name),
+            (None, Some(line)) => Some(crate::lines::whole_name(
+                held.as_deref().unwrap_or(own_group),
+                &line,
+            )),
+            (None, None) => None,
+        };
 
         // A line of a whiteboard is in no section: its state, given back, says the page alone
         let in_section = entry.get("section").is_some_and(Value::is_number)
             || (entry.get("section").is_some() && entry.get("home").is_none());
+        let mut to_home = entry.get("home").cloned();
 
-        if in_section || entry.get("home").is_some() {
+        // A name given alone never leaves the line in a section its name does not say: without a section's, or
+        // with the one it had, it stays there; with another's, it goes to that one
+        if !in_section
+            && to_home.is_none()
+            && let (Some(held), Some(given)) = (&held, &mut name)
+        {
+            let (group, own) = crate::lines::split_name(given);
+
+            if group.is_empty() || group == own_group || group == held {
+                *given = crate::lines::whole_name(held, own);
+            } else {
+                to_home = variable.home.map(|home| json!(home));
+            }
+        }
+
+        if in_section || to_home.is_some() {
             let whole = name.clone().unwrap_or_else(|| variable.name.clone());
             let (_, line) = crate::lines::split_name(&whole);
             let entry_place = if in_section {
                 json!({ "section": entry["section"] })
             } else {
-                json!({ "home": entry["home"] })
+                json!({ "home": to_home })
             };
             let (group, _) = crate::lines::split_name(&whole);
             let target = if in_section {

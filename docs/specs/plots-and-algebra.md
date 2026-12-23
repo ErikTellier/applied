@@ -596,7 +596,8 @@ Faults found by an earlier build of this step, that this one still had:
 - **Alone or together.** `points`, `line`, `scatter`, `histogram` are plots by themselves and pieces of one:
   `plot(x^2, points(Load, Stretch))`. `bars`, `boxplot` and `pie` stand alone: in a `plot` they are refused in words.
 - **Names.** The words of a first list written out are labels, whatever lines have these names: `bars([Red, Green],
-[3, 5])`. Values given one by one take the names of their lines, a list alone is numbered from 1. An axis is titled by
+[3, 5])`. "and", "or" and "not" are words there too, `bars([Salt and pepper, Sugar], [3, 5])`; the formula written
+  back puts such a label between quotes. Values given one by one take the names of their lines, a list alone is numbered from 1. An axis is titled by
   the line it draws.
 - **Choices made for the person.** A histogram has about as many bins as Sturges' rule says, on round numbers of the
   unit shown, the last one closed; `histogram(Times, 12)` has twelve exactly. A box plot is Tukey's: whiskers to the last
@@ -674,6 +675,17 @@ Faults found by an earlier build of this step, that this one still had:
   past it, "Too long to calculate exactly".
 - **Tests:** a table of known answers typed as a person types them (`tests/algebra.rs`), 60 integrals derived back, and a
   thousand expressions made at random, simplified and expanded, worth the same at random points.
+
+Corrected on 2026-12-23:
+
+- **An exact result is the right one or none.** `x = 2π·k + 5π/6` was at times told as `x = 2π·k + 1`: the steps left
+  by a calculation stayed on the thread, the next writing spent them, and a product given up is 1. A calculation now
+  gives the thread back as it found it, whatever the way out, and each writing has a budget of its own.
+- **A complex value given to a letter** was built out of any calculation, and read as 0 on a thread that had calculated
+  nothing yet. It is built within one; a development build stops on any expression built out of one.
+- **A budget that runs out** is a refusal, "Too long to calculate exactly"; for what is only too long to write, its
+  decimal value after `≈`, or "Too long to write" when it has letters.
+- **Held by** tests that stop writings and calculations at every step, or nearly, of their budgets.
 
 ### Step 7, first piece: tests of hypotheses, and the list functions
 

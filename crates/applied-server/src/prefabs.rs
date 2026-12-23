@@ -112,6 +112,28 @@ thread_local! {
     static CARRYING: RefCell<Option<Vec<i64>>> = const { RefCell::new(None) };
 }
 
+// Held while the prefabs carry a change: dropped whatever the way out, so that no later batch on the thread passes for
+// one of theirs, and is carried to no copy
+struct Carrying;
+
+impl Carrying {
+    fn begin() -> Self {
+        CARRYING.with(|carrying| *carrying.borrow_mut() = Some(Vec::new()));
+        Self
+    }
+
+    // The bricks the batches touched
+    fn end(self) -> Vec<i64> {
+        CARRYING.with(|carrying| carrying.borrow_mut().take().unwrap_or_default())
+    }
+}
+
+impl Drop for Carrying {
+    fn drop(&mut self) {
+        CARRYING.with(|carrying| *carrying.borrow_mut() = None);
+    }
+}
+
 // ---------------------------------------------------------------------------------------------
 // Fields
 
@@ -1173,7 +1195,7 @@ pub(crate) fn lay_out(
         entry.1.push(id);
     }
 
-    CARRYING.with(|carrying| *carrying.borrow_mut() = Some(Vec::new()));
+    let carrying = Carrying::begin();
     let mut result: Result<(), DbError> = Ok(());
 
     for (region, (frames, changed)) in by_region {
@@ -1194,7 +1216,7 @@ pub(crate) fn lay_out(
         }
     }
 
-    let touched = CARRYING.with(|carrying| carrying.borrow_mut().take().unwrap_or_default());
+    let touched = carrying.end();
     result?;
 
     Ok(touched)
@@ -1764,6 +1786,7 @@ pub fn switch_variant(connection: &Connection, root: i64, original: i64) -> Resu
         return Err(refused("That original is of another prefab.".into()));
     }
 
+    let _copies = crate::blocks::Copies;
     let from = template_of(connection, from_root)?;
     let to = template_of(connection, original)?;
     let written = retarget(connection, root, &from, &to)?;
@@ -1783,6 +1806,7 @@ pub fn switch_variant(connection: &Connection, root: i64, original: i64) -> Resu
     }
 
     carry(connection, originals.into_iter().collect())?;
+    crate::blocks::after_copies(connection)?;
     moved_on(connection)
 }
 
@@ -2210,6 +2234,7 @@ pub fn part_rows(connection: &Connection, id: i64) -> Result<Vec<[i64; 4]>, DbEr
 ///          meanwhile; a copy whose original is gone is left as ordinary objects, as is a brick
 ///          whose original's brick is gone or has another in the copy
 pub fn link_again(connection: &Connection, rows: &[[i64; 4]]) -> Result<(), DbError> {
+    let _copies = crate::blocks::Copies;
     let mut originals: BTreeSet<i64> = BTreeSet::new();
     // The copies' frames first: the rest of a copy is nothing without it
     let (frames, held): (Vec<[i64; 4]>, Vec<[i64; 4]>) =
@@ -2263,6 +2288,7 @@ pub fn link_again(connection: &Connection, rows: &[[i64; 4]]) -> Result<(), DbEr
     }
 
     carry(connection, originals.into_iter().collect())?;
+    crate::blocks::after_copies(connection)?;
     moved_on(connection)
 }
 

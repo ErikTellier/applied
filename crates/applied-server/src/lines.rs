@@ -1178,14 +1178,17 @@ impl Engine {
 
                         match &quantity.known {
                             Some(applied_formulas::Known::Exactly(exact, asked)) => {
-                                let exact = applied_formulas::algebra::exact_text(exact);
-                                let read = applied_formulas::algebra::pretty(&exact);
+                                // One too long to write has its figures alone
+                                if let Some(exact) = applied_formulas::algebra::exact_text(exact) {
+                                    let read = applied_formulas::algebra::pretty(&exact);
 
-                                // 0.5 and 3 are exact already; a fraction asked of the algebra is told as one
-                                if read != shown.number && (*asked || quantity.value.fract() != 0.0)
-                                {
-                                    value["exact"] = json!(read);
-                                    value["typed"] = json!(exact);
+                                    // 0.5 and 3 are exact already; a fraction asked of the algebra is told as one
+                                    if read != shown.number
+                                        && (*asked || quantity.value.fract() != 0.0)
+                                    {
+                                        value["exact"] = json!(read);
+                                        value["typed"] = json!(exact);
+                                    }
                                 }
                             }
                             Some(applied_formulas::Known::Calculated) => {
@@ -1235,8 +1238,11 @@ impl Engine {
                     Worth::Law(_) | Worth::Tested(_) | Worth::Pairs(_) => {}
                     // Read and drawn as a number is, with what it is exactly beside its figures
                     Worth::Complex(own) => {
-                        if let Some(exact) = &own.known {
-                            let exact = applied_formulas::algebra::exact_text(exact);
+                        if let Some(exact) = own
+                            .known
+                            .as_ref()
+                            .and_then(|exact| applied_formulas::algebra::exact_text(exact))
+                        {
                             let read = applied_formulas::algebra::pretty(&exact);
 
                             if read != shown.number {
@@ -2018,7 +2024,7 @@ const READ: &[&str] = &[
             CASE WHEN variable.formula IS NULL THEN variable.number END,
             variable.unit, variable.formula, page.title, variable.tolerance, variable.given,
             variable.per_arrow, variable.source, variable.section, variable.part, variable.title,
-            variable.loose, variable.written, variable.view, variable.form
+            variable.loose, variable.written, variable.view, variable.form, variable.ord
      FROM variable LEFT JOIN page ON page.id = variable.home
      WHERE variable.kind IN (1, 3) ORDER BY variable.id",
     "SELECT id, name FROM variable_deleted ORDER BY id",
@@ -2028,12 +2034,23 @@ const READ: &[&str] = &[
     "SELECT arrow, line, gone IS NULL FROM arrow_formula ORDER BY arrow",
     "SELECT arrow, source, input FROM arrow_input ORDER BY arrow, source",
 ];
-// And the arrows, read only where lines speak to one another
-const READ_ARROWS: &str = "SELECT id, start_brick, end_brick, start_head, end_head FROM arrow
+// And the arrows, read only where lines speak to one another, then the texts of the boxes they join to a block that
+// show no number's line: one may be a number, which its arrow brings (crate::flows::set_flows)
+const READ_ARROWS: &[&str] = &[
+    "SELECT id, start_brick, end_brick, start_head, end_head FROM arrow
      WHERE start_brick IN (SELECT brick FROM brick_formula WHERE gone IS NULL)
         OR end_brick IN (SELECT brick FROM brick_formula WHERE gone IS NULL)
         OR id IN (SELECT arrow FROM arrow_formula WHERE gone IS NULL)
-     ORDER BY id";
+     ORDER BY id",
+    "SELECT arrow.id, box.id, box.text, box.rich FROM arrow
+     JOIN brick AS box ON box.id IN (start_brick, end_brick)
+     WHERE (start_brick IN (SELECT brick FROM brick_formula WHERE gone IS NULL)
+         OR end_brick IN (SELECT brick FROM brick_formula WHERE gone IS NULL))
+       AND NOT EXISTS (SELECT 1 FROM brick_formula JOIN variable ON variable.id = line
+                       WHERE brick = box.id AND gone IS NULL AND brick_formula.section IS NULL
+                         AND variable.kind = 1)
+     ORDER BY arrow.id, box.id",
+];
 
 /// digest
 ///
@@ -2046,7 +2063,11 @@ pub fn digest(connection: &Connection) -> Result<u64, DbError> {
     use std::hash::{Hash, Hasher};
 
     let mut hasher = std::hash::DefaultHasher::new();
-    let arrows = crate::flows::speaks(connection)?.then_some(&READ_ARROWS);
+    let arrows: &[&str] = if crate::flows::speaks(connection)? {
+        READ_ARROWS
+    } else {
+        &[]
+    };
 
     for sql in READ.iter().chain(arrows) {
         let mut statement = connection.prepare_cached(sql)?;
@@ -2229,7 +2250,12 @@ pub fn set_sections(connection: &Connection, body: &Value) -> Result<Vec<i64>, D
                     .ok_or_else(|| fault("title: not a text"))?
                     .trim();
 
-                if title.chars().count() > 80 || title.contains('/') {
+                // A section given back whole, its page beside its id, is titled as it was: a name of before,
+                // "Tokens/Brand/Main", made one whose title no one could type
+                let back = entry.get("id").is_some_and(Value::is_number)
+                    && entry.get("page").is_some_and(Value::is_number);
+
+                if title.chars().count() > 80 || (!back && title.contains('/')) {
                     return Err(fault("title: up to 80 characters, without \"/\""));
                 }
 

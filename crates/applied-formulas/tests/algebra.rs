@@ -17,7 +17,7 @@ fn said(outcome: &Outcome) -> String {
                     known: Some(Known::Exactly(exact, _)),
                     ..
                 }) => {
-                    let exact = pretty(&exact_text(exact));
+                    let exact = pretty(&exact_text(exact).expect("short enough to write"));
                     if exact == shown {
                         shown
                     } else {
@@ -28,7 +28,10 @@ fn said(outcome: &Outcome) -> String {
                     known: Some(Known::Calculated),
                     ..
                 }) => format!("≈ {shown}"),
-                Value::Complex(own) => match own.known.as_ref().map(|one| pretty(&exact_text(one)))
+                Value::Complex(own) => match own
+                    .known
+                    .as_ref()
+                    .map(|one| pretty(&exact_text(one).expect("short enough to write")))
                 {
                     Some(exact) if exact != shown => format!("{exact} ≈ {shown}"),
                     _ => shown,

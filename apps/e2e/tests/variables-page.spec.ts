@@ -148,6 +148,15 @@ test('sections are added, renamed, and a line dragged into another', async ({ pa
   await row(page, 'F').locator('.vp-grip').dragTo(loads.locator('.vp-add-row'));
   await expect(loads.locator('tr[data-line="F"]')).toBeVisible();
 
+  // A name with a "/", which would be read as a section's, is refused in words, and the line keeps its own
+  await cell(page, 'F', 'name').click();
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Control+A');
+  await page.keyboard.type('in/out');
+  await page.keyboard.press('Enter');
+  await expect(page.getByTestId('variables-page')).toContainText('A name without "/"');
+  await expect(loads.locator('tr[data-line="F"]')).toBeVisible();
+
   // A formula of the first section reads it, by its name
   await typeLines(page.getByTestId('add-line').first(), ['M = F * L']);
   await expect(cell(page, 'M', 'result')).toHaveText('6 J');
