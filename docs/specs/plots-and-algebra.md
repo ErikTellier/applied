@@ -778,3 +778,9 @@ Items 18 and 20, and Sort of item 37. The 3D is not in this piece.
 - **Checked against the engine before this step** on 12 000 formulas made at random without `i`: every number, test, list
   and solution is the same. The eight answers written otherwise had the root or the logarithm of a negative number left
   in them (`ln(-74)` is now `ln(74) + iπ`).
+
+### Awkward points a person met, corrected (2026-12-23)
+
+- **A plot just made, double clicked before the server answers,** is entered once it is answered (item 14), where its formula
+  opened again. Escape, a press elsewhere or another object selected meanwhile forgets it. The same holds while the code
+  that draws it is fetched.

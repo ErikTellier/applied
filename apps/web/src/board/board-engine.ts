@@ -4448,6 +4448,63 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     play.prefabsMoved(prefabs.state.list?.rev);
   });
 
+  // A double click on the object selected alone that holds a plot, or is about to: its plot is entered, its formula being
+  // in the inspector and under Enter (docs/specs/plots-and-algebra.md, item 14). One not answered yet, or whose drawing's
+  // code is on its way, is waited for: the double click then does what it does on any plot, unless something else was
+  // done meanwhile
+  let doubleClicks = 0;
+  const onPlot = ({ x, y }: { x: number; y: number }): boolean => {
+    const mine = (doubleClicks += 1);
+    const key = shell.get().tool === 'select' ? blocks.selected() : undefined;
+    const shown = key === undefined || isArrowKey(key) ? undefined : editor.fieldsOf(key);
+
+    if (key === undefined || !shown || selection.isLocked(key)) {
+      return false;
+    }
+
+    const again = (waited: Promise<unknown>): true => {
+      void waited.then(() => {
+        const now = blocks.selected();
+
+        if (
+          mine === doubleClicks &&
+          now !== undefined &&
+          editor.keyNow(now) === editor.keyNow(key) &&
+          selection.editing === undefined &&
+          !selection.busy &&
+          blocks.entered === undefined &&
+          brickAt(renderer.hitSource, x, y)?.key === now &&
+          !onPlot({ x, y })
+        ) {
+          selection.doubleClick(input(boardToScreen(view, renderer.viewport, { x, y }), false));
+        }
+      });
+      return true;
+    };
+    const drawn = blocks.drawn(key);
+
+    if (drawn) {
+      return again(drawn);
+    }
+
+    if (!shown.rich || !holdsPlot(shown.text) || !blocks.of(key)) {
+      return false;
+    }
+
+    const code = codeOf(shown.text);
+
+    if (!code.now) {
+      return again(code.ask());
+    }
+
+    if (!code.now.overPlot(shown, x, y)) {
+      return false;
+    }
+
+    blocks.enter(key);
+    return true;
+  };
+
   const detach = attachControls(renderer.canvas, {
     pan: (dx, dy) => {
       setView(pan(view, dx, dy));
@@ -4520,24 +4577,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
         return;
       }
 
-      // A plot is entered, its formula being in the inspector and under Enter
-      // (docs/specs/plots-and-algebra.md, item 14)
-      const alone = shell.get().tool === 'select' ? blocks.selected() : undefined;
-      const shown = alone === undefined ? undefined : editor.fieldsOf(alone);
-
-      if (
-        alone !== undefined &&
-        shown?.rich === true &&
-        holdsPlot(shown.text) &&
-        blocks.of(alone) &&
-        !selection.isLocked(alone) &&
-        codeOf(shown.text).now?.overPlot(
-          shown,
-          input(point, false).board.x,
-          input(point, false).board.y,
-        )
-      ) {
-        blocks.enter(alone);
+      if (onPlot(input(point, false).board)) {
         return;
       }
 

@@ -41,6 +41,7 @@ import {
   nameOf,
 } from './lines.js';
 import { keyOf } from './live-layer.js';
+import { draws } from './plot-code.js';
 import { boardVariables } from './variables.js';
 
 // The shapes a title is written in: a frame and a card have theirs, a free text is its own
@@ -295,6 +296,8 @@ export class BlockDesk {
   private opening: BlockDraft | string | undefined;
   // The formulas sent and not answered yet, by their object: opened again before that, one is what was typed
   private readonly sent = new Map<string, BlockDraft>();
+  // The formulas that draw, sent and not answered yet, by their object: what is asked of it waits for its plot
+  private readonly drawing = new Map<string, Promise<unknown>>();
   /** The calculation in hand: a copy of it is placed by each press on the board, until Escape. */
   placing: VariableSection | undefined;
   /** The lines of a variables page in hand, put down whole by one press. */
@@ -339,6 +342,19 @@ export class BlockDesk {
   enter(key: string): void {
     this.entered = key;
     this.tell();
+  }
+
+  /** What a plot being made waits for: its formula's answer, never refused; undefined for any other object. */
+  drawn(key: string): Promise<unknown> | undefined {
+    const id = this.host.idOf(key);
+
+    for (const [sent, answer] of this.drawing) {
+      if (sent === key || (id !== undefined && this.host.idOf(sent) === id)) {
+        return answer;
+      }
+    }
+
+    return undefined;
   }
 
   /** The plot entered left. */
@@ -989,6 +1005,19 @@ export class BlockDesk {
       }).catch(this.refused);
     };
     const [first] = blocks;
+
+    if (first && draws(first.change.input)) {
+      const { key } = first;
+      const answer = asked
+        .catch(() => undefined)
+        .then(() => {
+          if (this.drawing.get(key) === answer) {
+            this.drawing.delete(key);
+          }
+        });
+      this.drawing.set(key, answer);
+    }
+
     const withBrick =
       blocks.length === 1 &&
       (first?.change.input !== undefined || first?.change.calculation !== undefined) &&
