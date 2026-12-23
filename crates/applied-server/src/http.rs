@@ -251,6 +251,7 @@ impl App {
 
             transaction.commit()?;
         }
+        crate::db::leave_log(&writer)?;
         let writer = Arc::new(Mutex::new(writer));
         let sessions = Sessions::new(
             desktop

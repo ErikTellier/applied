@@ -309,3 +309,35 @@ the three open questions.
   frames is told in 0.6 s. The recorder's own session with 50 ms put in the texts and 250 ms in a write is told with both
   causes.
 - **Not yet:** tried with a real OpenTelemetry Collector.
+
+## As built: the loop's second lap, the waits for the database (2026-12-23)
+
+**What held it.** A recording said how long a request waited, not for whom: a bake's own waits and writes were not recorded. They
+are now steps of the bake (`Mark::around`). Each wait over 10 ms was then set beside what held the connection meanwhile:
+
+- **Readings wait for a reading.** There was one connection to read with, and `GET /v1/board` held it 90 to 1 400 ms. The bakes never
+  held it: they have their own.
+- **Changes wait for `POST /v1/blocks`,** the formulas' writes: another branch (`fix/formula-writes`).
+- **A bake holds the writer 1 to 4 ms, but up to 150 ms on a busy disk.** Part of that is SQLite copying its log into the file at the
+  end of whichever write brings it to 1 000 pages.
+
+**What changed:**
+
+- Four connections read (`readers.rs`): a reading waits only when all are held.
+- The plots, 10 to 30 ms each, are kept from one description to the next as long as the lines are the same (`Drawn`).
+- The log is copied by the baker after its bakes, off the writer (`db::settle_log`). The writer does it itself past 64 MB.
+- The thumbnails cost a tenth of what they did, and those that show no change are not painted: `page-thumbs.md`, "As built".
+
+No table, column or file format changed.
+
+**Measured,** the journey played three times a side, twice, in turn, two other builders at work (before, then after):
+
+| A play, of six                             | Before                | After              |
+| ------------------------------------------ | --------------------- | ------------------ |
+| Readings and trials that waited over 10 ms | 2 to 4, 89 ms at most | none               |
+| Changes behind `POST /v1/blocks`           | one, 108 to 422 ms    | one, 137 to 416 ms |
+| `bake thumbnails`, 7 of them, added up     | 1.4 to 1.8 s          | 0.14 to 0.64 s     |
+| `GET /v1/board`, added up                  | 0.44 to 0.90 s        | 0.11 to 0.25 s     |
+
+The changes themselves are no quicker: 103 ms at the middle on both servers, asked in turn on one board. All the lines are calculated again for each
+text written.
