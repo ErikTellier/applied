@@ -326,8 +326,11 @@ fn an_arrow_brings_the_value_of_its_box() {
         set(&app, json!([{ "brick": ids[2], "input": "= arriving" }])).await;
         assert_eq!(shown(&board, ids[2]).0[1], "15");
         let told = async || {
-            let listed = variables(&app).await;
-            listed["variables"][0]["result"]["text"].clone()
+            // The board's description first: it reads the lines kept, their results with them
+            let described = describe(&app).await["variables"][0]["result"]["text"].clone();
+            let listed = variables(&app).await["variables"][0]["result"]["text"].clone();
+            assert_eq!(described, listed);
+            listed
         };
         assert_eq!(told().await, "15");
         write(&app, ids[1], "8").await;
