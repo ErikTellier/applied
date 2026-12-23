@@ -22,6 +22,10 @@ export interface SurfaceMesh {
   triangles: Uint16Array<ArrayBuffer>;
 }
 
+// The most triangles in a cell: two a part of it, or in its pieces, four with two sides each at most, one a side of the
+// parts around it and one a side of each cut
+const CELL_TRIANGLES = Math.max(2 * FINER * FINER, 4 * FINER + 8);
+
 // Which edges of a grid are cut, those along the first letter row by row, then those along the second
 function cutsOf({ side, cuts }: SurfacePart): Int16Array {
   const nth = new Int16Array(2 * side * (side - 1)).fill(-1);
@@ -38,47 +42,67 @@ function between(a: number, b: number, c: number, d: number, share: number): num
   );
 }
 
-// A line of nodes made finer: `values` read from `from` every `step`, `count` of them; `uncut(i)`, whether the edge after
-// the node i is whole. NaN where there is nothing between two nodes
+// One held at the end of what is told is no place of the curve
+const held = (value: number): boolean => value > -0.9999 && value < 1.9999;
+
+/** A line of numbers among others: the first one's place, and how far apart they are. */
+interface Along {
+  values: Float32Array;
+  from: number;
+  step: number;
+}
+
+// A line of nodes made finer, one letter's worth, as many nodes as `whole` holds: `whole[i]`, whether the edge after the
+// node i is not cut. NaN where there is nothing between two nodes. Run some 1 500 times a surface, in the frame that shows it
+// first: it calls nothing and makes nothing
 function finerLine(
-  values: Float32Array,
-  from: number,
-  step: number,
-  count: number,
+  { values, from, step }: Along,
+  into: Along,
   joined: boolean,
   curved: boolean,
-  uncut: (i: number) => boolean,
-  write: (nth: number, value: number) => void,
+  whole: Uint8Array,
 ): void {
-  const node = (i: number): number => values[from + i * step] ?? NaN;
-  // A node past an end is the one the other side goes on with, for a letter that goes round
-  const beyond = (i: number): number => {
-    if (i >= 0 && i < count) {
-      return node(i);
+  const { values: out, step: gap } = into;
+  const last = whole.length - 1;
+  let at = into.from;
+  let b = values[from] ?? NaN;
+
+  for (let i = 0; i < last; i++) {
+    const here = from + i * step;
+    const c = values[here + step] ?? NaN;
+    // A node past an end is the one the other side goes on with, for a letter that goes round
+    let before = NaN;
+    let after = NaN;
+
+    if (i === 0) {
+      before = joined ? (values[from + (last - 1) * step] ?? NaN) : NaN;
+    } else if (whole[i - 1] === 1) {
+      before = values[here - step] ?? NaN;
     }
 
-    return joined ? node(i < 0 ? i + count - 1 : i - count + 1) : NaN;
-  };
-  // One held at the end of what is told is no place of the curve
-  const held = (value: number): boolean => value > -0.9999 && value < 1.9999;
+    if (i === last - 1) {
+      after = joined ? (values[from + step] ?? NaN) : NaN;
+    } else if (whole[i + 1] === 1) {
+      after = values[here + 2 * step] ?? NaN;
+    }
 
-  for (let i = 0; i < count - 1; i++) {
-    const [b, c] = [node(i), node(i + 1)];
-    const before = i === 0 || uncut(i - 1) ? beyond(i - 1) : NaN;
-    const after = i === count - 2 || uncut(i + 1) ? beyond(i + 2) : NaN;
     // At an end, the curve goes on as it was
     const a = held(before) ? before : held(after) ? 3 * b - 3 * c + after : 2 * b - c;
     const d = held(after) ? after : held(before) ? 3 * c - 3 * b + before : 2 * c - b;
     const round = curved && held(b) && held(c);
-    write(i * FINER, b);
+    out[at] = b;
+    at += gap;
 
     for (let part = 1; part < FINER; part++) {
       const share = part / FINER;
-      write(i * FINER + part, round ? between(a, b, c, d, share) : b + (c - b) * share);
+      out[at] = round ? between(a, b, c, d, share) : b + (c - b) * share;
+      at += gap;
     }
+
+    b = c;
   }
 
-  write((count - 1) * FINER, node(count - 1));
+  out[at] = b;
 }
 
 // The three numbers of each node made finer both ways, NaN where there is nothing
@@ -88,39 +112,33 @@ function finer(part: SurfacePart, values: Float32Array, curved: boolean, cut: In
   const wide = last * FINER + 1;
   const rows = new Float32Array(3 * wide * side);
   const all = new Float32Array(3 * wide * wide);
+  const whole = new Uint8Array(side);
 
-  for (let axis = 0; axis < 3; axis++) {
-    for (let row = 0; row < side; row++) {
-      finerLine(
-        values,
-        3 * row * side + axis,
-        3,
-        side,
-        joined[0],
-        curved,
-        (i) => cut[row * last + i] === -1,
-        (nth, value) => {
-          rows[3 * (row * wide + nth) + axis] = value;
-        },
-      );
+  for (let row = 0; row < side; row++) {
+    for (let i = 0; i < last; i++) {
+      whole[i] = cut[row * last + i] === -1 ? 1 : 0;
     }
 
-    for (let column = 0; column < wide; column++) {
-      // Between two nodes, what is cut beside either of them
-      const [low, high] = [Math.floor(column / FINER), Math.ceil(column / FINER)];
-      finerLine(
-        rows,
-        3 * column + axis,
-        3 * wide,
-        side,
-        joined[1],
-        curved,
-        (i) =>
-          cut[side * last + i * side + low] === -1 && cut[side * last + i * side + high] === -1,
-        (nth, value) => {
-          all[3 * (nth * wide + column) + axis] = value;
-        },
-      );
+    for (let axis = 0; axis < 3; axis++) {
+      const from = { values, from: 3 * row * side + axis, step: 3 };
+      const into = { values: rows, from: 3 * row * wide + axis, step: 3 };
+      finerLine(from, into, joined[0], curved, whole);
+    }
+  }
+
+  for (let column = 0; column < wide; column++) {
+    // Between two nodes, what is cut beside either of them
+    const low = side * last + Math.floor(column / FINER);
+    const high = side * last + Math.ceil(column / FINER);
+
+    for (let i = 0; i < last; i++) {
+      whole[i] = cut[i * side + low] === -1 && cut[i * side + high] === -1 ? 1 : 0;
+    }
+
+    for (let axis = 0; axis < 3; axis++) {
+      const from = { values: rows, from: 3 * column + axis, step: 3 * wide };
+      const into = { values: all, from: 3 * column + axis, step: 3 * wide };
+      finerLine(from, into, joined[1], curved, whole);
     }
   }
 
@@ -162,13 +180,19 @@ function meshOf(
   // Each cut has a corner on each of its sides, and each cell cut a middle for each of its pieces
   const most = Math.min(count + part.cuts.edges.length * 8 + 4 * FINER, 65_535);
   const corners = new Float32Array(most * CORNER_FLOATS);
-  const triangles: number[] = [];
+  // A cell that is cut has fewer triangles than CELL_TRIANGLES in its pieces
+  const triangles = new Uint16Array(last * last * CELL_TRIANGLES * 3);
+  let drawn = 0;
   let made = count;
 
   for (let at = 0; at < count; at++) {
     const into = at * CORNER_FLOATS;
-    corners.set(spots.subarray(3 * at, 3 * at + 3), into);
-    corners.set(faces.subarray(3 * at, 3 * at + 3), into + 3);
+
+    for (let i = 0; i < 3; i++) {
+      corners[into + i] = spots[3 * at + i] ?? NaN;
+      corners[into + 3 + i] = faces[3 * at + i] ?? NaN;
+    }
+
     corners[into + 6] = (at % wide) / (wide - 1);
     corners[into + 7] = Math.floor(at / wide) / (wide - 1);
 
@@ -178,6 +202,12 @@ function meshOf(
     }
   }
 
+  const triangle = (a: number, b: number, c: number): void => {
+    triangles[drawn] = a;
+    triangles[drawn + 1] = b;
+    triangles[drawn + 2] = c;
+    drawn += 3;
+  };
   const there = (at: number): boolean => !Number.isNaN(corners[at * CORNER_FLOATS] ?? NaN);
   // The surface's end at a cut, on the side of a node of the grid
   const endAt = (nth: number, after: boolean, own: number, edge: number): number | undefined => {
@@ -221,7 +251,7 @@ function meshOf(
     }
 
     shape.forEach((at, i) => {
-      triangles.push(made, at, shape[(i + 1) % shape.length] ?? at);
+      triangle(made, at, shape[(i + 1) % shape.length] ?? at);
     });
     made += 1;
   };
@@ -229,8 +259,34 @@ function meshOf(
   for (let row = 0; row < last; row++) {
     for (let column = 0; column < last; column++) {
       const from = (row * wide + column) * FINER;
-      const nodes = [from, from + FINER, from + FINER * (wide + 1), from + FINER * wide];
       const up = side * last;
+
+      // Most cells: whole, or not there at all
+      if (
+        cut[row * last + column] === -1 &&
+        cut[up + row * side + column + 1] === -1 &&
+        cut[(row + 1) * last + column] === -1 &&
+        cut[up + row * side + column] === -1
+      ) {
+        if (
+          there(from) &&
+          there(from + FINER) &&
+          there(from + FINER * (wide + 1)) &&
+          there(from + FINER * wide)
+        ) {
+          for (let y = 0; y < FINER; y++) {
+            for (let x = 0; x < FINER; x++) {
+              const at = from + y * wide + x;
+              triangle(at, at + 1, at + wide + 1);
+              triangle(at, at + wide + 1, at + wide);
+            }
+          }
+        }
+
+        continue;
+      }
+
+      const nodes = [from, from + FINER, from + FINER * (wide + 1), from + FINER * wide];
       // Each side of the cell in turn: its edge, whether it is gone along backwards, and the step along it
       const edges = [
         { edge: row * last + column, back: false, step: 1 },
@@ -239,19 +295,6 @@ function meshOf(
         { edge: up + row * side + column, back: true, step: -wide },
       ];
       const start = edges.findIndex(({ edge }) => (cut[edge] ?? -1) >= 0);
-
-      if (start < 0) {
-        if (nodes.every(there)) {
-          for (let y = 0; y < FINER; y++) {
-            for (let x = 0; x < FINER; x++) {
-              const at = from + y * wide + x;
-              triangles.push(at, at + 1, at + wide + 1, at, at + wide + 1, at + wide);
-            }
-          }
-        }
-
-        continue;
-      }
 
       // From one cut to the next is a piece of its own
       let shape: number[] = [];
@@ -298,7 +341,7 @@ function meshOf(
 
   return {
     corners: corners.slice(0, made * CORNER_FLOATS),
-    triangles: Uint16Array.from(triangles),
+    triangles: triangles.slice(0, drawn),
   };
 }
 

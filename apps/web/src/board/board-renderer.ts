@@ -847,6 +847,7 @@ export class BoardRenderer {
         });
         this.plotLayer.addChild(this.surfaces.layer);
         boardPrograms.prepare(this.surfaces.programs);
+        this.prepareSurfaces();
         this.requestFrame();
       }
     });
@@ -2151,6 +2152,7 @@ export class BoardRenderer {
         },
         { timeout: 2_000 },
       );
+      this.prepareSurfaces();
     }
 
     // The frame's arrows were routed before (drawArrows)
@@ -2162,6 +2164,18 @@ export class BoardRenderer {
     ) {
       this.arrowsMarked = true;
       performance.mark(ARROWS_MARK);
+    }
+  }
+
+  // The surfaces of the pages not shown yet got ready once every chunk is there, one each time the page has nothing else
+  // to do: a page that holds some opens without waiting for their triangles
+  private prepareSurfaces(): void {
+    if (this.squaresMarked && this.surfaces) {
+      requestIdleCallback(() => {
+        if (!this.abort.signal.aborted && this.surfaces?.prepare(this.live.loadedChunks)) {
+          this.prepareSurfaces();
+        }
+      });
     }
   }
 
