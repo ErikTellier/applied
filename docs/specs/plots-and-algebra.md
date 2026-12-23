@@ -522,7 +522,7 @@ Faults found by an earlier build of this step, that this one still had:
 ### Step 3, second piece: names, titles and marks
 
 - **Each curve bears what was typed of it** (item 9), "sin(x)" or a line's title, after a dash of its colour: the words
-  stay in ink, not set as a formula, with whole powers raised and "3 * x" as "3x". Past 28 letters they are cut.
+  stay in ink, not set as a formula, with whole powers raised and "3 * x" as "3x". A long one is laid on three lines at most, then cut to the room.
 - **A function drawn alone is its axis's title,** "F (N)" (item 11), and has no name beside it. The other axis is
   titled by its letter, except an "x" without a unit.
 - **`plot(f, g, roots, extrema, intersections)`** (item 12): these three words are the plot's own, whatever lines the page
@@ -793,3 +793,10 @@ Items 18 and 20, and Sort of item 37. The 3D is not in this piece.
   under `product(k; k = 1..5)`, whose only equality is a range. The board has its keys back after it, which it had not.
 - **A pie is seen as it is typed,** its slices and any bars filled, where the preview drew their outline alone: nothing, for
   a pie. Its names leave room for the shares after them, which were cut in a narrow block.
+- **Long names of curves are read whole** where the block has room: up to 120 letters, 240 for all the curves together, on
+  three lines at most, then cut by an ellipsis. They were cut at 28 letters, and one wider than its block, as the equation of
+  a fit of the fourth degree, was not written at all. Titles of axes and names of bars stay at 28.
+- **Bars of whole numbers bear their names** when there are several, or a curve with them: `plot(pdf(binomial(20; 0.3));
+pdf(poisson(6)))`, each over its tallest bar. Alone, they have theirs on their axis as before.
+- **Left as they are:** a round plot fills a block up to twice as wide as tall (step 5), its curve and hatching stopping
+  beyond; a product with its bounds and words between double quotes are only written (formulas-for-people.md, item 33).

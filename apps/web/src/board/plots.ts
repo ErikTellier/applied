@@ -71,6 +71,10 @@ const OUTLINE = 1.5;
 // The slanted lines that fill a region
 const HATCH_TINT = 0.5;
 const HATCH_WIDTH = 1.25;
+// A curve's name: how wide a line of it is before the next, unless the plot is wide, how many, and from one to the next
+const NAME_WIDTH = 180;
+const NAME_LINES = 3;
+const NAME_STEP = NUMBER_SIZE + 3;
 // The names around a pie: how far, and the least room for them
 const SLICE_GAP = 8;
 
@@ -278,10 +282,32 @@ const zeroIn = ([from, to]: readonly [number, number]): number =>
 // Named places are no numbers: the axis beside them is at the left
 const uprightAt = (plot: Plot): number => (plot.labels?.length ? 0 : zeroIn(plot.x));
 
-// A text whose end is left out behind an ellipsis when it is wider than its room
-function shortened(text: string, room: number): string {
-  const most = Math.max(Math.floor(room / widthOf('n')), 1);
+/**
+ * shortened
+ *
+ * Args:    text; room: how wide it may be, in board units; size: its letters'
+ * Returns: the text, its end left out behind an ellipsis when it is wider
+ */
+export function shortened(text: string, room: number, size = NUMBER_SIZE): string {
+  const most = Math.max(Math.floor((room / widthOf('n')) * (NUMBER_SIZE / size)), 1);
   return text.length <= most ? text : `${text.slice(0, most - 1).trimEnd()}…`;
+}
+
+// A name on as few lines as its room allows, cut between its words when it can; the last one is shortened
+function linesOf(name: string, room: number): string[] {
+  const most = Math.max(Math.floor(room / widthOf('n')), 1);
+  const lines: string[] = [];
+  // How good a fit is stays in one piece
+  let rest = name.replace('R² = ', 'R²\u00A0=\u00A0');
+
+  while (rest.length > most && lines.length < NAME_LINES - 1) {
+    const space = rest.lastIndexOf(' ', most);
+    const end = space > most / 2 ? space : most;
+    lines.push(rest.slice(0, end).trimEnd());
+    rest = rest.slice(end).trimStart();
+  }
+
+  return [...lines, shortened(rest, room)].map((line) => line.replaceAll('\u00A0', ' '));
 }
 
 // A slice as it is written: its name and its share
@@ -588,6 +614,16 @@ function labelsOf(
       continue;
     }
 
+    if (shapeOf(plot, curve).kind === 'boxes') {
+      for (const { left, right, top, foot } of boxesOf(points, width, height)) {
+        for (let y = top; y <= foot; y += CELL) {
+          room.line(left, y, right, y, HIDES_CURVE);
+        }
+      }
+
+      continue;
+    }
+
     if (shapeOf(plot, curve).kind === 'dots') {
       for (let at = 0; at < points.length; at += 2) {
         const [x, y] = [(points[at] ?? 0) * width, (1 - (points[at + 1] ?? 0)) * height];
@@ -620,12 +656,18 @@ function labelsOf(
 
   const labels: PlotMark[] = [];
   // The best of the places around each point, the first ones preferred
-  const place = (points: readonly (readonly [number, number])[], wide: number, most: number) => {
+  const place = (
+    points: readonly (readonly [number, number])[],
+    wide: number,
+    most: number,
+    lines = 1,
+  ) => {
+    const middles = Array.from({ length: lines }, (_, i) => (i - (lines - 1) / 2) * NAME_STEP);
     let best: { left: number; y: number } | undefined;
     let least = most;
 
     points.forEach(([x, y], order) => {
-      const up = NUMBER_SIZE / 2 + BESIDE;
+      const up = NUMBER_SIZE / 2 + BESIDE + ((lines - 1) / 2) * NAME_STEP;
       const around = [
         [x - wide / 2, y - up],
         [x + BESIDE, y - up],
@@ -638,7 +680,8 @@ function labelsOf(
       ] as const;
 
       around.forEach(([left, middle], turn) => {
-        const cost = room.cost(left, middle, wide) + order * 0.5 + turn * 0.1;
+        const hidden = middles.reduce((sum, by) => sum + room.cost(left, middle + by, wide), 0);
+        const cost = hidden + order * 0.5 + turn * 0.1;
 
         if (cost < least) {
           least = cost;
@@ -648,7 +691,11 @@ function labelsOf(
     });
 
     if (best) {
-      room.words(best.left, best.y, wide);
+      for (const by of middles) {
+        room.words(best.left, best.y + by, wide);
+      }
+
+      best.y += middles[0] ?? 0;
     }
 
     return best;
@@ -672,19 +719,57 @@ function labelsOf(
     }
 
     const lead = DASH + DASH_GAP;
+    const lines = linesOf(name, Math.min(Math.max(NAME_WIDTH, width / 2), width - 10 - lead));
+    const own = plot.curves[curve] ?? [];
     const at = place(
-      placesOn(plot.curves[curve] ?? [], width, height),
-      lead + widthOf(name),
+      shapeOf(plot, curve).kind === 'boxes'
+        ? placesOver(own, width, height)
+        : placesOn(own, width, height),
+      lead + Math.max(...lines.map(widthOf)),
       Infinity,
+      lines.length,
     );
 
     if (at) {
-      labels.push({ text: name, x: at.left + lead, y: at.y, anchor: 0, curve });
+      lines.forEach((text, i) => {
+        // The first one is after the dash of its colour
+        const mark = { text, x: at.left + lead, y: at.y + i * NAME_STEP, anchor: 0 };
+        labels.push(i === 0 ? { ...mark, curve } : mark);
+      });
     }
   });
 
   return labels;
 }
+
+// The boxes of a run of corners, two each, from the area's top-left corner
+function boxesOf(
+  points: Float32Array<ArrayBuffer>,
+  width: number,
+  height: number,
+): { left: number; right: number; top: number; foot: number }[] {
+  return Array.from({ length: Math.floor(points.length / 4) }, (_, i) => {
+    const [x0 = 0, y0 = 0, x1 = 0, y1 = 0] = points.subarray(4 * i, 4 * i + 4);
+    return {
+      left: Math.min(x0, x1) * width,
+      right: Math.max(x0, x1) * width,
+      top: (1 - Math.max(y0, y1)) * height,
+      foot: (1 - Math.min(y0, y1)) * height,
+    };
+  });
+}
+
+// Places over bars, from the tallest
+const placesOver = (
+  bars: readonly Float32Array<ArrayBuffer>[],
+  width: number,
+  height: number,
+): [number, number][] =>
+  bars
+    .flatMap((points) => boxesOf(points, width, height))
+    .sort((a, b) => a.top - b.top)
+    .slice(0, TRIED)
+    .map(({ left, right, top }) => [(left + right) / 2, top]);
 
 // Places along a curve, from its right end
 function placesOn(
