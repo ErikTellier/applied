@@ -395,5 +395,8 @@ Approved by the user on 2026-12-17, with the recommended answers and the two mod
   changes. Nothing is kept from one run of the server to the next.
 - **Held by a test** (`quick_writes.rs`): changes drawn by chance on the example, 24 kinds and their undo, and after each
   one what the page is told and what the blocks show beside the same calculated from nothing.
+- **Read again, when it is all that changed:** the text of a box that an arrow brings and no formula read yet, and the
+  order of a section's lines, which `values(Section)` follows. The first was kept from before in what the page is told
+  while the block showed the new one; the second only when another program wrote the file.
 - **Measured** (medians of 40, three runs, a busy PC): a value read by one block 369 to 414 ms before, 19 to 29 ms now, a slider of Test flights 354 to 392 before, 13 to 33 now,
   a formula 349 to 382 before, 19 to 34 now, a plain box's text 171 to 184 before, 8 to 11 now. A box moved without its text takes 3 ms, as before.

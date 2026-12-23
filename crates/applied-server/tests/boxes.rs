@@ -325,8 +325,15 @@ fn an_arrow_brings_the_value_of_its_box() {
         assert_eq!(tried["results"]["-1"]["text"], "30");
         set(&app, json!([{ "brick": ids[2], "input": "= arriving" }])).await;
         assert_eq!(shown(&board, ids[2]).0[1], "15");
+        let told = async || {
+            let listed = variables(&app).await;
+            listed["variables"][0]["result"]["text"].clone()
+        };
+        assert_eq!(told().await, "15");
         write(&app, ids[1], "8").await;
         assert_eq!(shown(&board, ids[2]).0[1], "20");
+        // The page is told the same as the block shows
+        assert_eq!(told().await, "20");
     });
 }
 

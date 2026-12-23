@@ -919,3 +919,37 @@ fn a_line_takes_no_name_with_a_slash() {
         assert_eq!(saved(&board, page), pairs(&[("Flow/Rate", "Flow")]));
     });
 }
+
+// docs/specs/plots-and-algebra.md, item 23: the values of a section are in the order of its lines
+#[test]
+fn lines_put_in_another_order_by_another_program_are_read_again() {
+    let board = TempBoard::new();
+
+    serve(&board, async |app| {
+        let page = variables_page(&app, "Race").await;
+        let made = set(
+            &app,
+            json!({ "variables": [
+                { "home": page, "name": "Laps/First", "input": "1" },
+                { "home": page, "name": "Laps/Second", "input": "2" },
+                { "home": page, "name": "All", "input": "= values(Laps)" },
+            ] }),
+        )
+        .await;
+        let all = async || {
+            let listed = request(&app, "GET", "/v1/variables", &[], Vec::new())
+                .await
+                .json();
+            line(&listed, "All")["result"]["list"]["values"].clone()
+        };
+        assert_eq!(all().await, json!([1.0, 2.0]));
+
+        let outside = board.connect();
+        applied_server::variables::set_variables(
+            &outside,
+            &json!({ "variables": [{ "id": made["created"][0], "ord": 90 }] }),
+        )
+        .expect("the order");
+        assert_eq!(all().await, json!([2.0, 1.0]));
+    });
+}
