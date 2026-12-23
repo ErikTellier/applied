@@ -794,6 +794,16 @@ export class BoardRenderer {
 
     this.tables = tables;
     this.plotLayer.addChild(tables.layer);
+    tables.view.attach({
+      canvas: this.gl.canvas,
+      selection: this.selection,
+      view: () => this.view,
+      viewport: () => this.viewport,
+      upload: (source) => {
+        this.gl.texture.initSource(source);
+      },
+    });
+    boardPrograms.prepare(tables.view.programs);
     this.requestFrame();
   }
 
@@ -1724,7 +1734,7 @@ export class BoardRenderer {
     const plotDraws =
       (this.plots?.update(plotted, this.live, rect) ?? 0) +
       (this.surfaces?.update(plotted, this.live, rect, this.view.scale) ?? 0) +
-      (this.tables?.update(plotted, rect) ?? 0);
+      (this.tables?.update(plotted, rect, this.gl.resolution, this.background) ?? 0);
     this.placeAt(this.plotLayer, this.live.origin.x, this.live.origin.y, viewport, 1);
     probe.lap?.(PLOTS);
     this.stats.iconsDrawn = this.icons.drawn;

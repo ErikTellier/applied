@@ -5,7 +5,7 @@
 // shows is drawn by layer.tsx, what it changes goes through the database's edits, one step of the
 // history each; where things are and what a drag comes to are pure (fields.ts, gestures.ts).
 import type { RelationDef, TableDef, TypeDef } from '@applied/contracts/database';
-import { HEADER, partAt, type TablePart } from '@applied/contracts/database-layout';
+import { HEADER, partAt } from '@applied/contracts/database-layout';
 import { isArrowKey } from '../../board/arrows.js';
 import type { KeyInput } from '../../board/board-controls.js';
 import type { BoardEditor } from '../../board/board-editor.js';
@@ -14,6 +14,8 @@ import { DRAG_THRESHOLD_PX, type PointerInput, type Selection } from '../../boar
 import type { ShellStore, Tool } from '../../board/shell-store.js';
 import type { BoardDatabase } from '../board-database.js';
 import type { DatabaseDraft, Joined } from '../draft.js';
+import { typesOf, type TypeOf } from '../focus.js';
+import type { BlockPart } from '../hover.js';
 import {
   layoutOf,
   linkedColumns,
@@ -33,8 +35,9 @@ import {
   newNamedType,
   newTable,
 } from '../table-edits.js';
-import { faceOf, fieldAfter, fieldAt, type Face, type Field, type Way } from './fields.js';
+import { faceAt, faceOf, fieldAfter, fieldAt, type Face, type Field, type Way } from './fields.js';
 import { freePlace, joiningOf, landingOf, type Joining, type Landing } from './gestures.js';
+import { detailAt } from '../table-paint.js';
 import { splitType } from './types-offered.js';
 
 /** What the desk needs of the board: the page's tables, the objects and what is selected of them, the
@@ -50,7 +53,6 @@ export interface DeskHost {
   viewport: () => Viewport;
   setView: (view: View) => void;
   setTool: (tool: Tool) => void;
-  brickAt: (x: number, y: number) => string | undefined;
   onObjects: (listener: () => void) => () => void;
   focus: () => void;
   notice: (message: string) => void;
@@ -102,18 +104,8 @@ type Press =
     }
   | { kind: 'nothing' };
 
-// The part of a table under the pointer, the grip that moves a row beside its left side included
-type Part = TablePart | { part: 'grip'; column: number };
-
 const NO_ROW = { name: '', type: '' };
 
-// The grip of a row, before its left handle (6 units past the side), and how far past its sides a table
-// pointed at stays so: up to its grip and its handles
-const GRIP_FROM = -20;
-const GRIP_TO = -6;
-const MARGIN = 20;
-// Under this zoom the handles would leave nothing of a row to press
-const HANDLES_MIN_SCALE = 0.35;
 // How near an end of a relation is the board's grip that would pull it off its column
 const END_PX = 14;
 // What is kept clear around a text being written: the window's sides, and the dock at its foot
@@ -140,11 +132,17 @@ export class DatabaseDesk {
   // The row pressed while the board's selection has the gesture: selected at the release, if its table
   // was selected already
   private pressed: { column: number | undefined; screen: Point } | undefined;
-  // The table under the pointer, whose handles are there to be met
-  private pointed: string | undefined;
   // The block just made, whose name written is of the same step of the history
   private naming: string | undefined;
   private page: number;
+  // The page's types found by their name, kept while they are the same
+  private types: { of: DatabaseModel['types']; named: TypeOf } | undefined;
+  // What the drawing was last told (tellView)
+  private told: { key: string | undefined; column: number | undefined; quiet: boolean } = {
+    key: undefined,
+    column: undefined,
+    quiet: false,
+  };
 
   constructor(private readonly host: DeskHost) {
     this.state = { model: host.tables.model, several: false, row: NO_ROW };
@@ -180,6 +178,11 @@ export class DatabaseDesk {
     return this.host.viewport();
   }
 
+  /** Whether the page's background is dark, as its blocks are drawn. */
+  get dark(): boolean {
+    return this.host.tables.view.dark;
+  }
+
   destroy(): void {
     this.close();
     this.stops.forEach((stop) => {
@@ -206,48 +209,42 @@ export class DatabaseDesk {
   face(field: Field): Face | undefined {
     const block = this.block(field.key);
     const { model, row } = this.state;
-    return block && faceOf(field, block.def, model.level, this.linked(field.key), row);
+
+    if (!block) {
+      return undefined;
+    }
+
+    const { def } = block;
+    const linked = this.linked(field.key);
+    const face = faceOf(field, def, model.level, linked, row);
+
+    if (this.types?.of !== model.types) {
+      this.types = { of: model.types, named: typesOf(model.types) };
+    }
+
+    const { named } = this.types;
+    const own = (type: string): boolean => named(type) !== undefined;
+    return face && faceAt(face, field, def, model.level, linked, this.view.scale, own);
   }
 
-  // The part of a table at a point: of the one on top there, or, past its sides, of the one pointed at
-  private partUnder({ x, y }: Point, scale: number): { block: TableBlock; part: Part } | undefined {
+  // The part of a table there, as the drawing shows it: past its sides too when its handles are out
+  private partUnder({ x, y }: Point): { block: TableBlock; part: BlockPart } | undefined {
     const { tables } = this.state.model;
 
     // Another kind of page, once the code is there: nothing is asked at each move of the pointer
     if (tables.size === 0) {
-      this.pointed = undefined;
       return undefined;
     }
 
-    const hit = this.host.brickAt(x, y);
-    const over = hit === undefined ? this.pointed : this.host.tables.keyOf(hit);
-    const block = over === undefined ? undefined : tables.get(this.host.tables.keyOf(over));
-    const near =
-      block !== undefined &&
-      x >= block.x - MARGIN &&
-      x <= block.x + block.width + MARGIN &&
-      y >= block.y - MARGIN &&
-      y <= block.y + block.height + MARGIN;
-    this.pointed = near ? block.key : undefined;
+    const under = this.host.tables.view.partAtPoint(x, y);
+    const block = under?.kind === 'block' ? tables.get(under.key) : undefined;
+    return under?.kind === 'block' && block ? { block, part: under.part } : undefined;
+  }
 
-    if (!near) {
-      return undefined;
-    }
-
-    const layout = layoutOf(block.def, this.state.model.level, this.linked(block.key));
-    const [dx, dy] = [x - block.x, y - block.y];
-    const handles = scale >= HANDLES_MIN_SCALE;
-    const part = partAt(layout, dx, dy, handles);
-
-    if (part) {
-      return { block, part };
-    }
-
-    const row =
-      handles && dx >= GRIP_FROM && dx < GRIP_TO
-        ? layout.rows.find(({ box }) => dy >= box.y && dy < box.y + box.height)
-        : undefined;
-    return row && { block, part: { part: 'grip', column: row.column } };
+  // The block there, without what stands past its sides
+  private blockAt({ x, y }: Point): TableBlock | TypeBlock | undefined {
+    const under = this.host.tables.view.partAtPoint(x, y, false);
+    return under?.kind === 'block' ? this.block(under.key) : undefined;
   }
 
   // ---- The pointer
@@ -267,7 +264,7 @@ export class DatabaseDesk {
       return false;
     }
 
-    const on = this.partUnder(input.board, input.scale);
+    const on = this.partUnder(input.board);
 
     if (tool === 'relation') {
       this.held = on
@@ -361,9 +358,8 @@ export class DatabaseDesk {
         return true;
       }
 
-      const hit = this.host.brickAt(x, y);
-      const over = hit === undefined ? undefined : this.host.tables.keyOf(hit);
-      const target = over === undefined ? undefined : this.state.model.tables.get(over);
+      const under = this.blockAt(input.board);
+      const target = under && this.state.model.tables.get(under.key);
       const on = target && { block: target, part: this.partIn(target, input.board) };
       const from = { ...held.from, table: block.key };
       this.cursor = 'crosshair';
@@ -387,7 +383,7 @@ export class DatabaseDesk {
       return false;
     }
 
-    const on = this.partUnder(input.board, input.scale);
+    const on = this.partUnder(input.board);
     const locked = on && this.host.selection.isLocked(this.nameOf(on.block.key));
     this.cursor =
       on && !locked
@@ -497,12 +493,14 @@ export class DatabaseDesk {
     }
 
     const { x, y } = input.board;
-    const hit = this.host.brickAt(x, y);
-    const block = hit === undefined ? undefined : this.block(hit);
+    const block = this.blockAt(input.board);
 
     if (!block) {
       // A relation's line says nothing of its own: no label opens on it
-      return this.state.target?.kind === 'relation' && hit === undefined;
+      return (
+        this.state.target?.kind === 'relation' &&
+        this.host.tables.view.partAtPoint(x, y)?.kind === 'relation'
+      );
     }
 
     if (this.host.selection.isLocked(this.nameOf(block.key))) {
@@ -530,7 +528,6 @@ export class DatabaseDesk {
   /** The pointer left the board. */
   leave(): void {
     if (!this.held) {
-      this.pointed = undefined;
       this.cursor = undefined;
     }
   }
@@ -850,7 +847,8 @@ export class DatabaseDesk {
     }
   }
 
-  // The view moved by what is missing for a text to be seen whole, its zoom kept
+  // The view moved by what is missing for a text to be seen whole, its zoom kept; but at 100 % on the text
+  // when the board is too small for the tables to say theirs: nobody could read what they write
   private see(field: Field): void {
     const block = this.block(field.key);
     const face = this.face(field);
@@ -860,6 +858,16 @@ export class DatabaseDesk {
     }
 
     const [view, viewport] = [this.host.view(), this.host.viewport()];
+
+    if (detailAt(view.scale) !== 'full') {
+      this.host.setView({
+        centerX: block.x + face.box.x + face.box.width / 2,
+        centerY: block.y + face.box.y + face.box.height / 2,
+        scale: 1,
+      });
+      return;
+    }
+
     const corner = boardToScreen(view, viewport, {
       x: block.x + face.box.x,
       y: block.y + face.box.y,
@@ -1048,7 +1056,7 @@ export class DatabaseDesk {
     return tables.keyOf(a) === tables.keyOf(b);
   }
 
-  private partIn(block: TableBlock, { x, y }: Point): TablePart | undefined {
+  private partIn(block: TableBlock, { x, y }: Point): BlockPart | undefined {
     const layout = layoutOf(block.def, this.state.model.level, this.linked(block.key));
     return partAt(layout, x - block.x, y - block.y, false) ?? undefined;
   }
@@ -1085,7 +1093,6 @@ export class DatabaseDesk {
 
     if (page !== this.page) {
       this.page = page;
-      this.pointed = undefined;
       this.held = undefined;
       const kind = notebook.pages.find(({ id }) => id === page)?.kind;
 
@@ -1149,6 +1156,28 @@ export class DatabaseDesk {
         : undefined;
   }
 
+  // What is drawn follows: the ties of the column selected are the ones lit, and nothing is lit, dimmed nor
+  // said by a card while a text is written or something is dragged
+  private tellView(): void {
+    const { target, column, field, drag } = this.state;
+    const { tables } = this.host;
+    const told = {
+      key: target?.kind === 'table' && column !== undefined ? tables.keyOf(target.key) : undefined,
+      column,
+      quiet: field !== undefined || drag !== undefined,
+    };
+    const { told: before } = this;
+    this.told = told;
+
+    if (told.key !== before.key || told.column !== before.column) {
+      tables.view.selectColumn(told.key ?? '', told.key === undefined ? null : (column ?? null));
+    }
+
+    if (told.quiet !== before.quiet) {
+      tables.view.quiet(told.quiet);
+    }
+  }
+
   private set(values: Partial<DeskState>): void {
     const changed = (Object.keys(values) as (keyof DeskState)[]).some(
       (name) => values[name] !== this.state[name],
@@ -1159,6 +1188,7 @@ export class DatabaseDesk {
     }
 
     this.state = { ...this.state, ...values };
+    this.tellView();
 
     for (const listener of this.listeners) {
       listener();
@@ -1175,7 +1205,7 @@ const beyond = (from: Point, to: Point): boolean =>
 const columnOf = (field: Field): number | undefined =>
   'column' in field ? (field.column ?? undefined) : undefined;
 
-const joinedAt = (table: string, part: Part | undefined): Joined => ({
+const joinedAt = (table: string, part: BlockPart | undefined): Joined => ({
   table,
   column: part && 'column' in part ? (part.column ?? undefined) : undefined,
 });

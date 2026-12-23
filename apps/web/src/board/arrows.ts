@@ -88,7 +88,8 @@ const ARROW_RADIUS = 8;
  * (kind, flags, radius or head's half width, head's length), (chunk x, chunk y); the places from
  * that chunk's corner; the flags: dashed (1), selected (2, drawn in the selection's colour), the
  * colour's index in the board's paints (bits 2–9, docs/specs/free-values.md), dotted (1024), the
- * end's head (2048: the line's phase falls from its tip, it rises from the start's); its depth; the
+ * end's head (2048: the line's phase falls from its tip, it rises from the start's), a database's
+ * relation (4096 fainter, 8192 to come, 16384 not enforced); its depth; the
  * slot of the frame it is drawn within (clips.ts). */
 export const ARROW_INSTANCE_FLOATS = 16;
 
@@ -108,6 +109,12 @@ export const KIND_QUAD = 4;
 // The flags of a dotted line and of the end's head (ARROW_INSTANCE_FLOATS)
 const DOTTED_FLAG = 1_024;
 const END_HEAD_FLAG = 2_048;
+
+// The flags of a database's relation (docs/specs/database-diagram.md): fainter than the rest while another
+// one is lit up; to come, in dashes; not enforced, in dots; the last two at once, a dash and a dot
+const FAINT_FLAG = 4_096;
+const PLANNED_FLAG = 8_192;
+const LOOSE_FLAG = 16_384;
 
 // A head's distance to a line that never comes under it, for the shader
 const NO_STEM = 1e9;
@@ -653,6 +660,10 @@ export class ArrowStore {
   private readonly definitions = new Map<number, string>();
   /** Grows whenever a relation may have changed, or the key of a table one is on. */
   relationEdits = 0;
+  // Those lit up, and those made fainter, while something of the database is pointed at or selected
+  private readonly lights = new Map<number, number>();
+  // Where the ends of a relation are drawn on their sides, until those the server set are read (expect)
+  private readonly awaited = new Map<number, readonly [number, number]>();
   private away: ReadonlySet<number> = new Set();
   private selected = new Set<number>();
   // The instances no arrow uses
@@ -1076,6 +1087,42 @@ export class ArrowStore {
     this.selected = next;
     // The labels drawn in the selection's colour
     this.labelEdits += 1;
+  }
+
+  /**
+   * light
+   *
+   * Args:    keys: the relations of a database lit up, the others being made fainter; undefined for none
+   * Purpose: what a table is tied to stands out (docs/specs/database-diagram.md, item 13): only those that
+   *          change are written again, and none is routed again
+   */
+  light(keys: ReadonlySet<string> | undefined): void {
+    for (const slot of this.definitions.keys()) {
+      const flag = keys === undefined ? 0 : keys.has(this.keyOf(slot)) ? 2 : FAINT_FLAG;
+
+      if (flag !== (this.lights.get(slot) ?? 0)) {
+        this.lights.set(slot, flag);
+        this.rewrite.add(slot);
+      }
+    }
+  }
+
+  /**
+   * expect
+   *
+   * Args:    key: a relation's; start, end: where its ends are to be on their sides, as shares of its
+   *          blocks' heights as the board has them now (past 1 when a block is about to grow)
+   * Purpose: a database's tables show another level of detail at once, while the server's bake of it takes
+   *          seconds: the relations are drawn on the rows meanwhile. Drawn only: nothing is saved, and what
+   *          is read or edited of the relation next takes its place
+   */
+  expect(key: string, start: number, end: number): void {
+    const slot = this.slotOf(key);
+
+    if (slot !== undefined && this.states[slot] === HELD) {
+      this.awaited.set(slot, [start, end]);
+      this.stale.add(slot);
+    }
   }
 
   /**
@@ -2433,6 +2480,7 @@ export class ArrowStore {
     this.queued.delete(slot);
     this.gridTake(slot);
     this.selected.delete(slot);
+    this.lights.delete(slot);
 
     const id = this.ids[slot] ?? NaN;
 
@@ -2665,7 +2713,7 @@ export class ArrowStore {
       this.bricks[at] ?? NaN,
       this.refBricks.get(at),
       this.sides[at] ?? 0,
-      this.ats[at] ?? 0,
+      this.awaited.get(slot)?.[end] ?? this.ats[at] ?? 0,
       this.places[slot * 4 + end * 2] ?? 0,
       this.places[slot * 4 + end * 2 + 1] ?? 0,
       out,
@@ -3086,6 +3134,7 @@ export class ArrowStore {
 
   // The slot no longer listed under the bricks its ends are anchored to
   private unanchor(slot: number): void {
+    this.awaited.delete(slot);
     if (this.states[slot] !== HELD) {
       return;
     }
@@ -3165,6 +3214,7 @@ export class ArrowStore {
             cut,
             this.colors[slot] ?? 0,
             this.orders.get(slot),
+            this.definitions.size === 0 ? 0 : this.relationFlags(slot),
           )
         : 0;
 
@@ -3195,6 +3245,17 @@ export class ArrowStore {
     }
 
     this.written(first, first + capacity);
+  }
+
+  // How a relation is drawn past its arrow's own look, 0 for an arrow that is none
+  private relationFlags(slot: number): number {
+    const definition = this.definitions.get(slot);
+
+    return definition === undefined
+      ? 0
+      : (this.lights.get(slot) ?? 0) |
+          (definition.includes('"state":"planned"') ? PLANNED_FLAG : 0) |
+          (definition.includes('"unenforced":true') ? LOOSE_FLAG : 0);
   }
 
   // Instances changed, from `from` to `to` excluded
@@ -3421,17 +3482,21 @@ function emit(
   cut: boolean,
   color: number,
   order: number | undefined,
+  relation: number,
 ): number {
   if (n < 2) {
     return 0;
   }
 
   const scale = headScale(width);
-  const dotted = line === DOTTED;
+  // A relation's dashes and dots are the shader's own, for them to be told apart from afar
+  const own = (relation & (PLANNED_FLAG | LOOSE_FLAG)) !== 0;
+  const dotted = line === DOTTED && !own;
   lineWidth = width;
   cornerRadius = ARROW_RADIUS;
   lineFlags =
-    (line === DASHED ? 1 : 0) |
+    (line === DASHED && !own ? 1 : 0) |
+    relation |
     (selected ? 2 : 0) |
     ((color & 255) << 2) |
     (dotted ? DOTTED_FLAG : 0);

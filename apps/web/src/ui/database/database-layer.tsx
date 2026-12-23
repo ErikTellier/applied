@@ -48,7 +48,7 @@ export function DatabaseLayer({ desk }: { desk: DatabaseDesk }): ReactElement | 
   const row = lit !== undefined && column !== undefined ? rowOf(desk, state, lit, column) : null;
 
   return (
-    <div className="db-layer">
+    <div className={desk.dark ? 'db-layer dark' : 'db-layer'}>
       {row && lit !== undefined && (
         <OverBlock desk={desk} block={lit}>
           <div className="db-selected" style={boxStyle(row)} />
@@ -236,6 +236,13 @@ function FieldOver({
   field: Field;
   state: DeskState;
 }): ReactElement | null {
+  // Written again as the zoom changes: the board's letters grow when it is reduced
+  const [scale, setScale] = useState(desk.view.scale);
+  useFollowing(() => {
+    if (desk.view.scale !== scale) {
+      setScale(desk.view.scale);
+    }
+  });
   const face = desk.face(field);
   const [was] = useState(face?.text ?? '');
   const [text, setText] = useState(was);
@@ -339,6 +346,8 @@ function FieldOver({
     fontSize: size,
     fontWeight: bold ? 600 : 400,
     lineHeight: `${String(line)}px`,
+    // Several lines start at the top: the first is where the one line drawn is
+    ...(lines ? { paddingTop: AROUND - 3.5, paddingBottom: AROUND - 3.5 } : {}),
     textAlign: right ? 'right' : 'left',
   };
   const props = {

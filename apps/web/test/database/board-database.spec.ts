@@ -39,6 +39,7 @@ function shown(tables?: object[]) {
       return Promise.resolve(false);
     },
     redraw: () => undefined,
+    setLevel: () => undefined,
   });
   editor.onChange = () => {
     database.changed();

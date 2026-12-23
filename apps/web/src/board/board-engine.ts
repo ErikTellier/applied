@@ -738,6 +738,9 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
         redraw: () => {
           renderer.requestFrame();
         },
+        setLevel: (to) => {
+          notebookActions.setSettings(page.id, { level: to });
+        },
       });
       renderer.drawTables(tables);
       tables.show(page);
@@ -751,7 +754,6 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
         viewport: () => renderer.viewport,
         setView,
         setTool,
-        brickAt: (x, y) => brickAt(renderer.hitSource, x, y)?.key,
         onObjects,
         focus: focusBoard,
         notice: (message) => {

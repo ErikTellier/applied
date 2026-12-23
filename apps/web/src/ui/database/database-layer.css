@@ -11,6 +11,25 @@
   pointer-events: none;
 }
 
+.db-layer {
+  --db-body: #fff;
+  --db-ink: #1d2128;
+  --db-pale: #5b6270;
+  --db-line: #d5d9df;
+  --db-accent: #2563eb;
+  --db-tint: #e8effe;
+}
+
+/* On a dark page, as its blocks are painted (database/table-paint.ts) */
+.db-layer.dark {
+  --db-body: #1c2027;
+  --db-ink: #e8eaee;
+  --db-pale: #a7afbc;
+  --db-line: #434b58;
+  --db-accent: #7aa7ff;
+  --db-tint: #26324a;
+}
+
 .db-over {
   position: absolute;
   top: 0;
@@ -19,7 +38,7 @@
   height: 0;
   transform-origin: 0 0;
   font-family: var(--font-ui);
-  color: #1d2128;
+  color: var(--db-ink);
 }
 
 .db-over > * {
@@ -29,27 +48,27 @@
 
 .db-selected {
   background: rgb(37 99 235 / 10%);
-  box-shadow: inset 2px 0 #2563eb;
+  box-shadow: inset 2px 0 var(--db-accent);
 }
 
 .db-field {
   margin: 0;
   padding: 0 3.5px;
   overflow: hidden;
-  border: 1.5px solid #2563eb;
+  border: 1.5px solid var(--db-accent);
   border-radius: 5px;
   outline: none;
-  background: #fff;
-  color: #1d2128;
+  background: var(--db-body);
+  color: var(--db-ink);
   font-family: inherit;
   pointer-events: auto;
   resize: none;
 }
 
 .db-new-row {
-  border: 1px solid #d8dbe0;
+  border: 1px solid var(--db-line);
   border-radius: 0 0 8px 8px;
-  background: #fff;
+  background: var(--db-body);
 }
 
 .db-written {
@@ -65,7 +84,7 @@
 .db-hint {
   display: flex;
   align-items: center;
-  color: #a3a9b3;
+  color: var(--db-pale);
   font-size: 12px;
 }
 
@@ -84,30 +103,31 @@
 
 .db-row-type {
   font-size: 12px;
-  color: #5c6370;
+  color: var(--db-pale);
 }
 
 .db-moved {
-  border: 1px solid #2563eb;
+  border: 1px solid var(--db-accent);
   border-radius: 6px;
-  background: #fff;
+  background: var(--db-body);
   box-shadow: 0 6px 18px rgb(29 33 40 / 18%);
 }
 
 .db-left-row {
-  background: rgb(255 255 255 / 60%);
+  background: var(--db-body);
+  opacity: 0.6;
 }
 
 .db-landing {
   left: 0;
   height: 3px;
   border-radius: 2px;
-  background: #2563eb;
+  background: var(--db-accent);
 }
 
 .db-coming {
-  background: #e8effe;
-  color: #2563eb;
+  background: var(--db-tint);
+  color: var(--db-accent);
 }
 
 .db-coming .db-row-type {
@@ -116,12 +136,12 @@
 
 .db-target {
   border-radius: 8px;
-  outline: 2px solid #2563eb;
+  outline: 2px solid var(--db-accent);
 }
 
 .db-line path {
   fill: none;
-  stroke: #2563eb;
+  stroke: var(--db-accent);
   stroke-width: 2;
   stroke-dasharray: 6 4;
   stroke-linejoin: round;

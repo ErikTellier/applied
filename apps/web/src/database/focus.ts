@@ -1,0 +1,147 @@
+// What a table, a column, a type or a relation is tied to (docs/specs/database-diagram.md, item 13): the
+// blocks and the relations left lit when it is pointed at or selected, the rest being dimmed, and the rows
+// that carry the tie. Pure: hover.ts says what is pointed at, view.ts lights it up.
+import { namedAt, type TypeDef } from '@applied/contracts/database';
+import type { DatabaseModel, TypeBlock } from './model.js';
+
+/** What is pointed at or selected: a block, with one of its columns or none, or a relation. */
+export type Target =
+  { kind: 'block'; key: string; column: number | null } | { kind: 'relation'; key: string };
+
+/** What is lit: the keys of the blocks and of the relations, and the rows that tie them. */
+export interface Focus {
+  blocks: ReadonlySet<string>;
+  relations: ReadonlySet<string>;
+  rows: readonly { key: string; column: number }[];
+}
+
+/** Which type of the page a column's word names: its key and its block; undefined for none. */
+export type TypeOf = (word: string) => TypeBlock | undefined;
+
+/**
+ * typesOf
+ *
+ * Args:    types: the page's enums and named types
+ * Returns: what finds one by the word a column is typed with, each word looked for once
+ */
+export function typesOf(types: DatabaseModel['types']): TypeOf {
+  const blocks = [...types.values()];
+  const defs: TypeDef[] = blocks.map(({ def }) => def);
+  const known = new Map<string, TypeBlock | undefined>();
+
+  return (word) => {
+    if (defs.length === 0 || word === '') {
+      return undefined;
+    }
+
+    if (!known.has(word)) {
+      known.set(word, blocks[namedAt(word, defs)]);
+    }
+
+    return known.get(word);
+  };
+}
+
+/**
+ * focusOf
+ *
+ * Args:    targets: what is pointed at, or all that is selected; model: the page's; typeOf: typesOf's
+ * Returns: what they are tied to, themselves included; undefined when none of them is of the page
+ * Purpose: a table is tied by its relations, and to the types of its columns; a column by its own
+ *          relations and its type, and by its table's when it has neither, so that a pointer going down
+ *          the rows does not make the board blink; a type to the columns, and the types, made of it
+ */
+export function focusOf(
+  targets: readonly Target[],
+  model: DatabaseModel,
+  typeOf: TypeOf,
+): Focus | undefined {
+  const blocks = new Set<string>();
+  const relations = new Set<string>();
+  const rows = new Map<string, { key: string; column: number }>();
+  const row = (key: string, column: number): void => {
+    rows.set(`${key} ${String(column)}`, { key, column });
+  };
+  const tie = (key: string): boolean => {
+    const link = model.relations.get(key);
+
+    if (!link) {
+      return false;
+    }
+
+    relations.add(key);
+    blocks.add(link.from).add(link.to);
+
+    for (const [pointing, pointed] of link.def.pairs) {
+      row(link.from, pointing);
+      row(link.to, pointed);
+    }
+
+    return true;
+  };
+
+  for (const target of targets) {
+    if (target.kind === 'relation') {
+      tie(target.key);
+      continue;
+    }
+
+    const { key, column } = target;
+    const table = model.tables.get(key);
+
+    if (table) {
+      blocks.add(key);
+      let tied = false;
+
+      for (const [link, { from, to, def }] of model.relations) {
+        const joins = def.pairs.some(
+          ([pointing, pointed]) =>
+            (from === key && pointing === column) || (to === key && pointed === column),
+        );
+
+        if (column === null ? from === key || to === key : joins) {
+          tied = tie(link) || tied;
+        }
+      }
+
+      for (const one of table.def.columns) {
+        const type = column === null || one.id === column ? typeOf(one.type) : undefined;
+
+        if (type) {
+          blocks.add(type.key);
+          tied = true;
+        }
+      }
+
+      if (!tied && column !== null) {
+        const whole = focusOf([{ kind: 'block', key, column: null }], model, typeOf);
+        whole?.blocks.forEach((one) => blocks.add(one));
+        whole?.relations.forEach((one) => relations.add(one));
+      }
+    } else if (model.types.has(key)) {
+      blocks.add(key);
+
+      for (const { key: other, def } of model.tables.values()) {
+        for (const { id, type } of def.columns) {
+          if (typeOf(type)?.key === key) {
+            blocks.add(other);
+            row(other, id);
+          }
+        }
+      }
+
+      for (const { key: other, def } of model.types.values()) {
+        const base = def.kind === 'type' ? typeOf(def.type)?.key : undefined;
+
+        // Those made of it, and the one it is made of
+        if (base === key) {
+          blocks.add(other);
+        } else if (base !== undefined && other === key) {
+          blocks.add(base);
+        }
+      }
+    }
+  }
+
+  return blocks.size === 0 ? undefined : { blocks, relations, rows: [...rows.values()] };
+}

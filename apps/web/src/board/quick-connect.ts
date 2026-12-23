@@ -16,7 +16,13 @@ import {
   SIDE_S,
   SIDE_W,
 } from '@applied/contracts/arrow';
-import { COLOR_INK, ORDER_TOP, SHAPE_FRAME, SHAPE_STROKE } from '@applied/contracts/brick';
+import {
+  COLOR_INK,
+  isDatabaseBlock,
+  ORDER_TOP,
+  SHAPE_FRAME,
+  SHAPE_STROKE,
+} from '@applied/contracts/brick';
 import type { BrickFields } from '@applied/contracts/change';
 import { anchorEnd, routeEnd } from './arrow-route.js';
 import type { PageArrow } from './arrows.js';
@@ -99,7 +105,8 @@ function opposite(side: number): number {
  * showsHandles
  *
  * Args:    box: a brick; scale: the view's
- * Returns: whether it may show its handles at that scale: not a frame nor a stroke (arrows do not
+ * Returns: whether it may show its handles at that scale: not a frame, a database table (it has its
+ *          own) nor a stroke (arrows do not
  * anchor to it, docs/specs/pencil.md), at the bricks' level, and
  * its smaller side at least HANDLE_MIN_SIDE_PX on the screen
  */
@@ -107,6 +114,7 @@ export function showsHandles(box: ConnectBox, scale: number): boolean {
   return (
     box.shape !== SHAPE_FRAME &&
     box.shape !== SHAPE_STROKE &&
+    !isDatabaseBlock(box.shape) &&
     (box.angle ?? 0) === 0 &&
     scale >= SQUARES_MIN_SCALE &&
     Math.min(box.width, box.height) * scale >= HANDLE_MIN_SIDE_PX

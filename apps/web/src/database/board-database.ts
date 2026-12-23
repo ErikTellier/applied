@@ -3,19 +3,19 @@
 // each one step of the board's own history. The board's engine makes one when this code arrives; what
 // points at the tables, edits them in place or lists them asks it and nothing else.
 import { insideAt } from '@applied/contracts/brick';
-import type { Level } from '@applied/contracts/database';
+import { drawnPair, type Level } from '@applied/contracts/database';
+import { middleOf, tableLayout } from '@applied/contracts/database-layout';
 import type { Container } from 'pixi.js';
 import { readPageDatabase, type PageMark } from '../api/database.js';
 import { arrowTarget } from '../board/arrows.js';
 import type { BoardEditor, EditChange } from '../board/board-editor.js';
 import type { LiveLayer } from '../board/live-layer.js';
 import type { Rect } from '../board/rect.js';
-import { BlockLayer } from './block-picture.js';
-import { eachBlock } from './blocks.js';
 import { landedCopies, type Made } from './copies.js';
 import { DatabaseStore } from './database-store.js';
 import { DatabaseDraft } from './draft.js';
 import { linkedColumns, type DatabaseModel } from './model.js';
+import { DatabaseView } from './view.js';
 
 // How long after a failure the page is asked for again
 const RETRY_MS = 3_000;
@@ -29,6 +29,8 @@ export interface DatabaseHost {
   ref: () => string;
   reach: (key: string, box: Rect) => Promise<boolean>;
   redraw: () => void;
+  /** Sets the page's level of detail, as one step. */
+  setLevel: (level: Level) => void;
 }
 
 /** The page shown, as the notebook has it. */
@@ -47,7 +49,8 @@ export interface DatabasePage {
  */
 export class BoardDatabase {
   private readonly store: DatabaseStore;
-  private readonly blocks = new BlockLayer();
+  /** How it is drawn, and what is under the pointer (view.ts). */
+  readonly view: DatabaseView;
   private readonly listeners = new Set<() => void>();
   private page = 0;
   private reading: AbortController | undefined;
@@ -72,11 +75,33 @@ export class BoardDatabase {
       relationEdits: () => editor.arrows.relationEdits,
       regionAt: insideAt,
     });
+    this.view = new DatabaseView({
+      editor,
+      live,
+      redraw: host.redraw,
+      model: () => this.model,
+      stable: (key) => this.store.stable(key),
+      linked: () => this.linked(),
+      setLevel: host.setLevel,
+      setTablesLevel: (keys, level) => {
+        void this.edit((draft) => {
+          for (const key of keys) {
+            const def = this.model.tables.get(key)?.def;
+
+            if (def) {
+              draft.setTable(key, { ...def, level });
+            }
+          }
+
+          return true;
+        });
+      },
+    });
   }
 
   /** The blocks' layer, placed on the board from the live layer's origin. */
   get layer(): Container {
-    return this.blocks.layer;
+    return this.view.layer;
   }
 
   /** What the page shown holds now. */
@@ -115,7 +140,28 @@ export class BoardDatabase {
       this.ready = this.read(id, reading.signal);
       this.tell();
     } else if (this.store.setLevel(level)) {
+      this.expectEnds();
       this.tell();
+    }
+  }
+
+  // The relations on the rows as they show at the level just set: the server's own ends, and the tables'
+  // new heights, come with its next bake
+  private expectEnds(): void {
+    const { level, tables, relations } = this.model;
+    const linked = this.linked();
+    const share = (key: string, column: number): number => {
+      const table = tables.get(key);
+
+      return table
+        ? middleOf(tableLayout(table.def, level, linked.get(key) ?? new Set()), column) /
+            table.height
+        : 0;
+    };
+
+    for (const { key, from, to, def } of relations.values()) {
+      const [pointing, pointed] = drawnPair(def);
+      this.host.editor.arrows.expect(key, share(from, pointing), share(to, pointed));
     }
   }
 
@@ -249,25 +295,22 @@ export class BoardDatabase {
   /**
    * update
    *
-   * Args:    squares, rect: as eachBlock's
+   * Args:    squares, rect, ratio, background: as DatabaseView.draw's
    * Returns: how many blocks were drawn
    */
-  update(squares: readonly { cx: number; cy: number }[] | undefined, rect: Rect): number {
-    const { live } = this.host;
-    const { level } = this.model;
-    const linked = this.linked();
-    this.blocks.begin();
-    eachBlock(squares, live, rect, (block) => {
-      this.blocks.show(block, live.origin, level, linked.get(this.store.stable(block.key)));
-    });
-
-    return this.blocks.end();
+  update(
+    squares: readonly { cx: number; cy: number }[] | undefined,
+    rect: Rect,
+    ratio = 1,
+    background = 0xffffff,
+  ): number {
+    return this.view.draw(squares, rect, ratio, background);
   }
 
   destroy(): void {
     this.reading?.abort();
     this.listeners.clear();
-    this.blocks.destroy();
+    this.view.destroy();
   }
 
   // The columns joined, by table, worked out again only when a relation changed
@@ -350,6 +393,8 @@ export class BoardDatabase {
   }
 
   private tell(): void {
+    this.view.changed();
+
     for (const listener of this.listeners) {
       listener();
     }

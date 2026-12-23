@@ -14,6 +14,7 @@ import {
   type TableLayout,
 } from '@applied/contracts/database-layout';
 import { layoutOf } from '../model.js';
+import { headGrown, lineGrown, rowsGrown, valueGrown } from '../table-paint.js';
 
 /** A text of a block: its name, its schema, what it is for; a column's name or its type, `column` null
  * for the one being added; an enum's value, by its place, their count for a new one; what a named type
@@ -132,6 +133,60 @@ export function faceOf(
     case 'check':
       return undefined;
   }
+}
+
+/**
+ * faceAt
+ *
+ * Args:    face, field: faceOf's, and what it is of; def: the block; level, linked: as faceOf's; scale: the
+ *          view's; own: whether a type is one of the page's
+ * Returns: the same text as the painting writes it at that zoom (table-paint.ts): larger on a reduced
+ *          board, as far as it has room, and a type of the page's semi-bold
+ */
+export function faceAt(
+  face: Face,
+  field: Field,
+  def: TableDef | TypeDef,
+  level: Level,
+  linked: ReadonlySet<number> | undefined,
+  scale: number,
+  own: (type: string) => boolean,
+): Face {
+  const { box, size } = face;
+  const layout = def.kind === 'table' ? layoutOf(def, level, linked) : typeLayout(def, level);
+
+  if (field.of === 'name' || field.of === 'schema') {
+    const grow = headGrown(def, layout, scale);
+    const { schema, name } = layout;
+    const width = (schema?.width ?? 0) * grow;
+
+    if (field.of === 'schema') {
+      return { ...face, size: size * grow, box: { ...box, width } };
+    }
+
+    // The schema before it takes more room too
+    const x = schema ? schema.x + width + 2 * grow : name.x;
+    return { ...face, size: size * grow, box: { ...box, x, width: name.x + name.width - x } };
+  }
+
+  const grow =
+    field.of === 'purpose'
+      ? lineGrown(scale)
+      : def.kind === 'table' && 'handles' in layout
+        ? rowsGrown(def, layout, scale, own)
+        : valueGrown(scale);
+  const width = face.right ? box.width * grow : box.width;
+  const typed =
+    field.of === 'type' && def.kind === 'table'
+      ? def.columns.find(({ id }) => id === field.column)
+      : undefined;
+
+  return {
+    ...face,
+    size: size * grow,
+    bold: face.bold || (typed !== undefined && own(typed.type)),
+    box: { ...box, x: box.x + box.width - width, width },
+  };
 }
 
 /**

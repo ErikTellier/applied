@@ -4,7 +4,13 @@
 // editor and its history, the selection and the shell answered for.
 import { writeDefinition, type ColumnDef, type TableDef } from '@applied/contracts/database';
 import { ROW, tableLayout, typeLabel } from '@applied/contracts/database-layout';
-import { faceOf, fieldAfter, fieldAt, type Field } from '../../src/database/editing/fields.js';
+import {
+  faceAt,
+  faceOf,
+  fieldAfter,
+  fieldAt,
+  type Field,
+} from '../../src/database/editing/fields.js';
 import { freePlace, joiningOf, landingOf } from '../../src/database/editing/gestures.js';
 import { splitType, typesOffered } from '../../src/database/editing/types-offered.js';
 import { sizeOf, type DatabaseModel, type TableBlock } from '../../src/database/model.js';
@@ -297,5 +303,55 @@ describe('DatabaseDesk', () => {
     shell.set({ tool: 'relation' });
     drag([450, 10], [850, 10]);
     expect(notices).toEqual(['notes has no primary key for a relation to go to.']);
+  });
+});
+
+describe('the drawing told by the desk', () => {
+  it('is quiet while a text is written, and lights the ties of the column selected', async () => {
+    const { desk, tables, shell, key, write } = await opened();
+    const quiet = vi.spyOn(tables.view, 'quiet');
+    const selectColumn = vi.spyOn(tables.view, 'selectColumn');
+    shell.set({ tool: 'table' });
+    key('Enter');
+    expect(quiet.mock.lastCall).toEqual([true]);
+    write('orders', 'enter');
+    const table = desk.get().target?.key ?? '';
+    desk.open({ of: 'column', key: table, column: 1 });
+    expect(selectColumn.mock.lastCall).toEqual([table, 1]);
+    desk.giveUp();
+    expect(quiet.mock.lastCall).toEqual([false]);
+    // Its column is still the one selected, until Escape
+    expect(selectColumn.mock.lastCall).toEqual([table, 1]);
+    key('Escape');
+    expect(selectColumn.mock.lastCall?.[1]).toBeNull();
+  });
+});
+
+describe('faceAt', () => {
+  const def = changeColumn(newTable('orders'), 1, {
+    name: 'state',
+    type: 'order_state',
+    key: false,
+  });
+  const at = (field: Field, scale: number) => {
+    const face = faceOf(field, def, 'all', undefined);
+    return (
+      face && faceAt(face, field, def, 'all', undefined, scale, (type) => type === 'order_state')
+    );
+  };
+
+  it('is the text as laid out from the zoom where it reads by itself', () => {
+    const field: Field = { of: 'column', key: 'a', column: 1 };
+    expect(at(field, 1)).toEqual(faceOf(field, def, 'all', undefined));
+  });
+
+  it('grows with the letters painted on a reduced board, a type from its right side', () => {
+    const field: Field = { of: 'type', key: 'a', column: 1 };
+    const [near, far] = [at(field, 1), at(field, 0.5)];
+    const right = (face = near) => (face ? face.box.x + face.box.width : 0);
+    expect(far?.size).toBeGreaterThan((near?.size ?? 0) * 1.2);
+    expect(right(far)).toBeCloseTo(right(near));
+    // One of the page's types is painted semi-bold
+    expect(near?.bold).toBe(true);
   });
 });

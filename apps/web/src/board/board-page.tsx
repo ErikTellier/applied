@@ -39,7 +39,7 @@ import type { RibbonAction, RibbonCommand } from '../ui/shell/commands.js';
 import type { Pick as Found } from '../ui/found-text.js';
 import { loadedOnce } from '../ui/loaded.js';
 import { toggleMode, useSimplified } from '../ui/shell/mode.js';
-import { ZoomMenu } from '../ui/zoom-menu.js';
+import { loadZoomMenu, ZoomMenu } from '../ui/zoom-menu.js';
 import { CARD_SIZE, startBoard, ZOOM_STEP, type BoardEngine } from './board-engine.js';
 import { settingsOf, type Notebook } from '../api/notebook.js';
 import { probe } from '../session/probe.js';
@@ -633,6 +633,7 @@ function Shell({
       void import('../ui/shell/context-menu.js');
       void treeSearch.load();
       void loadProjectMenu();
+      void loadZoomMenu();
       void cardDropTile.load();
     }
   }, [engine]);

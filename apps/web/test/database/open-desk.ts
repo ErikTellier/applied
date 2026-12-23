@@ -9,7 +9,8 @@ import type { PointerInput } from '../../src/board/selection.js';
 import { ShellStore, type ShellState, type Tool } from '../../src/board/shell-store.js';
 import { BoardDatabase } from '../../src/database/board-database.js';
 import { DatabaseDesk } from '../../src/database/editing/desk.js';
-import type { TableBlock } from '../../src/database/model.js';
+import { pointedAt, type Placed } from '../../src/database/hover.js';
+import { layoutOf, linkedColumns, type TableBlock } from '../../src/database/model.js';
 
 /** A page opened: its parts, and what a test does with them. */
 export interface OpenDesk {
@@ -25,6 +26,39 @@ export interface OpenDesk {
   press: (x: number, y: number) => boolean;
   table: (name: string) => TableBlock | undefined;
   undo: () => void;
+}
+
+// No frame is drawn here: what is under a point is asked of the blocks as the drawing would place them, the
+// last table pointed at having its handles out
+function drawn(tables: BoardDatabase): void {
+  const placed = (): Placed[] =>
+    [...tables.model.tables.values()].map((block) => ({
+      block: { ...block, rank: 0 } as unknown as Placed['block'],
+      layout: layoutOf(
+        block.def,
+        tables.model.level,
+        linkedColumns(tables.model.relations.values()).get(block.key),
+      ),
+    }));
+  const ground = {
+    blocks: placed,
+    block: (key: string) => placed().find(({ block }) => block.key === key),
+    topAt: () => 0,
+    relationAt: () => undefined,
+  };
+  let held: string | undefined;
+  vi.spyOn(tables.view, 'partAtPoint').mockImplementation((x, y, handles = true) => {
+    held ??= placed().find(
+      ({ block, layout }) =>
+        x >= block.x - 20 &&
+        x < block.x + layout.width + 20 &&
+        y >= block.y &&
+        y < block.y + layout.height + 20,
+    )?.block.key;
+    const under = pointedAt(ground, x, y, handles ? 1 : 0, held);
+    held = undefined;
+    return under;
+  });
 }
 
 /**
@@ -67,7 +101,9 @@ export async function opened(): Promise<OpenDesk> {
     ref,
     reach: () => Promise.resolve(false),
     redraw: () => undefined,
+    setLevel: () => undefined,
   });
+  drawn(tables);
   editor.onChange = () => {
     tables.changed();
     tell();
@@ -107,10 +143,6 @@ export async function opened(): Promise<OpenDesk> {
     setTool: (tool: Tool) => {
       shell.set({ tool });
     },
-    brickAt: (x, y) =>
-      [...tables.model.tables.values()].find(
-        (one) => x >= one.x && x < one.x + one.width && y >= one.y && y < one.y + one.height,
-      )?.key,
     onObjects: (listener) => {
       listeners.add(listener);
       return () => listeners.delete(listener);

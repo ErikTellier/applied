@@ -15,6 +15,7 @@
 import { Container, Text } from 'pixi.js';
 import {
   borderHalves,
+  isDatabaseBlock,
   SHAPE_DIAMOND,
   SHAPE_ELLIPSE,
   SHAPE_FRAME,
@@ -429,7 +430,8 @@ export class SelectionOverlay {
     const hovered =
       selection.hovered === undefined ? undefined : bricks.fieldsOf(selection.hovered);
 
-    if (hovered && detailed && !selection.busy) {
+    // A table answers by itself (docs/specs/database-diagram.md, item 4)
+    if (hovered && detailed && !selection.busy && !isDatabaseBlock(hovered.shape)) {
       const rect = screenRect(hovered);
       const halo = haloOutline(rect, brickRadius(rect, view.scale, hovered.shape), ratio);
       haloShape(
@@ -455,7 +457,7 @@ export class SelectionOverlay {
 
     if (single && frames.size === 1 && alone && detailed) {
       // A locked one has neither (docs/specs/lock.md), nor a hidden one
-      if (!selection.fixed) {
+      if (!selection.fixed && !isDatabaseBlock(single.shape)) {
         const tone =
           selection.alone === undefined ? SELECTED : toneOf(bricks, selection.alone, SELECTED);
         this.drawHandles(alone, single.angle, tone);

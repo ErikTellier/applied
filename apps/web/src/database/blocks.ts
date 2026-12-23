@@ -25,41 +25,66 @@ export interface SeenBlock {
   def: TableDef | TypeDef;
 }
 
-// The blocks of a chunk, by their places in it
+// The blocks of a chunk, by their places in it, each with its key
 interface Found {
   brick: number;
+  key: string;
   def: TableDef | TypeDef;
 }
 
-const FOUND = new WeakMap<object, readonly Found[]>();
-const NONE: readonly Found[] = [];
+// A chunk's blocks, and its instances as they are read, the views made once
+interface Held {
+  found: readonly Found[];
+  floats: Float32Array;
+  bytes: Uint8Array;
+}
 
-function blocksIn({ parents }: BakedChunk): readonly Found[] {
+const HELD = new WeakMap<object, Held>();
+
+function blocksIn(chunk: BakedChunk): Held | undefined {
+  const { parents, instances } = chunk;
+
   if (!parents) {
-    return NONE;
+    return undefined;
   }
 
-  let found = FOUND.get(parents);
+  let held = HELD.get(parents);
 
-  if (!found) {
-    found = parents.definition.flatMap((text, at) => {
+  if (held?.floats.buffer !== instances) {
+    const found = parents.definition.flatMap((text, at) => {
       const def = text === '' ? null : definitionOf(text);
+      const brick = parents.index[at] ?? 0;
       return def?.kind === 'table' || def?.kind === 'enum' || def?.kind === 'type'
-        ? [{ brick: parents.index[at] ?? 0, def }]
+        ? [{ brick, key: keyOf(chunk.ids[brick] ?? 0), def }]
         : [];
     });
-    FOUND.set(parents, found);
+    held = { found, floats: new Float32Array(instances), bytes: new Uint8Array(instances) };
+    HELD.set(parents, held);
   }
 
-  return found;
+  return held;
 }
+
+// The one block told of, written again for each: nothing is made at a frame
+const SEEN: SeenBlock = {
+  key: '',
+  x: 0,
+  y: 0,
+  width: 0,
+  height: 0,
+  color: 0,
+  rank: 0,
+  clip: 0,
+  def: { kind: 'enum', schema: '', name: '', purpose: '', state: 'inPlace', values: [] },
+};
 
 /**
  * eachBlock
  *
  * Args:    squares: the chunks drawn this frame as squares, undefined far out, where no brick is; live:
  *          the live layer, whose blocks count where no chunk is drawn too (a page just written);
- *          rect: the board's visible rect; show: given each block in view
+ *          rect: the board's visible rect; show: given each block in view, the same object each time:
+ *          what is kept of it is copied
  */
 export function eachBlock(
   squares: readonly { cx: number; cy: number }[] | undefined,
@@ -71,52 +96,63 @@ export function eachBlock(
     return;
   }
 
-  const seen = (block: SeenBlock): void => {
-    const { x, y, width, height } = block;
-
-    if (x + width >= rect.minX && x <= rect.maxX && y + height >= rect.minY && y <= rect.maxY) {
-      show(block);
-    }
-  };
+  const seen = SEEN;
+  const inView = (): boolean =>
+    seen.x + seen.width >= rect.minX &&
+    seen.x <= rect.maxX &&
+    seen.y + seen.height >= rect.minY &&
+    seen.y <= rect.maxY;
 
   for (const { cx, cy } of squares) {
     const chunk = live.chunkAt(cx, cy);
-    const found = chunk ? blocksIn(chunk) : NONE;
+    const held = chunk && blocksIn(chunk);
 
-    if (!chunk || found.length === 0) {
+    if (!held) {
       continue;
     }
 
-    const floats = new Float32Array(chunk.instances);
-    const bytes = new Uint8Array(chunk.instances);
-
-    for (const { brick, def } of found) {
+    for (const { brick, key, def } of held.found) {
       const at = brick * FLOATS;
-      const width = floats[at + 2] ?? 0;
+      seen.width = held.floats[at + 2] ?? 0;
+      seen.height = held.floats[at + 3] ?? 0;
+      seen.x = chunk.cx * CHUNK_SIZE + (held.floats[at] ?? 0);
+      seen.y = chunk.cy * CHUNK_SIZE + (held.floats[at + 1] ?? 0);
 
       // None left is drawn by the live layer, or hidden
-      if (width > 0) {
-        seen({
-          key: keyOf(chunk.ids[brick] ?? 0),
-          x: chunk.cx * CHUNK_SIZE + (floats[at] ?? 0),
-          y: chunk.cy * CHUNK_SIZE + (floats[at + 1] ?? 0),
-          width,
-          height: floats[at + 3] ?? 0,
-          color: bytes[brick * INSTANCE_BYTES + COLOR_OFFSET] ?? 0,
-          rank: chunk.order[brick] ?? 0,
-          clip: chunk.frames?.[brick] ?? 0,
-          def,
-        });
+      if (seen.width > 0 && inView()) {
+        seen.key = key;
+        seen.color = held.bytes[brick * INSTANCE_BYTES + COLOR_OFFSET] ?? 0;
+        seen.rank = chunk.order[brick] ?? 0;
+        seen.clip = chunk.frames?.[brick] ?? 0;
+        seen.def = def;
+        show(seen);
       }
     }
   }
 
   for (const { key, fields, clip } of live.drawn) {
-    const def = fields?.definition ? definitionOf(fields.definition) : null;
+    if (!fields?.definition) {
+      continue;
+    }
 
-    if (fields && (def?.kind === 'table' || def?.kind === 'enum' || def?.kind === 'type')) {
-      const { x, y, width, height, color, order } = fields;
-      seen({ key, x, y, width, height, color, rank: order, clip, def });
+    seen.x = fields.x;
+    seen.y = fields.y;
+    seen.width = fields.width;
+    seen.height = fields.height;
+
+    if (!inView()) {
+      continue;
+    }
+
+    const def = definitionOf(fields.definition);
+
+    if (def?.kind === 'table' || def?.kind === 'enum' || def?.kind === 'type') {
+      seen.key = key;
+      seen.color = fields.color;
+      seen.rank = fields.order;
+      seen.clip = clip;
+      seen.def = def;
+      show(seen);
     }
   }
 }
