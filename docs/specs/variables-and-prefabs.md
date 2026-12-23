@@ -366,6 +366,8 @@ Built as written, but for what follows.
 
 ### Play
 
+- **Its key outside Advanced says so** (2026-12-23): Ctrl+Alt+P in Simplified did nothing without a word. It still plays
+  nothing there (item 34), and the app's short message says "Play is in Advanced: press Ctrl+Shift+A first."
 - **A link is a field of a copy** like the others (`prefab_links.rs`): carried, kept, counted, given back,
   given to the original. One whose target is inside the prefab keeps that same target in the copies.
 - **"Change a variant"** names the values of the prefab's properties. The server makes the switch as a

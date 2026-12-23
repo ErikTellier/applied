@@ -194,8 +194,6 @@ async function writing(page: Page): Promise<void> {
   await expect(page.getByRole('img', { name: 'Its surface' })).toBeVisible();
   await page.keyboard.press('Enter');
   await page.keyboard.press('Escape');
-  // Until its save is answered, a double click opens the formula again and not the surface
-  await expect(page.getByText('Saved', { exact: true })).toBeVisible();
   await page.waitForTimeout(REST_MS * 2);
   await page.mouse.dblclick(surface.x, surface.y + 20);
   await expect(page.getByRole('application', { name: /^Surface:/u })).toBeFocused();

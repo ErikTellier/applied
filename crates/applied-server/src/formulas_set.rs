@@ -67,10 +67,11 @@ fn titled(name: &str, unit: &str) -> String {
 /// Returns: it as a rich text's line holds it, each axis titled by its letter and its unit, and each surface with its
 ///          name; the upright one has the name of a function drawn alone
 pub fn surface_text(drawn: &Surfaces, line: &dyn Fn(i64) -> String) -> String {
+    let most = letters_for(drawn.sources.len());
     let names: Vec<String> = drawn
         .sources
         .iter()
-        .map(|source| curve_name(source, line))
+        .map(|source| curve_name(source, line, most))
         .collect();
     let up = match names.as_slice() {
         [one]
@@ -79,7 +80,7 @@ pub fn surface_text(drawn: &Surfaces, line: &dyn Fn(i64) -> String) -> String {
                     .chars()
                     .all(|each| each.is_alphanumeric() || each == ' ') =>
         {
-            one
+            &cut(one.clone(), NAME_LETTERS)
         }
         _ => &drawn.letters[2],
     };
@@ -131,13 +132,15 @@ pub fn surface_text(drawn: &Surfaces, line: &dyn Fn(i64) -> String) -> String {
 /// Returns: it as a rich text's line holds it, its axes titled "v (m/s)" and "F (N)" when they have a unit. The
 ///          name of a function drawn alone is its axis's; any other curve has its own beside it
 pub fn plot_text(plot: &Plot, line: &dyn Fn(i64) -> String, comma: bool) -> String {
+    let named = plot.pieces.iter().filter(|piece| piece.name.is_some());
+    let most = letters_for(plot.sources.len() + named.count());
     let mut names: Vec<String> = plot
         .sources
         .iter()
-        .map(|source| curve_name(source, line))
+        .map(|source| curve_name(source, line, most))
         .collect();
-    let said = |name: &Name| match name {
-        Name::Source(node) => curve_name(node, line),
+    let said = |name: &Name, most: usize| match name {
+        Name::Source(node) => curve_name(node, line, most),
         Name::Words(words) if comma => with_commas(words),
         Name::Words(words) => words.clone(),
     };
@@ -147,7 +150,7 @@ pub fn plot_text(plot: &Plot, line: &dyn Fn(i64) -> String, comma: bool) -> Stri
                 .chars()
                 .all(|each| each.is_alphanumeric() || each == ' ') =>
         {
-            std::mem::take(one)
+            cut(std::mem::take(one), NAME_LETTERS)
         }
         _ => String::new(),
     };
@@ -161,8 +164,12 @@ pub fn plot_text(plot: &Plot, line: &dyn Fn(i64) -> String, comma: bool) -> Stri
         .titles
         .0
         .as_ref()
-        .map_or_else(|| letter.to_owned(), said);
-    let up = plot.titles.1.as_ref().map_or(lone, said);
+        .map_or_else(|| letter.to_owned(), |name| said(name, NAME_LETTERS));
+    let up = plot
+        .titles
+        .1
+        .as_ref()
+        .map_or(lone, |name| said(name, NAME_LETTERS));
     let mut curves = plot.curves.to_vec();
     let mut shapes: Vec<(Shape, u8)> = (0..curves.len())
         .map(|nth| (Shape::Line, nth as u8))
@@ -170,7 +177,13 @@ pub fn plot_text(plot: &Plot, line: &dyn Fn(i64) -> String, comma: bool) -> Stri
 
     for piece in plot.pieces.iter() {
         curves.push(piece.stretches.clone());
-        names.push(piece.name.as_ref().map(said).unwrap_or_default());
+        names.push(
+            piece
+                .name
+                .as_ref()
+                .map(|name| said(name, most))
+                .unwrap_or_default(),
+        );
         let shape = match piece.kind {
             Kind::Line => Shape::Line,
             Kind::Hatch => Shape::Hatch,
@@ -193,7 +206,15 @@ pub fn plot_text(plot: &Plot, line: &dyn Fn(i64) -> String, comma: bool) -> Stri
         labels: plot
             .labels
             .iter()
-            .map(|(at, name)| (*at, said(name).chars().take(NAME_LETTERS).collect()))
+            .map(|(at, name)| {
+                (
+                    *at,
+                    said(name, NAME_LETTERS)
+                        .chars()
+                        .take(NAME_LETTERS)
+                        .collect(),
+                )
+            })
             .collect(),
         marks: plot
             .marks
@@ -226,11 +247,29 @@ fn with_commas(words: &str) -> String {
         .collect()
 }
 
-// The most letters of a curve's name: past them it would hide the curve
+// The most letters of a title and of a place's name, and the least a curve's name may have
 const NAME_LETTERS: usize = 28;
+// The letters the names of all the curves share, a block's text being counted, and the most one may take of them. The
+// page lays a long one on several lines, and cuts it to the room its block has
+const SHARED_LETTERS: usize = 240;
+const MOST_LETTERS: usize = 120;
+
+// How many letters each of so many names may have
+fn letters_for(names: usize) -> usize {
+    (SHARED_LETTERS / names.max(1)).clamp(NAME_LETTERS, MOST_LETTERS)
+}
+
+// A name of so many letters at most
+fn cut(name: String, most: usize) -> String {
+    if name.chars().count() <= most {
+        return name;
+    }
+
+    name.chars().take(most - 1).chain(['…']).collect()
+}
 
 // A curve's formula as its name: on one line, its whole powers raised
-fn curve_name(source: &Node, line: &dyn Fn(i64) -> String) -> String {
+fn curve_name(source: &Node, line: &dyn Fn(i64) -> String, most: usize) -> String {
     let written = curve_text(source, line)
         .replace(" * ", "·")
         .replace("<=", "≤")
@@ -256,12 +295,7 @@ fn curve_name(source: &Node, line: &dyn Fn(i64) -> String) -> String {
         }
     }
 
-    if name.chars().count() > NAME_LETTERS {
-        name = name.chars().take(NAME_LETTERS - 1).collect();
-        name.push('…');
-    }
-
-    name
+    cut(name, most)
 }
 
 /// set_text

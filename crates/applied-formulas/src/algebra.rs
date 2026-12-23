@@ -256,6 +256,11 @@ impl Reading<'_> {
                         },
                         _ => refused("This is not a function"),
                     },
+                    // vec(q), a sign that is only written
+                    Node::Ref(Ref::Name(name)) => {
+                        refused(format!("{} is not a function", name.join(".")))
+                    }
+                    Node::Ref(Ref::Local(name)) => refused(format!("{name} is not a function")),
                     _ => refused("This is not a function"),
                 }
             }

@@ -113,6 +113,51 @@ describe("the curves' names and the marks", () => {
     expect(far).toBeLessThan(40);
   });
 
+  it('lays a long name on several lines, and cuts it only without the room', () => {
+    const name = 'sin(x)·cos(2x) + 3sin(x / 2) - cos(x)² + ln(x² + 1)·cos(3x)';
+    const words = (width: number) =>
+      marksOf(plot({ curves: [down], names: [name] }), width, 220, false).filter(
+        ({ text, curve }) => curve === 0 || /[a-z]/u.test(text),
+      );
+    const lines = words(320);
+    expect(lines.length).toBeGreaterThan(1);
+    expect(lines.map(({ text }) => text).join(' ')).toBe(name);
+    // One dash of its colour, before the first line, and the others under it
+    expect(lines.map(({ curve }) => curve)).toEqual([0, ...lines.slice(1).map(() => undefined)]);
+    expect(new Set(lines.map(({ x }) => x)).size).toBe(1);
+    const fit = 'y = 0.00417x⁴ - 0.0503x³ + 0.387x² - 0.154x + 2.53, R² = 1';
+    const last = marksOf(plot({ curves: [down], names: [fit] }), 320, 220, false).at(-1);
+    expect(last?.text).toMatch(/R² = 1$/u);
+    // Cut, not left out, in a narrow block
+    const narrow = words(130);
+    expect(narrow).toHaveLength(3);
+    expect(narrow.at(-1)?.text).toMatch(/…$/u);
+  });
+
+  it('names bars of whole numbers over their tallest', () => {
+    // One run of corners, two a bar
+    const bars = (from: number) => [
+      Float32Array.of(
+        ...[from, 0, from + 0.1, 0.3],
+        ...[from + 0.1, 0, from + 0.2, 0.7],
+        ...[from + 0.2, 0, from + 0.3, 0.2],
+      ),
+    ];
+    const both = plot({
+      curves: [bars(0.1), bars(0.6)],
+      names: ['one', 'other'],
+      shapes: [
+        { kind: 'boxes', color: 0 },
+        { kind: 'boxes', color: 1 },
+      ],
+    });
+    const [one, other] = marksOf(both, 320, 220, false).slice(-2);
+    expect([one?.text, other?.text]).toEqual(['one', 'other']);
+    expect(Math.abs((one?.x ?? 0) - 0.25 * 320)).toBeLessThan(50);
+    expect(Math.abs((other?.x ?? 0) - 0.75 * 320)).toBeLessThan(50);
+    expect(Math.max(one?.y ?? 220, other?.y ?? 220)).toBeLessThan(0.3 * 220);
+  });
+
   it('writes the values finer than the axes, with this PC its comma', () => {
     const one = plot({ marks: [{ x: 1.41421, y: -0.3028, curve: 0 }] });
     expect(texts(one).at(-1)).toBe('(1.41, −0.303)');
@@ -247,6 +292,23 @@ describe('what is drawn of lists', () => {
     // Two slices, and the white between them
     expect(rows).toHaveLength(4);
     expect(marksOf(pie, 300, 200).map(({ text }) => text)).toEqual(['Rent: 75 %', 'Food: 25 %']);
+  });
+
+  it('leaves room for the shares too, in a narrow block', () => {
+    const pie = stats({
+      curves: [[Float32Array.of(0, 0.5)], [Float32Array.of(0.5, 0.5)]],
+      names: ['Red ones', 'Blue ones'],
+      shapes: [
+        { kind: 'slices', color: 0 },
+        { kind: 'slices', color: 1 },
+      ],
+    });
+
+    for (const { text, x, anchor } of marksOf(pie, 260, 220)) {
+      const wide = text.length * 6;
+      expect(x - anchor * wide).toBeGreaterThan(0);
+      expect(x + (1 - anchor) * wide).toBeLessThan(260);
+    }
   });
 
   it('says a slice too thin for a percent', () => {

@@ -380,6 +380,25 @@ impl Data {
         Ok(self)
     }
 
+    // Bars named by their axis bear no name when they are alone; beside anything else they do, and their axis has none
+    fn named_once(&mut self, alone: bool) {
+        let title = self.titles.1.as_ref();
+
+        if !self
+            .pieces
+            .iter()
+            .any(|piece| piece.name.is_some() && piece.name.as_ref() == title)
+        {
+            return;
+        }
+
+        if alone && self.pieces.len() == 1 {
+            self.pieces[0].name = None;
+        } else {
+            self.titles.1 = None;
+        }
+    }
+
     // The points that its boxes and the names of its places take, whatever is left
     fn fixed(&self) -> usize {
         let boxes = self
@@ -456,7 +475,7 @@ fn is_counted((func, chance): &(Func, Chance)) -> bool {
 fn counted(chance: &Chance, part: &Node) -> Data {
     let ends = chance.law.ends();
     let numbers = (ends.0.ceil() as i64..=ends.1.floor() as i64).map(|x| x as f64);
-    let piece = if ends.1 - ends.0 > MOST_BARS {
+    let mut piece = if ends.1 - ends.0 > MOST_BARS {
         let tops = numbers.map(|x| (x, chance.law.density(x))).collect();
         Piece::new(Kind::Line, vec![tops])
     } else {
@@ -466,6 +485,8 @@ fn counted(chance: &Chance, part: &Node) -> Data {
         Piece::new(Kind::Boxes, vec![boxes])
     };
     let most = piece.ends().map_or(1.0, |(_, y)| y.1);
+    // Beside others it bears its name; alone, its axis does (named_once)
+    piece.name = Some(Name::Source(part.clone()));
     Data {
         pieces: vec![piece],
         x: Some((Quantity::plain(1.0), charts::room(ends, 0.1, 0.0))),
@@ -2298,7 +2319,10 @@ impl<'f> Run<'_, 'f> {
             })
             .collect();
 
-        let (pieces, labels, mut titles) = match data {
+        let (pieces, labels, mut titles) = match data.map(|mut data| {
+            data.named_once(functions.is_empty() && traces.is_empty());
+            data
+        }) {
             Some(data) => data.placed(&x, &y, (from.value, to.value), view, functions.len(), most),
             None => (Vec::new(), Vec::new(), (None, None)),
         };
