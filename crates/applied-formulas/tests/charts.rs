@@ -102,6 +102,20 @@ fn bars_and_slices_have_the_names_given() {
         ["100 N", "200 N", "300 N", "400 N"]
     );
 
+    // The words of logic are words there, alone, first or last too
+    let logic =
+        plot("bars([Salt and pepper, not sold, Now or never, 'and', and], [1, 2, 3, 4, 5])");
+    assert_eq!(
+        names(&logic),
+        ["Salt and pepper", "not sold", "Now or never", "and", "and"]
+    );
+    let shares = plot("pie([Bread and butter, One], [3, 1])");
+    let share = shares.pieces[0].name.as_ref().map(words);
+    assert!(
+        share.is_some_and(|name| name.starts_with("Bread and butter")),
+        "{shares:?}"
+    );
+
     let pie = plot("pie([Rent, Food], [3, 1])");
     assert_eq!(kinds(&pie), [(Kind::Slices, 0), (Kind::Slices, 1)]);
     assert_eq!(pie.pieces[1].stretches, [[(0.75, 0.25)]]);
@@ -178,6 +192,7 @@ fn a_chart_is_written_as_it_was_typed() {
         "scatter(Load, Stretch, fit = linear)",
         "scatter(Load, Stretch, fit = poly(3))",
         "bars([Red, Green], [3, 5])",
+        "bars(['Salt and pepper', Green], [3, 5])",
         "plot(x^2, points(Load, Stretch), x = 0..5)",
         "boxplot(Times, Load)",
         "linfit(Load, Stretch)(500 N)",

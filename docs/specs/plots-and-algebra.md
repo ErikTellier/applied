@@ -596,7 +596,8 @@ Faults found by an earlier build of this step, that this one still had:
 - **Alone or together.** `points`, `line`, `scatter`, `histogram` are plots by themselves and pieces of one:
   `plot(x^2, points(Load, Stretch))`. `bars`, `boxplot` and `pie` stand alone: in a `plot` they are refused in words.
 - **Names.** The words of a first list written out are labels, whatever lines have these names: `bars([Red, Green],
-[3, 5])`. Values given one by one take the names of their lines, a list alone is numbered from 1. An axis is titled by
+[3, 5])`. "and", "or" and "not" are words there too, `bars([Salt and pepper, Sugar], [3, 5])`; the formula written
+  back puts such a label between quotes. Values given one by one take the names of their lines, a list alone is numbered from 1. An axis is titled by
   the line it draws.
 - **Choices made for the person.** A histogram has about as many bins as Sturges' rule says, on round numbers of the
   unit shown, the last one closed; `histogram(Times, 12)` has twelve exactly. A box plot is Tukey's: whiskers to the last
