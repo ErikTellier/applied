@@ -311,3 +311,62 @@ fn an_agent_writes_lists_and_functions_and_calculates_on_them() {
         );
     });
 }
+
+#[test]
+fn a_line_an_agent_renames_keeps_its_section() {
+    let board = TempBoard::new();
+
+    serve(&board, async |app| {
+        let mode = send_json(&app, "PUT", "/v1/agents", &json!({ "mode": "write" })).await;
+        assert!(mode.status.is_success(), "{:?}", mode.json());
+        let page = ok(
+            &app,
+            "create_page",
+            json!({ "title": "Colours", "kind": "variables" }),
+        )
+        .await["page"]
+            .clone();
+        let page = page.get("id").cloned().unwrap_or(page);
+
+        for variable in [
+            json!({ "name": "Brand/Main", "value": "#FF6B3D" }),
+            json!({ "name": "Brand/Main", "rename": "Primary" }),
+        ] {
+            ok(
+                &app,
+                "set_variables",
+                json!({ "page": page, "variables": [variable] }),
+            )
+            .await;
+        }
+
+        // Then the person renames the section on the page
+        let connection = board.connect();
+        let named = || -> String {
+            connection
+                .query_row(
+                    "SELECT name FROM variable WHERE home = ?1",
+                    [page.as_i64()],
+                    |row| row.get(0),
+                )
+                .expect("a name")
+        };
+        assert_eq!(named(), "Brand/Primary");
+        let section: i64 = connection
+            .query_row(
+                "SELECT id FROM variable_section WHERE title = 'Brand'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("a section");
+        let renamed = send_json(
+            &app,
+            "POST",
+            "/v1/variables",
+            &json!({ "sections": [{ "id": section, "title": "House" }] }),
+        )
+        .await;
+        assert_eq!(renamed.status, StatusCode::OK, "{:?}", renamed.json());
+        assert_eq!(named(), "House/Primary");
+    });
+}

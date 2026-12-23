@@ -801,3 +801,121 @@ fn a_page_that_names_its_lines_is_sent_those_that_differ() {
         );
     });
 }
+
+// The whole names of a page's lines, as they are saved, with the title of the section that holds each
+fn saved(board: &TempBoard, page: i64) -> Vec<(String, String)> {
+    board
+        .connect()
+        .prepare(
+            "SELECT variable.name, variable_section.title FROM variable
+             JOIN variable_section ON variable_section.id = variable.section
+             WHERE home = ?1 ORDER BY variable.id",
+        )
+        .and_then(|mut found| {
+            found
+                .query_map([page], |row| Ok((row.get(0)?, row.get(1)?)))?
+                .collect()
+        })
+        .expect("the lines")
+}
+
+fn pairs(expected: &[(&str, &str)]) -> Vec<(String, String)> {
+    expected
+        .iter()
+        .map(|(name, title)| ((*name).to_owned(), (*title).to_owned()))
+        .collect()
+}
+
+#[test]
+fn a_line_renamed_by_its_name_alone_keeps_its_section() {
+    let board = TempBoard::new();
+
+    serve(&board, async |app| {
+        let page = variables_page(&app, "Brand").await;
+        let made = set(
+            &app,
+            json!({ "variables": [
+                { "home": page, "name": "Print/Main", "input": "1 mm" },
+                { "home": page, "name": "Screen/Main", "input": "2 mm" },
+                { "home": page, "name": "Loose", "input": "3 mm" },
+            ] }),
+        )
+        .await;
+        let ids = made["created"].clone();
+
+        // The same name in two sections, as it may be; a name with its section's goes there
+        for (id, name) in [(0, "Edge"), (1, "Edge"), (2, "Screen/Thin")] {
+            set(
+                &app,
+                json!({ "variables": [{ "id": ids[id], "name": name }] }),
+            )
+            .await;
+        }
+
+        assert_eq!(
+            saved(&board, page),
+            pairs(&[
+                ("Print/Edge", "Print"),
+                ("Screen/Edge", "Screen"),
+                ("Screen/Thin", "Screen"),
+            ])
+        );
+
+        // The section is renamed, and a formula finds the line by it
+        let print = board
+            .connect()
+            .query_row(
+                "SELECT id FROM variable_section WHERE title = 'Print'",
+                [],
+                |row| row.get::<_, i64>(0),
+            )
+            .expect("the section");
+        let answer = set(
+            &app,
+            json!({
+                "sections": [{ "id": print, "title": "Paper" }],
+                "variables": [{ "home": page, "name": "Sum", "input": "= Paper.Edge + Screen.Edge" }],
+            }),
+        )
+        .await;
+        assert_eq!(line(&answer, "Sum")["result"]["text"], json!("3 mm"));
+    });
+}
+
+#[test]
+fn a_line_takes_no_name_with_a_slash() {
+    let board = TempBoard::new();
+
+    serve(&board, async |app| {
+        let page = variables_page(&app, "Pump").await;
+        let made = set(
+            &app,
+            json!({ "variables": [{ "home": page, "name": "Flow/Rate", "input": "1 mm" }] }),
+        )
+        .await;
+        let id = made["created"][0].clone();
+
+        // As the cell of its name sends it: what is before the "/" would be lost with the section's next name
+        let answer = send_json(
+            &app,
+            "POST",
+            "/v1/variables",
+            &json!({ "variables": [{ "id": id, "line": "in/out" }] }),
+        )
+        .await;
+        assert_eq!(
+            answer.status,
+            StatusCode::BAD_REQUEST,
+            "{:?}",
+            answer.json()
+        );
+        assert!(
+            answer.json()["message"]
+                .as_str()
+                .is_some_and(|message| message.contains("without \"/\"")),
+            "{:?}",
+            answer.json()
+        );
+        assert_eq!(saved(&board, page), pairs(&[("Flow/Rate", "Flow")]));
+    });
+}
