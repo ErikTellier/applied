@@ -791,3 +791,5 @@ Items 18 and 20, and Sort of item 37. The 3D is not in this piece.
 - **Solve always answers** (item 37). An equation with a sign that has no value stayed only written once solved, and showed
   nothing: Solve now asks for its result, so it is solved or says why not, "vec is not a function". It is no longer offered
   under `product(k; k = 1..5)`, whose only equality is a range. The board has its keys back after it, which it had not.
+- **A pie is seen as it is typed,** its slices and any bars filled, where the preview drew their outline alone: nothing, for
+  a pie. Its names leave room for the shares after them, which were cut in a narrow block.

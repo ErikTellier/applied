@@ -249,6 +249,23 @@ describe('what is drawn of lists', () => {
     expect(marksOf(pie, 300, 200).map(({ text }) => text)).toEqual(['Rent: 75 %', 'Food: 25 %']);
   });
 
+  it('leaves room for the shares too, in a narrow block', () => {
+    const pie = stats({
+      curves: [[Float32Array.of(0, 0.5)], [Float32Array.of(0.5, 0.5)]],
+      names: ['Red ones', 'Blue ones'],
+      shapes: [
+        { kind: 'slices', color: 0 },
+        { kind: 'slices', color: 1 },
+      ],
+    });
+
+    for (const { text, x, anchor } of marksOf(pie, 260, 220)) {
+      const wide = text.length * 6;
+      expect(x - anchor * wide).toBeGreaterThan(0);
+      expect(x + (1 - anchor) * wide).toBeLessThan(260);
+    }
+  });
+
   it('says a slice too thin for a percent', () => {
     const thin = stats({
       curves: [[Float32Array.of(0, 0.999)], [Float32Array.of(0.999, 0.001)]],

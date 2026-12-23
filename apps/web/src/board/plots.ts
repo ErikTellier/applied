@@ -278,10 +278,28 @@ const zeroIn = ([from, to]: readonly [number, number]): number =>
 // Named places are no numbers: the axis beside them is at the left
 const uprightAt = (plot: Plot): number => (plot.labels?.length ? 0 : zeroIn(plot.x));
 
+// A text whose end is left out behind an ellipsis when it is wider than its room
+function shortened(text: string, room: number): string {
+  const most = Math.max(Math.floor(room / widthOf('n')), 1);
+  return text.length <= most ? text : `${text.slice(0, most - 1).trimEnd()}…`;
+}
+
+// A slice as it is written: its name and its share
+const sliceText = (name: string, share: number): string => {
+  const percent = share < 0.005 ? '< 1 %' : `${String(Math.round(share * 100))} %`;
+  return name === '' ? percent : `${name}: ${percent}`;
+};
+
+const sliceOf = (plot: Plot, curve: number): readonly [start: number, share: number] => {
+  const [start = 0, share = 0] = plot.curves[curve]?.[0] ?? [];
+  return [start, share];
+};
+
 // A pie's disc, with room for its names around
 function discOf(plot: Plot, width: number, height: number): { x: number; y: number; r: number } {
   const named = Math.min(width, height * 1.4) >= LEAST_NUMBERED;
-  const longest = Math.max(...plot.names.map(widthOf), 0) + SLICE_GAP + 4;
+  const texts = plot.names.map((name, curve) => sliceText(name, sliceOf(plot, curve)[1]));
+  const longest = Math.max(...texts.map((text) => widthOf(text)), 0) + SLICE_GAP + 4;
   const whole = Math.min(width, height) / 2 - 6;
   const r = named ? Math.min(height / 2 - NUMBER_SIZE - SLICE_GAP - 2, width / 2 - longest) : whole;
   return { x: width / 2, y: height / 2, r: Math.max(r, whole * 0.45) };
@@ -293,15 +311,16 @@ function sliceNames(plot: Plot, width: number, height: number): PlotMark[] {
   const marks: PlotMark[] = [];
 
   plot.names.forEach((name, curve) => {
-    const [start = 0, share = 0] = plot.curves[curve]?.[0] ?? [];
+    const [start, share] = sliceOf(plot, curve);
     const turn = (start + share / 2) * 2 * Math.PI;
     const [across, down] = [Math.sin(turn), -Math.cos(turn)];
-    const percent = share < 0.005 ? '< 1 %' : `${String(Math.round(share * 100))} %`;
     const anchor = across > 0.2 ? 0 : across < -0.2 ? 1 : 0.5;
-    const text = name === '' ? percent : `${name}: ${percent}`;
+    const left = x + across * (r + SLICE_GAP);
+    const room = anchor === 0.5 ? width : anchor === 0 ? width - left : left;
     const mark = {
-      text,
-      x: x + across * (r + SLICE_GAP),
+      // In a narrow block a long name is cut, and its share is kept
+      text: sliceText(shortened(name, room - 4 - widthOf(sliceText(' ', share))), share),
+      x: left,
       y: y + down * (r + SLICE_GAP + (anchor === 0.5 ? NUMBER_SIZE / 2 : 0)),
       anchor,
     };

@@ -1,6 +1,6 @@
 // What a person does right after a formula (docs/specs/plots-and-algebra.md, items 14 and 37): a double click on a plot
 // just made goes inside it however late the server's answer is, and the box a next step
-// makes is seen whole, and Solve answers for an equation made only written, or says why not. Each test has a page of its own, deleted after it.
+// makes is seen whole, and Solve answers for an equation made only written, or says why not. A chart is seen filled as it is typed. Each test has a page of its own, deleted after it.
 import type { Page } from '@playwright/test';
 import { expect, test } from '../support/test.js';
 import { E2E } from '../servers.js';
@@ -169,4 +169,18 @@ test('Solve answers for an equation made only written, or says why not', async (
   await make(page, 'vec(q) = -K grad(h)', { left: 700, top: 120, width: 320, height: 90 });
   await solve.click();
   await expect(inspector.getByText('vec is not a function')).toBeVisible();
+});
+
+test('a chart is seen as it is typed, its slices filled', async ({ page }) => {
+  await page.keyboard.press('r');
+  const board = await boardFrame(page);
+  await page.mouse.move(board.x + 200, board.y + 120);
+  await page.mouse.down();
+  await page.mouse.move(board.x + 500, board.y + 340, { steps: 4 });
+  await page.mouse.up();
+  await page.keyboard.type("=pie(['Red ones'; 'Blue ones']; [3; 5])");
+  const slice = page.locator('.plot-preview path[stroke="none"]').first();
+  await expect(slice).toBeVisible();
+  expect(await slice.evaluate((path) => getComputedStyle(path).fill)).not.toBe('none');
+  await page.keyboard.press('Escape');
 });
