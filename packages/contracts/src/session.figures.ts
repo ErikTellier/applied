@@ -256,8 +256,13 @@ export const recorderTime = (recording: Recording): number =>
     .filter((span) => span.name === 'long task' && holderOf(span) === RECORDER)
     .reduce((sum, span) => sum + span.duration, 0);
 
-// The first row of the frames that ends after a time
-function firstAfter(at: Float64Array, time: number): number {
+/**
+ * firstAfter
+ *
+ * Args:    at: times in order; time
+ * Returns: the place of the first one after it: a session's frames are too many to be gone through for each action
+ */
+export function firstAfter(at: Float64Array, time: number): number {
   let low = 0;
   let high = at.length;
 
@@ -406,6 +411,34 @@ export function causeWords({ total, parts }: Cause): string {
 const nameOfAction = (span: Span): string => span.name.replace(/^action /u, '');
 
 /**
+ * tasksOf
+ *
+ * Args:    spans: a recording's
+ * Returns: a function that gives the long tasks that ran in a stretch of time (ms since the epoch), for `explain`,
+ *          without going through all those of the session. The browser runs one at a time.
+ */
+export function tasksOf(spans: Span[]): (from: number, to: number) => Span[] {
+  const tasks = spans.filter((span) => span.name === 'long task');
+  const ends = Float64Array.from(tasks, (span) => span.start + span.duration);
+
+  return (from, to) => {
+    const inside: Span[] = [];
+
+    for (let i = firstAfter(ends, from); i < tasks.length; i++) {
+      const task = tasks[i];
+
+      if (!task || task.start >= to) {
+        break;
+      }
+
+      inside.push(task);
+    }
+
+    return inside;
+  };
+}
+
+/**
  * slowFrames
  *
  * Args:    recording
@@ -414,8 +447,17 @@ const nameOfAction = (span: Span): string => span.name.replace(/^action /u, '');
 export function slowFrames(recording: Recording): SlowFrame[] {
   const { frames, spans } = recording;
   const limit = lateAfter(recording);
-  const tasks = spans.filter((span) => span.name === 'long task');
+  const tasks = tasksOf(spans);
   const doing = felt(recording);
+  const begun = Float64Array.from(doing, (span) => span.start);
+  const until = doing.map(
+    (span) => span.start + Math.max(span.duration, waitOf(span)) + AFTER_ACTION_MS,
+  );
+  // The latest end of each and of all those before it: under it, none of them still ran
+  const reached = Float64Array.from(until);
+  reached.forEach((end, i) => {
+    reached[i] = Math.max(end, reached[i - 1] ?? end);
+  });
   const slow: SlowFrame[] = [];
 
   for (let i = 0; i < frames.count; i++) {
@@ -425,17 +467,19 @@ export function slowFrames(recording: Recording): SlowFrame[] {
       const at = Number(frames.at[i]);
       const start = at - interval;
       // The last begun of what still ran, or had just ended
-      const action = doing.findLast(
-        (span) =>
-          span.start < at &&
-          span.start + Math.max(span.duration, waitOf(span)) + AFTER_ACTION_MS > start,
-      );
+      let last = firstAfter(begun, at) - 1;
+
+      while (last >= 0 && Number(until[last]) <= start && Number(reached[last]) > start) {
+        last--;
+      }
+
+      const action = Number(until[last]) > start ? doing[last] : undefined;
 
       slow.push({
         at,
         interval,
         action: action && nameOfAction(action),
-        cause: explain(recording, start, at, tasks),
+        cause: explain(recording, start, at, tasks(start, at)),
       });
     }
   }

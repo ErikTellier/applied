@@ -36,9 +36,9 @@ const ASSUMED_NOISE = 0.1;
 const LEAST_NOISE = 0.01;
 
 // Added before a ratio is taken, so that 0.01 ms against 0.02, or 1 late frame against 3, is no doubling
-const SOFTENED = { time: 0.2, count: 5, lost: 50 } as const;
+const SOFTENED = { time: 0.2, count: 5, lost: 50, size: 2 ** 20 } as const;
 
-/** What a compared figure is: a time (ms), how many times, the time lost in a play (ms). */
+/** What a compared figure is: a time (ms), how many times, the time lost in a play (ms), a size (bytes). */
 export type ChangeKind = keyof typeof SOFTENED;
 
 /**
@@ -88,6 +88,11 @@ const machineOf = ([play]: Recording[], part: string): string => {
 
 const stepsOf = (plays: Recording[]): number => median(plays.map((play) => felt(play).length));
 
+const MEMORIES: Partial<Record<string, string>> = {
+  'applied.page.memory': "the page's memory, at its highest",
+  'applied.server.memory': "the server's memory, at its highest",
+};
+
 interface Figure {
   name: string;
   kind: ChangeKind;
@@ -127,6 +132,20 @@ function figuresOf(recording: Recording): Map<string, Figure> {
   add('frames late', 'late frames', 'count', session.late);
   add('frames p95', "a frame's interval, 95th percentile", 'time', session.p95);
 
+  for (const { name, values } of recording.series) {
+    const said = MEMORIES[name];
+
+    if (said !== undefined && values.length > 0) {
+      // A page's memory grows and is emptied at the browser's will: its highest is what the PC must have
+      add(
+        `size ${name}`,
+        said,
+        'size',
+        values.reduce((most, value) => Math.max(most, value), 0),
+      );
+    }
+  }
+
   const spans = recording.spans.map((span) => placed(span, answered));
 
   for (const { name, service, count, usual, total, unsure } of operations({
@@ -156,7 +175,7 @@ function figuresOf(recording: Recording): Map<string, Figure> {
 // Which figures one play may lack without being cut short: it lost nothing there
 type Measure = Pick<Figure, 'value' | 'unsure'>;
 const NOTHING: Measure = { value: 0, unsure: 0 };
-const missingIsNone = (kind: ChangeKind): boolean => kind !== 'time';
+const missingIsNone = (kind: ChangeKind): boolean => kind === 'count' || kind === 'lost';
 
 interface Compared {
   key: string;

@@ -117,6 +117,15 @@ describe('worstPoints', () => {
     ]);
   });
 
+  it('says every time a point was too long, the longest first', () => {
+    const [first] = pointsOf({ texts: 50 });
+    expect(first?.times).toHaveLength(10);
+    expect(first?.times[0]).toEqual({ ...first?.example, time: first?.worst });
+    expect(first?.times.map(({ time }) => time)).toEqual(
+      first?.times.map(({ time }) => time).sort((a, b) => b - a),
+    );
+  });
+
   it('counts for little what nobody asked for', () => {
     const poll = span('GET /v1/board', 0, 1100, { kind: 3 });
     const quick = span('GET /v1/links', 0, 150, { kind: 3 });

@@ -21,9 +21,11 @@ import {
   byTrace,
   explain,
   felt,
+  firstAfter,
   median,
   refreshMs,
   slowFrames,
+  tasksOf,
   waitOf,
   type Cause,
   type SlowFrame,
@@ -46,7 +48,8 @@ export type PointKind = 'wait' | 'frames' | 'behind' | 'background';
  * Fields: key (the same from a recording to another); kind; name (in words); count (how many times too long
  *         in a play); of (how many times in all); worst (its longest, ms); usual (what the same thing takes most often, too long or not, ms); lost (the time lost in a play, ms: the middle play's); least, most
  *         (that of the best and of the worst play); cause (of its longest); example (where its longest is:
- *         which recording of those given, its trace, '' for a frame, and when, ms since the epoch)
+ *         which recording of those given, its trace, '' for a frame, and when, ms since the epoch); times (every
+ *         time it was too long, in all the plays, the longest first; `at` is a frame's end, else its start)
  */
 export interface Point {
   key: string;
@@ -61,6 +64,7 @@ export interface Point {
   most: number;
   cause: Cause;
   example: { play: number; trace: string; at: number };
+  times: { play: number; trace: string; at: number; time: number }[];
 }
 
 // One time something was too long
@@ -90,11 +94,15 @@ function waitStart({ frames }: Recording, span: Span): number {
   let from = span.start;
 
   if (span.duration > wait) {
-    for (let i = 0; i < frames.count; i++) {
+    for (let i = firstAfter(frames.at, span.start); i < frames.count; i++) {
       const at = Number(frames.at[i]);
       const interval = Number(frames.interval[i]);
 
-      if (at - interval < end && at > span.start && interval > longest) {
+      if (at - interval >= end) {
+        break;
+      }
+
+      if (interval > longest) {
         longest = interval;
         from = Math.max(span.start, at - wait);
       }
@@ -107,17 +115,21 @@ function waitStart({ frames }: Recording, span: Span): number {
 function casesOf(recording: Recording): Case[] {
   const cases: Case[] = [];
   const refresh = refreshMs(recording);
-  const tasks = recording.spans.filter((span) => span.name === 'long task');
   const doing = felt(recording);
   const asked = new Set<Span>();
   const traces = byTrace(recording);
-  const slow = slowFrames(recording);
+  const tasks = tasksOf(recording.spans);
+  const slow = slowFrames(recording).sort((a, b) => a.at - b.at);
+  const slowAt = Float64Array.from(slow, ({ at }) => at);
+  const opens = new Set(
+    doing.flatMap((span) => (span.name.startsWith('open ') ? (span.parent ?? []) : [])),
+  );
   // What a late frame lost of the person's time, the recorder's part apart
   const stutter = ({ interval, cause }: SlowFrame): number =>
     Math.max(0, interval - refresh - ownOf(cause));
   const because = (span: Span, from: number, to: number) => (): Cause => {
     const spans = (traces.get(span.trace) ?? []).filter((one) => one.name !== 'long task');
-    return explain(recording, from, to, [...spans, ...tasks]);
+    return explain(recording, from, to, [...spans, ...tasks(from, to)]);
   };
 
   for (const frame of slow) {
@@ -144,15 +156,24 @@ function casesOf(recording: Recording): Case[] {
     const family = traces.get(span.trace) ?? [];
 
     // An action that opened a page is waited for once: its opening says it
-    if (family.some((one) => one.parent === span.id && doing.includes(one))) {
+    if (opens.has(span.id)) {
       continue;
     }
 
     const wait = waitOf(span);
     const end = span.start + wait;
-    const stuttered = slow
-      .filter(({ at, interval }) => at > span.start && at - interval < end)
-      .reduce((sum, frame) => sum + stutter(frame), 0);
+    let stuttered = 0;
+
+    for (let i = firstAfter(slowAt, span.start); i < slow.length; i++) {
+      const frame = slow[i];
+
+      if (!frame || frame.at - frame.interval >= end) {
+        break;
+      }
+
+      stuttered += stutter(frame);
+    }
+
     const from = waitStart(recording, span);
     const cause = because(span, from, from + wait)();
     const opened = span.attributes['applied.page_kind'];
@@ -223,7 +244,10 @@ function casesOf(recording: Recording): Case[] {
  * Returns: its points, the one that loses the most time first
  */
 export function worstPoints(plays: Recording[]): Point[] {
-  const points = new Map<string, { cases: Case[]; lost: number[]; worst: Case; play: number }>();
+  const points = new Map<
+    string,
+    { cases: (Case & { play: number })[]; lost: number[]; worst: Case; play: number }
+  >();
 
   plays.forEach((recording, play) => {
     for (const one of casesOf(recording)) {
@@ -233,7 +257,7 @@ export function worstPoints(plays: Recording[]): Point[] {
         worst: one,
         play,
       };
-      point.cases.push(one);
+      point.cases.push({ ...one, play });
       point.lost[play] = Number(point.lost[play]) + Math.max(0, one.lost);
 
       // The one that lost the most, not the longest: one the recorder made long is no example
@@ -267,6 +291,10 @@ export function worstPoints(plays: Recording[]): Point[] {
       most: Math.max(...lost),
       cause: worst.cause(),
       example: { play, trace: worst.trace, at: worst.at },
+      times: cases
+        .filter((one) => one.lost > 0)
+        .map(({ play: which, trace, at, time }) => ({ play: which, trace, at, time }))
+        .sort((a, b) => b.time - a.time),
     }))
     .sort((a, b) => b.lost - a.lost || b.most - a.most);
 }

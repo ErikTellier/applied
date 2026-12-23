@@ -201,6 +201,45 @@ describe('reportMarkdown', () => {
   });
 });
 
+describe('a real recording', () => {
+  // The recorder's own example: a page opened, a brick drawn and moved, an undo
+  const file = (name: string): Uint8Array<ArrayBuffer> =>
+    new Uint8Array(readFileSync(new URL(`../fixtures/session/${name}`, import.meta.url)));
+  const text = (name: string): string => new TextDecoder().decode(file(name));
+  const real = readRecording({
+    session: text('session.json'),
+    traces: text('traces.jsonl'),
+    metrics: text('metrics.jsonl'),
+    frames: file('frames.bin'),
+  });
+
+  it('is read whole, and told', () => {
+    expect(real.cut).toEqual({ session: false, lines: 0, blocks: 0 });
+    expect(
+      real.frames.interval.every((interval, i) => Number(real.frames.work[i]) <= interval),
+    ).toBe(true);
+    const said = reportMarkdown(reportOf([real]), { command });
+    expect(said).toContain('the journey "fixture"');
+    expect(said).toContain('late frames during "open board"');
+    expect(said.split('\n').length).toBeLessThan(150);
+  });
+
+  it('leads from each of its steps to the code', () => {
+    const own = /^(action .*|frame late|long task|receive)$/u;
+    const names = new Set(real.spans.map(({ name }) => name).filter((name) => !own.test(name)));
+    expect(names.size).toBeGreaterThan(10);
+    expect([...names].filter((name) => sourceOf(name) === undefined)).toEqual([]);
+  });
+
+  it('compared with itself has not changed, its memory included', () => {
+    const { changes, changed } = reportOf([real], [real]).comparison ?? {};
+    expect(changed).toBe(false);
+    expect(changes?.filter(({ kind }) => kind === 'size').map(({ name }) => name)).toEqual(
+      expect.arrayContaining(["the server's memory, at its highest"]),
+    );
+  });
+});
+
 describe('sourceOf', () => {
   it('leads to files that exist and hold the name', () => {
     for (const [name, source] of KNOWN) {

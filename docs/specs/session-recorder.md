@@ -297,4 +297,9 @@ the three open questions.
   OTLP's JSON. `frames.bin` becomes, a point a second, `applied.frame.worst` (the longest frame and the most each part
   took), `applied.frame.time` (the same added up, whose rate says how busy the page is), `applied.frame.count` and
   `applied.frame.late`. With `--to http://localhost:4318`, the same is sent, a megabyte a request.
+- **Measured:** the journey played three times, then three times again on the same code: "nothing changed", over 156
+  figures, of which the middle one would have been told from 36 % on. So on a real board the comparison is prudent: a small
+  gain is best looked for on the operation it is about, or with the worst point's own figure. An hour at 180 Hz with 4 000
+  drags and 4 000 late frames is told in 0.6 s. The recorder's own session with 50 ms put in the texts and 250 ms in a write is told with both
+  causes.
 - **Not yet:** tried with a real OpenTelemetry Collector.

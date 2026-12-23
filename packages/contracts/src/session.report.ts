@@ -113,6 +113,20 @@ export function reportOf(plays: Recording[], against?: Recording[]): Report {
   const spans = plays.flatMap((play) => play.spans);
   const traces = plays.map(byTrace);
   const usual = usualTimes(traces);
+  // An hour has more frames than can be put in order again for each finding
+  const rows = plays.map(() => new Map<FrameColumn, number>());
+  const usualRow = (play: number, name: FrameColumn): number => {
+    const known = rows[play]?.get(name);
+
+    if (known !== undefined) {
+      return known;
+    }
+
+    const { frames } = plays[play] ?? first;
+    const middle = median(frames[name].filter((_, i) => Number(frames.work[i]) > 0));
+    rows[play]?.set(name, middle);
+    return middle;
+  };
 
   return {
     session: first.info,
@@ -122,15 +136,21 @@ export function reportOf(plays: Recording[], against?: Recording[]): Report {
       const { cause, ...rest } = point;
       const thread =
         point.kind === 'frames'
-          ? frameThread(plays, point)
+          ? frameThread(plays, point, usualRow)
           : spanThread(traces[point.example.play]?.get(point.example.trace) ?? [], usual);
       const made = [
         ...cause.parts.filter((part) => part.ms > cause.total * WORTH_LOOKING),
         ...(point.kind === 'frames' ? [] : [...thread].sort((a, b) => b.took - a.took)),
       ];
-      const sources = made.flatMap((part) =>
-        'made' in part ? (sourceOf(part.made ?? '') ?? []) : (part.source ?? []),
-      );
+      // A request that is a point is itself where to look first, before what it called
+      const own = sourceOf(point.key.replace(/^(behind|background) /u, '')) ?? [];
+      const sources = [own]
+        .flat()
+        .concat(
+          made.flatMap((part) =>
+            'made' in part ? (sourceOf(part.made ?? '') ?? []) : (part.source ?? []),
+          ),
+        );
 
       return {
         ...rest,
@@ -195,7 +215,13 @@ function spanThread(spans: Span[], usual: Map<string, number>): ThreadLine[] {
 }
 
 // A late frame has no thread: its columns, beside those of the frames that drew something
-function frameThread(plays: Recording[], { example }: Point): ThreadLine[] {
+type FrameColumn = 'interval' | 'work' | (typeof FRAME_PARTS)[number];
+
+function frameThread(
+  plays: Recording[],
+  { example }: Point,
+  usualRow: (play: number, name: FrameColumn) => number,
+): ThreadLine[] {
   return plays.slice(example.play, example.play + 1).flatMap(({ frames }) => {
     const row = frames.at.indexOf(example.at);
 
@@ -205,7 +231,7 @@ function frameThread(plays: Recording[], { example }: Point): ThreadLine[] {
       after: 0,
       depth: name === 'interval' ? 0 : name === 'work' ? 1 : 2,
       took: Number(frames[name][row]),
-      usual: median(frames[name].filter((_, i) => Number(frames.work[i]) > 0)),
+      usual: usualRow(example.play, name),
       source: sourceOf(name),
     }));
   });
@@ -405,8 +431,15 @@ function head({ session, recordings, figures }: Report): string[] {
 }
 
 const VERDICTS = { better: 'better', worse: 'WORSE', new: 'new', gone: 'gone', same: 'noise' };
+const inMs = (value: number): string => `${ms(value)} ms`;
+const AMOUNTS: Record<Change['kind'], (value: number) => string> = {
+  time: inMs,
+  lost: inMs,
+  count: (value) => value.toFixed(0),
+  size: (value) => `${(value / 2 ** 20).toFixed(0)} MB`,
+};
 const amount = (value: number | undefined, kind: Change['kind']): string =>
-  value === undefined ? '-' : kind === 'count' ? value.toFixed(0) : `${ms(value)} ms`;
+  value === undefined ? '-' : AMOUNTS[kind](value);
 const percent = (share: number): string =>
   Number.isFinite(share) ? `${share > 0 ? '+' : ''}${(share * 100).toFixed(0)} %` : 'from none';
 
