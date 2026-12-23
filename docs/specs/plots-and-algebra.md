@@ -524,7 +524,7 @@ Faults found by an earlier build of this step, that this one still had:
 ### Step 3, second piece: names, titles and marks
 
 - **Each curve bears what was typed of it** (item 9), "sin(x)" or a line's title, after a dash of its colour: the words
-  stay in ink, not set as a formula, with whole powers raised and "3 * x" as "3x". Past 28 letters they are cut.
+  stay in ink, not set as a formula, with whole powers raised and "3 * x" as "3x". A long one is laid on three lines at most, then cut to the room.
 - **A function drawn alone is its axis's title,** "F (N)" (item 11), and has no name beside it. The other axis is
   titled by its letter, except an "x" without a unit.
 - **`plot(f, g, roots, extrema, intersections)`** (item 12): these three words are the plot's own, whatever lines the page
@@ -792,3 +792,25 @@ Items 18 and 20, and Sort of item 37. The 3D is not in this piece.
 - **Checked against the engine before this step** on 12 000 formulas made at random without `i`: every number, test, list
   and solution is the same. The eight answers written otherwise had the root or the logarithm of a negative number left
   in them (`ln(-74)` is now `ln(74) + iπ`).
+
+### Awkward points a person met, corrected (2026-12-23)
+
+- **A plot just made, double clicked before the server answers,** is entered once it is answered (item 14), where its formula
+  opened again. Escape, a press elsewhere or another object selected meanwhile forgets it. The same holds while the code
+  that draws it is fetched.
+- **The box a next step makes is seen whole** (item 37). A drawing has its 320 × 220 from the start: its place, its arrow and
+  the view are chosen for that size, where the view was moved for the small box it was until the answer. The view moves by
+  what is missing and keeps its zoom; again after the answer when the result made the box larger, unless the person moved
+  the view meanwhile.
+- **Solve always answers** (item 37). An equation with a sign that has no value stayed only written once solved, and showed
+  nothing: Solve now asks for its result, so it is solved or says why not, "vec is not a function". It is no longer offered
+  under `product(k; k = 1..5)`, whose only equality is a range. The board has its keys back after it, which it had not.
+- **A pie is seen as it is typed,** its slices and any bars filled, where the preview drew their outline alone: nothing, for
+  a pie. Its names leave room for the shares after them, which were cut in a narrow block.
+- **Long names of curves are read whole** where the block has room: up to 120 letters, 240 for all the curves together, on
+  three lines at most, then cut by an ellipsis. They were cut at 28 letters, and one wider than its block, as the equation of
+  a fit of the fourth degree, was not written at all. Titles of axes and names of bars stay at 28.
+- **Bars of whole numbers bear their names** when there are several, or a curve with them: `plot(pdf(binomial(20; 0.3));
+pdf(poisson(6)))`, each over its tallest bar. Alone, they have theirs on their axis as before.
+- **Left as they are:** a round plot fills a block up to twice as wide as tall (step 5), its curve and hatching stopping
+  beyond; a product with its bounds and words between double quotes are only written (formulas-for-people.md, item 33).

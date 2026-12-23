@@ -24,8 +24,10 @@ export default defineConfig({
     // show here first. The tests that set a global restore it.
     isolate: false,
     // A busy PC is the normal condition: a panel's test takes 1 s alone, and went past the 5 s
-    // given by default while the rest was built beside it
+    // given by default while the rest was built beside it. So did the plots' code, asked for before
+    // theirs: 1 s alone, past the 10 s given
     testTimeout: 20_000,
+    hookTimeout: 30_000,
     include: ['test/**/*.spec.{ts,tsx}'],
     coverage: {
       provider: 'v8',

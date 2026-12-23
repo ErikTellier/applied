@@ -39,11 +39,15 @@ use crate::notebook::{
     Outcome, create_page, create_section, delete_page, delete_section, update_page, update_section,
     write_order,
 };
+use crate::readers::Readers;
+use crate::session_routes::{record, session_routes};
+use crate::sessions::{LIMITS, Sessions};
 use crate::store::{
-    Asset, AssetCache, KnownBoard, MAX_GROUP_BLOCK, ensure_board, read_board_since, reserve_groups,
+    Asset, AssetCache, KnownBoard, MAX_GROUP_BLOCK, ensure_board, read_board_with, reserve_groups,
     write_title,
 };
 use crate::thumbs::paint_sharp;
+use crate::trace::{reading, spawn_working, writing};
 use crate::variable_routes::CountedColours;
 use applied_contracts::brick::hex_of;
 
@@ -59,7 +63,8 @@ const IMMUTABLE: &str = "public, max-age=31536000, immutable";
 /// and what is kept in memory between requests.
 pub struct App {
     pub writer: Arc<Mutex<Connection>>,
-    pub(crate) reader: Mutex<Connection>,
+    /// The connections the routes read through, several at once.
+    pub reader: Readers,
     described: Mutex<Option<KnownBoard>>,
     // The project's lines calculated, and what they were calculated from (`App::engine`)
     lines: Mutex<Option<KeptLines>>,
@@ -85,13 +90,15 @@ pub struct App {
     pub path: std::path::PathBuf,
     /// The versions open to be looked at.
     pub versions: crate::versions::Opened,
+    /// The recordings of what the page and the server do (docs/specs/session-recorder.md).
+    pub sessions: Arc<Sessions>,
 }
 
 // The project's lines calculated
 struct KeptLines {
-    // The file's version they were last known to be right at, as the reader counts them; none for lines a
-    // write just calculated
-    version: Option<i64>,
+    // The file's versions they are known to be right at, each as one of the readers counts them (its address:
+    // two connections count apart); none for lines a write just calculated
+    versions: Vec<(usize, i64)>,
     digest: u64,
     engine: Arc<crate::lines::Engine>,
 }
@@ -105,10 +112,16 @@ type SharpThumb = ((i64, i64), Arc<Vec<u8>>);
 // The sharp thumbnails kept painted: a few portals zoomed into at once, several pages
 const SHARP_KEPT: usize = 8;
 
+impl Drop for App {
+    fn drop(&mut self) {
+        self.sessions.close();
+    }
+}
+
 impl App {
     /// engine
     ///
-    /// Args:    connection: the reader, which writes nothing
+    /// Args:    connection: one of the readers, which write nothing
     /// Returns: the project's lines calculated, calculated again only when what they are read from changed
     /// Purpose: a slider dragged asks for a trial at each frame; a trial just after a save, or while the
     ///          board is written by others, waits for no calculation either
@@ -119,28 +132,30 @@ impl App {
         // Changed by every write of another connection; read first, so that a write while the lines
         // are read makes them read again
         let version: i64 = connection.query_row("PRAGMA data_version", [], |row| row.get(0))?;
+        let at = (std::ptr::from_ref(connection) as usize, version);
         let mut known = lock(&self.lines)?;
 
         if let Some(kept) = known.as_ref()
-            && kept.version == Some(version)
+            && kept.versions.contains(&at)
         {
             return Ok(kept.engine.clone());
         }
 
-        // One state of the file for both: the digest and the lines
-        let reading = connection.unchecked_transaction()?;
+        // One state of the file for both, the digest and the lines: the transaction it is in, or its own
+        let reading = crate::db::nested(connection)?;
         let digest = crate::lines::digest(&reading)?;
 
         if let Some(kept) = known.as_mut()
             && kept.digest == digest
         {
-            kept.version = Some(version);
+            kept.versions.retain(|(reader, _)| *reader != at.0);
+            kept.versions.push(at);
             return Ok(kept.engine.clone());
         }
 
         let engine = Arc::new(crate::lines::Engine::load(&reading)?);
         *known = Some(KeptLines {
-            version: Some(version),
+            versions: vec![at],
             digest,
             engine: engine.clone(),
         });
@@ -150,7 +165,8 @@ impl App {
 
     /// keep_lines
     ///
-    /// Args:    digest: crate::lines::digest at the end of a write; engine: the lines calculated there
+    /// Args:    digest: crate::lines::digest at the end of a write; engine: the lines calculated there, with what was
+    ///          said of them, their plots among it (`Engine::result`)
     /// Returns: once they are kept, for the next trial; right or not, its digest says it
     pub(crate) fn keep_lines(
         &self,
@@ -158,7 +174,7 @@ impl App {
         engine: crate::lines::Engine,
     ) -> Result<(), DbError> {
         *lock(&self.lines)? = Some(KeptLines {
-            version: None,
+            versions: Vec::new(),
             digest,
             engine: Arc::new(engine),
         });
@@ -218,8 +234,17 @@ impl App {
 
             transaction.commit()?;
         }
+        crate::db::leave_log(&writer)?;
         let writer = Arc::new(Mutex::new(writer));
-        let baker = Baker::start(open(path)?, writer.clone());
+        let sessions = Sessions::new(
+            desktop
+                .as_ref()
+                .and_then(|desktop| desktop.sessions())
+                .unwrap_or_else(|| path.with_file_name("sessions")),
+            desktop.is_some(),
+            LIMITS,
+        );
+        let baker = Baker::start(open(path)?, writer.clone(), sessions.clone());
         let agents = Agents::new(
             desktop
                 .as_ref()
@@ -230,7 +255,7 @@ impl App {
 
         Ok(Arc::new(App {
             writer,
-            reader: Mutex::new(open(path)?),
+            reader: Readers::open(path)?,
             described: Mutex::new(None),
             lines: Mutex::new(None),
             listed: Mutex::default(),
@@ -244,6 +269,7 @@ impl App {
             agents,
             path: path.to_path_buf(),
             versions: crate::versions::Opened::default(),
+            sessions,
         }))
     }
 
@@ -295,7 +321,7 @@ impl App {
 /// Args:    app: the server's state
 /// Returns: the API's routes, under /v1/board
 pub fn router(app: Arc<App>) -> Router {
-    api_routes()
+    timed_routes(&app)
         .fallback(not_found)
         // A route's path asked with another method is no route at all, as Express answered it
         // (404 "Cannot DELETE /v1/board"), not axum's 405
@@ -304,11 +330,18 @@ pub fn router(app: Arc<App>) -> Router {
         .with_state(app)
 }
 
-/// api_routes
+/// timed_routes
 ///
-/// Returns: the API's routes alone, under /v1 (anything else under /v1 answered 404 as Express
-/// did), for `router` and for the site that serves the front too (site.rs)
-pub fn api_routes() -> Router<Arc<App>> {
+/// Args:    app: the server's state
+/// Returns: `api_routes`, each request timed while a session is recorded
+///          (docs/specs/session-recorder.md)
+pub fn timed_routes(app: &Arc<App>) -> Router<Arc<App>> {
+    api_routes().layer(axum::middleware::from_fn_with_state(app.clone(), record))
+}
+
+// The API's routes alone, under /v1 (anything else under /v1 answered 404 as Express did), for `router` and
+// for the site that serves the front too (site.rs)
+fn api_routes() -> Router<Arc<App>> {
     Router::new()
         .route("/v1/board", get(describe))
         .route("/v1/board/title", put(title))
@@ -386,6 +419,8 @@ pub fn api_routes() -> Router<Arc<App>> {
         .merge(crate::variable_routes::routes())
         // Play's links and starts (docs/specs/variables-and-prefabs.md, step 5)
         .merge(crate::play::play_routes())
+        // The recordings of a session (docs/specs/session-recorder.md)
+        .merge(session_routes())
         // The project's versions (docs/specs/variables-and-prefabs.md, step 6), and one of them
         // read on an address of its own
         .route("/v1/versions", get(versions_list).post(version_save))
@@ -449,7 +484,7 @@ fn versions_error(error: DbError) -> HttpError {
 
 // Versions' work on a blocking thread, its answer as JSON
 async fn versions_work(work: impl FnOnce() -> Result<Value, DbError> + Send + 'static) -> Answer {
-    let value = tokio::task::spawn_blocking(work)
+    let value = spawn_working(work)
         .await
         .map_err(|error| HttpError::from(DbError::from(error.to_string())))?
         .map_err(versions_error)?;
@@ -462,7 +497,7 @@ async fn versions_work(work: impl FnOnce() -> Result<Value, DbError> + Send + 's
 
 // The project's versions, the latest first
 async fn versions_list(State(app): State<Arc<App>>) -> Answer {
-    versions_work(move || crate::versions::list(&*lock(&app.reader)?)).await
+    versions_work(move || crate::versions::list(&*reading(&app.reader)?)).await
 }
 
 // A version saved, `{ "name": … }`: the copy made in the background, answered once it is listed
@@ -499,7 +534,7 @@ async fn version_view(
 
     let id = integer(&id)?;
     let worker = app.clone();
-    let router = tokio::task::spawn_blocking(move || worker.versions.view(&worker, id))
+    let router = spawn_working(move || worker.versions.view(&worker, id))
         .await
         .map_err(|error| HttpError::from(DbError::from(error.to_string())))?
         .map_err(versions_error)?;
@@ -570,7 +605,7 @@ pub(crate) type Answer = Result<Response, HttpError>;
 pub(crate) async fn blocking<T: Send + 'static>(
     work: impl FnOnce() -> Result<T, DbError> + Send + 'static,
 ) -> Result<T, HttpError> {
-    match tokio::task::spawn_blocking(work).await {
+    match spawn_working(work).await {
         Ok(result) => result.map_err(HttpError::from),
         Err(error) => Err(HttpError::from(DbError::from(error.to_string()))),
     }
@@ -624,7 +659,11 @@ async fn describe(State(app): State<Arc<App>>, headers: HeaderMap) -> Answer {
     let worker = app.clone();
     let described = blocking(move || {
         let known = lock(&worker.described)?.clone();
-        let read = read_board_since(&mut *lock(&worker.reader)?, known.as_ref())?;
+        let mut reader = reading(&worker.reader)?;
+        let read = read_board_with(&mut reader, known.as_ref(), |snapshot| {
+            crate::variables::lines_json_with(snapshot, &*worker.engine(snapshot)?)
+        })?;
+        drop(reader);
         lock(&worker.described)?.clone_from(&read);
         Ok(read)
     })
@@ -686,8 +725,8 @@ async fn change(
     // check ids. A batch in the theme's colours does not take the writer for it
     if names_colours(&body) {
         let writer = app.writer.clone();
-        let resolved = tokio::task::spawn_blocking(move || -> Result<_, DbError> {
-            resolve_colours(&mut *lock(&writer)?, &mut body)?;
+        let resolved = spawn_working(move || -> Result<_, DbError> {
+            resolve_colours(&mut *writing(&writer)?, &mut body)?;
             Ok(body)
         })
         .await
@@ -714,8 +753,8 @@ async fn change(
                 .collect()
         })
         .unwrap_or_default();
-    let saved = tokio::task::spawn_blocking(move || -> Result<_, DbError> {
-        let mut connection = lock(&writer)?;
+    let saved = spawn_working(move || -> Result<_, DbError> {
+        let mut connection = writing(&writer)?;
         let saved = save_changes_with(&mut connection, version, &changes, &parts)?;
 
         if !updated.is_empty() {
@@ -757,10 +796,9 @@ async fn colour(State(app): State<Arc<App>>, body: Bytes) -> Answer {
         return Err(HttpError::new(400, "rgba: not a colour"));
     };
     let writer = app.writer.clone();
-    let registered =
-        tokio::task::spawn_blocking(move || register_colour(&mut *lock(&writer)?, &hex))
-            .await
-            .map_err(|error| HttpError::from(DbError::from(error.to_string())))?;
+    let registered = spawn_working(move || register_colour(&mut *writing(&writer)?, &hex))
+        .await
+        .map_err(|error| HttpError::from(DbError::from(error.to_string())))?;
     let (id, rgba) = registered.map_err(batch_error)?;
 
     Ok(json_response(
@@ -812,7 +850,7 @@ async fn find(
     let words = query.get("q").cloned().unwrap_or_default();
     let page = query.get("page").and_then(|page| page.parse().ok());
     let found = blocking(move || {
-        let connection = lock(&app.reader)?;
+        let connection = reading(&app.reader)?;
 
         match page {
             Some(page) => search_from(&connection, &words, page),
@@ -885,7 +923,7 @@ async fn layers_answer(
 ) -> Answer {
     let page = integer(&page)?;
     let found = blocking(move || {
-        let mut connection = lock(&app.reader)?;
+        let mut connection = reading(&app.reader)?;
         let snapshot = connection.transaction()?;
 
         match region_of(&snapshot, page)? {
@@ -960,7 +998,7 @@ async fn layer_facts(
 async fn title(State(app): State<Arc<App>>, body: Bytes) -> Answer {
     let title = parse_title(&json_body(&body)?).map_err(|message| HttpError::new(400, message))?;
     let writer = app.writer.clone();
-    let saved = blocking(move || write_title(&*lock(&writer)?, &title)).await?;
+    let saved = blocking(move || write_title(&*writing(&writer)?, &title)).await?;
     let Some(saved) = saved else {
         return Err(HttpError::new(404, "No board."));
     };
@@ -978,7 +1016,7 @@ async fn notebook_change(
     work: impl FnOnce(&Connection) -> Outcome + Send + 'static,
 ) -> Answer {
     let writer = app.writer.clone();
-    let outcome = blocking(move || work(&*lock(&writer)?)).await?;
+    let outcome = blocking(move || work(&*writing(&writer)?)).await?;
 
     match outcome {
         Ok(value) => Ok(json_response(
@@ -1057,7 +1095,7 @@ async fn groups(State(app): State<Arc<App>>, body: Bytes) -> Answer {
             )
         })?;
     let writer = app.writer.clone();
-    let first = blocking(move || reserve_groups(&*lock(&writer)?, count)).await?;
+    let first = blocking(move || reserve_groups(&*writing(&writer)?, count)).await?;
     let Some(first) = first else {
         return Err(HttpError::new(409, "No group id left."));
     };
@@ -1080,7 +1118,7 @@ async fn asset(
     let worker = app.clone();
 
     blocking(move || {
-        let reader = lock(&worker.reader)?;
+        let reader = reading(&worker.reader)?;
         lock(&worker.assets)?.read(&reader, version, &key, rev, sql, &more)
     })
     .await
@@ -1201,7 +1239,7 @@ async fn sharp_thumb(app: &Arc<App>, inside: i64, rev: i64) -> Answer {
             return Ok(Asset::Missing);
         };
         let painted = {
-            let reader = lock(&worker.reader)?;
+            let reader = reading(&worker.reader)?;
             paint_sharp(&reader, region, rev)?
         };
         let Some(png) = painted else {
@@ -1304,7 +1342,78 @@ pub(crate) async fn not_found(method: Method, uri: Uri) -> HttpError {
 
 #[cfg(test)]
 mod tests {
-    use super::accepts_gzip;
+    use super::{App, accepts_gzip};
+    use rusqlite::Connection;
+    use serde_json::json;
+    use std::sync::Arc;
+
+    #[test]
+    fn keeps_the_lines_and_their_plots_from_one_reader_to_another() {
+        let path = std::env::temp_dir().join(format!("applied-lines-{}", std::process::id()));
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let app = App::open(&path).unwrap();
+            let write = |work: &dyn Fn(&Connection)| {
+                let mut writer = app.writer.lock().unwrap();
+                let transaction = writer.transaction().unwrap();
+                work(&transaction);
+                transaction.commit().unwrap();
+            };
+            let set = |lines: serde_json::Value| {
+                write(&|connection| {
+                    crate::variables::set_variables(connection, &json!({ "variables": lines }))
+                        .unwrap();
+                });
+            };
+            set(json!([
+                { "name": "a", "kind": "number", "value": 2 },
+                { "name": "curve", "kind": "number", "formula": "plot(a * x, x = 0..1)" },
+            ]));
+            let described = |connection: &Connection| {
+                let engine = app.engine(connection).unwrap();
+                let told = crate::variables::lines_json_with(connection, &engine).unwrap();
+                assert_eq!(told, crate::variables::lines_json(connection).unwrap());
+                assert_eq!(
+                    engine.results_kept(),
+                    2,
+                    "what was said of both lines is kept"
+                );
+                (engine, told)
+            };
+            // Two connections at once, so two of them
+            let (one, other) = (app.reader.take(), app.reader.take());
+            let first = described(&one);
+
+            // A write that leaves the lines alone: nothing is calculated nor drawn again, in a transaction or not
+            write(&|connection| {
+                connection
+                    .execute("UPDATE board SET title = 'Renamed'", [])
+                    .unwrap();
+            });
+            let snapshot = other.unchecked_transaction().unwrap();
+
+            for again in [described(&one), described(&snapshot)] {
+                assert!(Arc::ptr_eq(&again.0, &first.0));
+            }
+
+            // One that changes them: a connection still on the state of before is told that state
+            set(json!([{ "id": first.1["variables"][0]["id"], "value": 3 }]));
+            let now = described(&one);
+            assert_ne!(now.1["variables"], first.1["variables"]);
+            assert_eq!(described(&snapshot).1, first.1);
+            assert_eq!(described(&one).1, now.1);
+        });
+        drop(runtime);
+
+        for end in ["", "-wal", "-shm"] {
+            let mut file = path.clone().into_os_string();
+            file.push(end);
+            let _ = std::fs::remove_file(file);
+        }
+    }
 
     #[test]
     fn reads_accept_encoding_as_the_nestjs_api_did() {

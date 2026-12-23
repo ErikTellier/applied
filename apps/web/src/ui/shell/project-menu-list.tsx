@@ -3,11 +3,15 @@
 import { useState, type KeyboardEvent, type ReactElement } from 'react';
 import { MAX_TITLE_LENGTH } from '@applied/contracts/title';
 import type { AppUpdate, ProjectCommand, ProjectInfo } from '../../api/project.js';
+import { SESSION_KEY, sessionCommand, toggleSession } from '../../session/commands.js';
+import { openSessions } from '../../session/open.js';
 import {
   AgentsIcon,
   NewProjectIcon,
   OpenProjectIcon,
+  RecordIcon,
   SaveCopyIcon,
+  SessionsIcon,
   UpdateIcon,
 } from '../action-icons.js';
 import { CheckIcon, Icon, RenameIcon } from '../icons.js';
@@ -190,6 +194,25 @@ function projectEntries({
         run(() => {
           onAgents?.();
         });
+      },
+    },
+    separator,
+    {
+      kind: 'item',
+      label: sessionCommand(),
+      icon: <RecordIcon />,
+      shortcut: SESSION_KEY,
+      keys: SESSION_KEY,
+      onPick: () => {
+        run(toggleSession);
+      },
+    },
+    {
+      kind: 'item',
+      label: 'Recorded sessions…',
+      icon: <SessionsIcon />,
+      onPick: () => {
+        run(openSessions);
       },
     },
   ];

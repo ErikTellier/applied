@@ -3,6 +3,7 @@
 import type { Variable } from '../api/variables.js';
 import { linkOf } from './block-pointing.js';
 import type { BlockDesk } from './blocks.js';
+import { draws } from './plot-code.js';
 
 /** A step offered: what its button says, what it does, and its formula from what stands for the first block. */
 export interface NextStep {
@@ -12,6 +13,10 @@ export interface NextStep {
   /** What the block itself is given instead of another one made beside it. */
   own?: string;
 }
+
+// The least sides the server gives a block that becomes a plot (blocks.rs, PLOT_SIDES): its box is made of them at once,
+// so that its place and the view are chosen for what will be seen
+const PLOT_SIDES = { width: 320, height: 220 };
 
 // A function is derived this many times at most (the engine's own limit)
 const MOST_DERIVED = 4;
@@ -139,9 +144,12 @@ export function nextSteps(
   }
 
   // An equation whose letters nobody has made is only written: it may be solved, in its own block
-  const equation = written === true ? line?.formula?.replace(/^\s*=\s*/u, '').trim() : undefined;
+  const equation = (written ? line?.formula : undefined)?.replace(/^\s*=\s*/u, '').trim() ?? '';
 
-  if (equation !== undefined && /^[^=<>≤≥≠]+(?:[=<>≤≥]|[<>]=)[^=<>≤≥≠]+$/u.test(equation)) {
+  // Not one whose only relation is in brackets: product(k; k = 1..5) has a range, and no two sides
+  const [, left] = /^([^=<>≤≥≠]+)(?:[=<>≤≥]|[<>]=)[^=<>≤≥≠]+$/u.exec(equation) ?? [];
+
+  if (left && left.split('(').length <= left.split(')').length) {
     const own = `= solve(${equation})`;
     return [{ label: 'Solve', note: 'What its letter is worth', formula: () => own, own }];
   }
@@ -167,7 +175,7 @@ export function nextSteps(
  *
  * Args:    desk: the blocks' desk; key: the block's whose result goes on; step: the one pressed; names: those a formula
  *          may read on this page (namesOn)
- * Purpose: a block at its right that calculates it, joined by an arrow and selected, or the block's own formula
+ * Purpose: a block at its right that calculates it, joined by an arrow, selected and seen whole, or the block's own formula
  *          changed: one step of the history
  */
 export function takeStep(
@@ -177,16 +185,27 @@ export function takeStep(
   names: ReadonlyMap<string, Variable>,
 ): void {
   if (step.own !== undefined) {
-    void desk.set([{ key, change: { input: step.own } }]);
+    // An equation somebody made only written, or with a sign that has no value, is to be calculated from now on: it
+    // answers, or says why not
+    void desk.set([{ key, change: { input: step.own, written: false } }]);
+    // The button pressed goes with the step: the keys are the board's again
+    desk.host.close();
     return;
   }
 
   const read = linkOf(desk, key, names);
-  const made = read === undefined ? undefined : desk.host.beside(key);
 
-  if (read !== undefined && made !== undefined) {
-    void desk.set([
-      { key: made, change: { input: step.formula(read), was: { text: '', rich: false } } },
-    ]);
+  if (read === undefined) {
+    return;
+  }
+
+  const input = step.formula(read);
+  const made = desk.host.beside(key, draws(input) ? PLOT_SIDES : undefined);
+
+  if (made !== undefined) {
+    void desk.set([{ key: made, change: { input, was: { text: '', rich: false } } }]).then(() => {
+      // Its result may have made it larger
+      desk.host.reveal(made);
+    });
   }
 }

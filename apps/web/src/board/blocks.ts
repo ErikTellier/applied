@@ -41,6 +41,7 @@ import {
   nameOf,
 } from './lines.js';
 import { keyOf } from './live-layer.js';
+import { draws } from './plot-code.js';
 import { boardVariables } from './variables.js';
 
 // The shapes a title is written in: a frame and a card have theirs, a free text is its own
@@ -93,7 +94,8 @@ export interface Among {
  * key as it is known now; a brick shown otherwise than it is saved, and kept drawn so (hold, release); the
  * history, and whether its last step drew a brick; a brick deleted, or given a text; the bricks whose arrows
  * arrive at one, and those in view; an arrow's label, and
- * one shown; a box as a brick made at its right with an arrow to it, selected, one step; a box drawn at a point of the board's element, selected; the brick under a point of the window;
+ * one shown; a box as a brick made at its right with an arrow to it, selected, one step, of at least the sides given, and seen
+ * whole again once it has the size of its result; a box drawn at a point of the board's element, selected; the brick under a point of the window;
  * the bricks selected; a line shown, wherever it is; a line no block here shows changed; a message shown;
  * the open text closed, one opened; boxes drawn at places from a point of the window, erased and drawn
  * again, outside of the history, which the caller keeps; the variables page the constants go to, made when
@@ -119,7 +121,8 @@ export interface BlocksHost {
   inView: () => readonly string[];
   labelOf: (key: string) => string | undefined;
   label: (key: string, text: string, seq?: number) => void;
-  beside: (key: string) => string | undefined;
+  beside: (key: string, least?: { width: number; height: number }) => string | undefined;
+  reveal: (key: string) => void;
   draw: (point: { x: number; y: number }) => string | undefined;
   drawBoxes: (
     point: { x: number; y: number },
@@ -295,6 +298,8 @@ export class BlockDesk {
   private opening: BlockDraft | string | undefined;
   // The formulas sent and not answered yet, by their object: opened again before that, one is what was typed
   private readonly sent = new Map<string, BlockDraft>();
+  // The formulas that draw, sent and not answered yet, by their object: what is asked of it waits for its plot
+  private readonly drawing = new Map<string, Promise<unknown>>();
   /** The calculation in hand: a copy of it is placed by each press on the board, until Escape. */
   placing: VariableSection | undefined;
   /** The lines of a variables page in hand, put down whole by one press. */
@@ -339,6 +344,19 @@ export class BlockDesk {
   enter(key: string): void {
     this.entered = key;
     this.tell();
+  }
+
+  /** What a plot being made waits for: its formula's answer, never refused; undefined for any other object. */
+  drawn(key: string): Promise<unknown> | undefined {
+    const id = this.host.idOf(key);
+
+    for (const [sent, answer] of this.drawing) {
+      if (sent === key || (id !== undefined && this.host.idOf(sent) === id)) {
+        return answer;
+      }
+    }
+
+    return undefined;
   }
 
   /** The plot entered left. */
@@ -989,6 +1007,19 @@ export class BlockDesk {
       }).catch(this.refused);
     };
     const [first] = blocks;
+
+    if (first && draws(first.change.input)) {
+      const { key } = first;
+      const answer = asked
+        .catch(() => undefined)
+        .then(() => {
+          if (this.drawing.get(key) === answer) {
+            this.drawing.delete(key);
+          }
+        });
+      this.drawing.set(key, answer);
+    }
+
     const withBrick =
       blocks.length === 1 &&
       (first?.change.input !== undefined || first?.change.calculation !== undefined) &&

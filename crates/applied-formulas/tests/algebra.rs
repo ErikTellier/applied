@@ -278,6 +278,14 @@ fn an_integral_that_has_no_value_is_refused() {
 }
 
 #[test]
+fn a_sign_only_written_is_named_when_it_is_solved() {
+    assert_eq!(
+        page(&["solve(vec(q) = -K grad(h))"]),
+        "! vec is not a function"
+    );
+}
+
+#[test]
 fn a_power_of_too_many_terms_is_refused_at_once() {
     let start = std::time::Instant::now();
     let mut sheet = Sheet::new();

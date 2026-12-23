@@ -21,9 +21,10 @@ use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde_json::{Map, Value, json};
 
 use crate::db::DbError;
-use crate::http::{Answer, App, HttpError, blocking, json_response, lock};
+use crate::http::{Answer, App, HttpError, blocking, json_response};
 use crate::prefab_links::{Switch, link_changed, preview, variant_choices, variant_lead};
 use crate::prefabs::MAX_PROPERTIES;
+use crate::trace::{reading, writing};
 
 /// The actions a link may take, as `brick_action` holds them.
 pub const ACTIONS: [&str; 6] = ["screen", "overlay", "close", "back", "variant", "page"];
@@ -475,7 +476,7 @@ pub fn play_routes() -> axum::Router<Arc<App>> {
 
 async fn play_get(State(app): State<Arc<App>>) -> Answer {
     let worker = app.clone();
-    let value = blocking(move || read_play(&*lock(&worker.reader)?)).await?;
+    let value = blocking(move || read_play(&*reading(&worker.reader)?)).await?;
 
     Ok(json_response(
         StatusCode::OK,
@@ -511,7 +512,7 @@ async fn variants_get(
 
     let writer = app.writer.clone();
     let value = blocking(move || {
-        let mut connection = lock(&writer)?;
+        let mut connection = writing(&writer)?;
         // Dropped, never committed: undone
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         preview(&transaction, &switches)
@@ -527,7 +528,7 @@ async fn variants_get(
 async fn choices_get(State(app): State<Arc<App>>, UrlPath(id): UrlPath<String>) -> Answer {
     let brick = id_of(&id)?;
     let worker = app.clone();
-    let value = blocking(move || variant_choices(&*lock(&worker.reader)?, brick)).await?;
+    let value = blocking(move || variant_choices(&*reading(&worker.reader)?, brick)).await?;
 
     Ok(json_response(
         StatusCode::OK,
@@ -578,7 +579,7 @@ async fn links_put(
 
     let writer = app.writer.clone();
     let outcome = blocking(move || {
-        let mut connection = lock(&writer)?;
+        let mut connection = writing(&writer)?;
         let transaction = connection.transaction()?;
         let found: Option<i64> = transaction
             .prepare_cached("SELECT id FROM brick WHERE id = ?1")?
@@ -628,7 +629,7 @@ async fn start_put(
     };
     let writer = app.writer.clone();
     let outcome = blocking(move || {
-        let connection = lock(&writer)?;
+        let connection = writing(&writer)?;
         let known: Option<i64> = connection
             .prepare_cached("SELECT id FROM page WHERE id = ?1")?
             .query_row([page], |row| row.get(0))

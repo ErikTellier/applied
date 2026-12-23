@@ -83,6 +83,20 @@ export const plotCode = /* @__PURE__ */ new LateCode(() => import('./plot-drawin
 /** The surfaces' code. */
 export const surfaceCode = /* @__PURE__ */ new LateCode(() => import('./surface-drawing.js'));
 
+// The functions that draw, as they are typed
+const DRAWS_CURVES = /\b(?:plot|polar|points|line|scatter|histogram|bars|boxplot|pie)\s*\(/iu;
+const DRAWS_SURFACE = /\bplot3d\s*\(/iu;
+
+/** Whether a formula typed draws curves, or a chart: no need of the server's answer to fetch what draws it. */
+export const drawsCurves = (input: string): boolean => DRAWS_CURVES.test(input);
+
+/** Whether a formula typed draws surfaces. */
+export const drawsSurface = (input: string): boolean => DRAWS_SURFACE.test(input);
+
+/** Whether a formula typed draws, whatever it is; undefined does not. */
+export const draws = (input: string | undefined): boolean =>
+  input !== undefined && (drawsCurves(input) || drawsSurface(input));
+
 /** Whether a text holds a plot, its curves or its surfaces. */
 export const holdsPlot = (text: string): boolean => text.includes(PLOT_MARK);
 

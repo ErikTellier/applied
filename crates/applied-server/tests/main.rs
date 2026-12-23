@@ -53,6 +53,7 @@ mod project;
 mod quick_writes;
 mod rich_text;
 mod schema;
+mod sessions;
 mod set_formulas;
 mod site;
 mod store;
@@ -63,6 +64,7 @@ mod text_looks;
 mod text_sizes;
 mod variables;
 mod versions;
+mod waits;
 mod wal_page_size;
 mod wide_preview;
 

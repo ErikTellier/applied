@@ -24,6 +24,7 @@ use crate::http::{
     Answer, App, HttpError, blocking, integer, json_body, json_response, lock, region_of,
 };
 use crate::listed::Lines;
+use crate::trace::{reading, spawn_working, writing};
 use crate::variables::{
     PaintKey, RecolourTo, STYLE_FIELD, link_counts, linked_bricks, links_of, page_colours,
     painted_on_page, recolour_page, set_links, set_variables,
@@ -79,8 +80,8 @@ async fn write<T: Send + 'static>(
     work: impl FnOnce(&Connection) -> Result<T, DbError> + Send + 'static,
 ) -> Result<T, HttpError> {
     let writer = app.writer.clone();
-    let done = tokio::task::spawn_blocking(move || -> Result<T, DbError> {
-        let mut connection = lock(&writer)?;
+    let done = spawn_working(move || -> Result<T, DbError> {
+        let mut connection = writing(&writer)?;
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let done = work(&transaction)?;
         transaction.commit()?;
@@ -136,7 +137,7 @@ fn known_list(body: &Value) -> Option<String> {
 // The variables, and how many bricks follow each number or style: `{ variables, links }`
 async fn variables_get(State(app): State<Arc<App>>) -> Answer {
     let found = blocking(move || {
-        let connection = lock(&app.reader)?;
+        let connection = reading(&app.reader)?;
         let mut lines = crate::variables::lines_json_with(&connection, &*app.engine(&connection)?)?;
         let links: serde_json::Map<String, Value> = link_counts(&connection)?
             .into_iter()
@@ -243,7 +244,7 @@ async fn text_formula_post(State(app): State<Arc<App>>, body: Bytes) -> Answer {
 async fn text_formula_get(State(app): State<Arc<App>>, UrlPath(id): UrlPath<String>) -> Answer {
     let id = integer(&id)?;
     let found = blocking(move || {
-        let connection = lock(&app.reader)?;
+        let connection = reading(&app.reader)?;
         crate::text_formulas::said(&connection, id)
     })
     .await?
@@ -266,7 +267,7 @@ async fn trial_post(State(app): State<Arc<App>>, body: Bytes) -> Answer {
         .ok_or_else(|| HttpError::new(400, "lines: a list of { id, input }"))?;
     let case = body.get("case").and_then(Value::as_i64);
     let found = blocking(move || {
-        let connection = lock(&app.reader)?;
+        let connection = reading(&app.reader)?;
         let mut engine = app.engine(&connection)?;
 
         // Tried in a case that is not in use: its values below those tried
@@ -338,7 +339,7 @@ async fn trial_post(State(app): State<Arc<App>>, body: Bytes) -> Answer {
 async fn sets_get(State(app): State<Arc<App>>, axum::extract::Query(query): Asked) -> Answer {
     let page = integer(query.get("page").map_or("", String::as_str))?;
     let found = blocking(move || {
-        let connection = lock(&app.reader)?;
+        let connection = reading(&app.reader)?;
         let engine = app.engine(&connection)?;
         let lines: Vec<i64> = connection
             .prepare_cached("SELECT id FROM variable WHERE home = ?1 AND formula <> ''")?
@@ -369,7 +370,7 @@ async fn curve_post(State(app): State<Arc<App>>, body: Bytes) -> Answer {
     let (from, to) = (number("from")?, number("to")?);
     let count = body.get("count").and_then(Value::as_u64).unwrap_or(200) as usize;
     let found = blocking(move || {
-        let connection = lock(&app.reader)?;
+        let connection = reading(&app.reader)?;
         let engine = app.engine(&connection)?;
 
         Ok(engine.curve(line, of, from, to, count))
@@ -384,7 +385,7 @@ async fn curve_post(State(app): State<Arc<App>>, body: Bytes) -> Answer {
 async fn find_post(State(app): State<Arc<App>>, body: Bytes) -> Answer {
     let body = json_body(&body)?;
     let found = blocking(move || {
-        let connection = lock(&app.reader)?;
+        let connection = reading(&app.reader)?;
         let engine = app.engine(&connection)?;
 
         Ok(crate::cases::find_value(&engine, &body))
@@ -422,7 +423,7 @@ async fn numbers_post(State(app): State<Arc<App>>, body: Bytes) -> Answer {
 async fn uses_get(State(app): State<Arc<App>>, UrlPath(id): UrlPath<String>) -> Answer {
     let id = integer(&id)?;
     let found = blocking(move || {
-        let connection = lock(&app.reader)?;
+        let connection = reading(&app.reader)?;
 
         crate::lines::uses_of_page(&connection, id)
     })
@@ -441,7 +442,7 @@ async fn variable_bricks(
     let id = integer(&id)?;
     let page = query.get("page").map(|page| integer(page)).transpose()?;
     let found = blocking(move || {
-        let connection = lock(&app.reader)?;
+        let connection = reading(&app.reader)?;
         let region = match page {
             Some(page) => Some(region_of(&connection, page)?.ok_or("No such page.")?),
             None => None,
@@ -486,7 +487,7 @@ async fn links_get(State(app): State<Arc<App>>, axum::extract::Query(query): Ask
         .transpose()?
         .unwrap_or_default();
     let found = blocking(move || {
-        let connection = lock(&app.reader)?;
+        let connection = reading(&app.reader)?;
         let links: Vec<Value> = links_of(&connection, &bricks)?
             .into_iter()
             .map(|(brick, field, variable)| json!({ "brick": brick, "field": field, "variable": variable }))
@@ -574,7 +575,7 @@ async fn colours_get(
         None => None,
     };
     let found = blocking(move || {
-        let mut connection = lock(&app.reader)?;
+        let mut connection = reading(&app.reader)?;
         let snapshot = connection.transaction()?;
         let Some(region) = region_of(&snapshot, page)? else {
             return Ok(None);

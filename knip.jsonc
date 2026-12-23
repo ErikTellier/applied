@@ -15,7 +15,7 @@
       "ignoreDependencies": ["oxlint", "oxlint-tsgolint"],
     },
     "apps/web": {
-      "entry": ["src/main.tsx", "test/**/*.{ts,tsx}"],
+      "entry": ["src/main.tsx", "src/session-window/main.tsx", "test/**/*.{ts,tsx}"],
       "project": ["src/**/*.{ts,tsx}", "test/**/*.{ts,tsx}"],
     },
     "apps/desktop": {
@@ -23,7 +23,13 @@
       "ignoreDependencies": ["@applied/web"],
     },
     "apps/e2e": {
-      "entry": ["tests/**/*.ts", "bench/*.bench.ts", "playwright*.config.ts", "scripts/*.mjs"],
+      "entry": [
+        "tests/**/*.ts",
+        "bench/*.bench.ts",
+        "session/*.journey.ts",
+        "playwright*.config.ts",
+        "scripts/*.mjs",
+      ],
       "project": ["**/*.{ts,mjs}"],
       // The stands run the built server and front (servers.ts), turbo builds them first
       "ignoreDependencies": ["@applied/server", "@applied/web"],

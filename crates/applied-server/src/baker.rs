@@ -11,6 +11,9 @@
 // while idle, the baker asks SQLite every second whether another connection wrote the file
 // (`PRAGMA data_version`), and bakes then as after a batch. The server's own writes move it too;
 // a bake with nothing to bake reads one row.
+//
+// After its bakes it copies the write-ahead log into the file (db.rs, settle_log), which SQLite would do at
+// the end of a request's write, all the others waiting behind.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -20,8 +23,11 @@ use rusqlite::Connection;
 use tokio::sync::Notify;
 use tokio::time::{Instant, sleep, sleep_until};
 
+use crate::db::settle_log;
 use crate::rebake::{bake_changes, bake_preview_again};
-use crate::thumbs::bake_thumbs;
+use crate::sessions::Sessions;
+use crate::thumbs::{Shown, bake_thumbs_since};
+use crate::trace::Mark;
 
 /// The baker's delays.
 pub const AFTER_BATCH: Duration = Duration::from_millis(1_000);
@@ -70,9 +76,13 @@ impl Baker {
     /// start
     ///
     /// Args:    reader: a connection of the baker's own, for its snapshots; writer: the board's
-    ///          writing connection, shared with the routes
+    ///          writing connection, shared with the routes; sessions: the recordings, which time the bakes
     /// Returns: the baker, its task started (a bake of the chunks at once)
-    pub fn start(reader: Connection, writer: Arc<Mutex<Connection>>) -> Self {
+    pub fn start(
+        reader: Connection,
+        writer: Arc<Mutex<Connection>>,
+        sessions: Arc<Sessions>,
+    ) -> Self {
         let notify = Arc::new(Notify::new());
         let stopping = Arc::new(AtomicBool::new(false));
         let held = Arc::new(AtomicBool::new(false));
@@ -84,6 +94,7 @@ impl Baker {
             stopping.clone(),
             held.clone(),
             painted.clone(),
+            sessions,
         ));
 
         Self {
@@ -131,6 +142,7 @@ async fn run(
     stopping: Arc<AtomicBool>,
     held: Arc<AtomicBool>,
     painted: Arc<AtomicBool>,
+    sessions: Arc<Sessions>,
 ) {
     // What SQLite said of the file's writes by other connections when last asked
     let mut written = data_version(&reader);
@@ -141,6 +153,8 @@ async fn run(
     let mut preview_due: Option<Instant> = None;
     // The thumbnails are baked once at start, for what the last run left unbaked
     let mut thumbs_due = true;
+    // What the thumbnails show, from one bake to the next
+    let shown = Arc::new(Mutex::new(Shown::default()));
 
     loop {
         if stopping.load(Ordering::Acquire) {
@@ -205,11 +219,22 @@ async fn run(
             chunks_due = None;
             thumbs_due |= painted.swap(false, Ordering::AcqRel);
             let (chunk_reader, chunk_writer) = (reader.clone(), writer.clone());
+            let timing = sessions.clone();
             let baked = tokio::task::spawn_blocking(move || {
                 let mut reader = chunk_reader
                     .lock()
                     .map_err(|_| "The baker's lock is poisoned.")?;
-                bake_changes(&mut reader, &chunk_writer)
+                let work = timing.work("bake chunks");
+                let baked = around(work.as_ref(), || bake_changes(&mut reader, &chunk_writer));
+                baked_so_many(
+                    work,
+                    baked
+                        .as_ref()
+                        .ok()
+                        .and_then(Option::as_ref)
+                        .map(|b| b.chunks),
+                );
+                baked
             })
             .await;
             last_bake = Some(Instant::now());
@@ -220,9 +245,17 @@ async fn run(
 
             if thumbs_due && matches!(baked, Ok(Ok(Some(_)))) {
                 let (reader, writer) = (reader.clone(), writer.clone());
+                let shown = shown.clone();
+                let timing = sessions.clone();
                 let thumbs = tokio::task::spawn_blocking(move || {
                     let mut reader = reader.lock().map_err(|_| "The baker's lock is poisoned.")?;
-                    bake_thumbs(&mut reader, &writer)
+                    let mut shown = shown.lock().map_err(|_| "The baker's lock is poisoned.")?;
+                    let work = timing.work("bake thumbnails");
+                    let baked = around(work.as_ref(), || {
+                        bake_thumbs_since(&mut reader, &writer, &mut shown)
+                    });
+                    baked_so_many(work, baked.as_ref().ok().copied());
+                    baked
                 })
                 .await;
 
@@ -257,9 +290,13 @@ async fn run(
         } else if preview_due.is_some_and(|at| at <= now) {
             preview_due = None;
             let (reader, writer) = (reader.clone(), writer.clone());
+            let timing = sessions.clone();
             let baked = tokio::task::spawn_blocking(move || {
                 let mut reader = reader.lock().map_err(|_| "The baker's lock is poisoned.")?;
-                bake_preview_again(&mut reader, &writer)
+                let work = timing.work("bake preview");
+                let baked = around(work.as_ref(), || bake_preview_again(&mut reader, &writer));
+                baked_so_many(work, baked.as_ref().ok().map(|baked| usize::from(*baked)));
+                baked
             })
             .await;
             last_preview = Some(Instant::now());
@@ -271,9 +308,48 @@ async fn run(
             }
         }
 
+        // What the bake and the requests before it wrote, copied from the log into the file, off the writer
+        let log = reader.clone();
+        let settled = tokio::task::spawn_blocking(move || {
+            let reader = log.lock().map_err(|_| "The baker's lock is poisoned.")?;
+            settle_log(&reader)
+        })
+        .await;
+
+        match settled {
+            Ok(Ok(_)) => {}
+            // Tried again after the next bake; the writer does it itself in the end
+            Ok(Err(error)) => eprintln!("applied-server: copying the log failed: {error}"),
+            Err(error) => eprintln!("applied-server: copying the log failed: {error}"),
+        }
+
         // Batches saved during the bake were noticed by the notify: nothing more to do here
         sleep(Duration::ZERO).await;
     }
+}
+
+// A bake done, its wait for the writer and its write told under its step while a session is recorded
+fn around<T>(step: Option<&Mark>, bake: impl FnOnce() -> T) -> T {
+    match step {
+        Some(step) => step.around(bake),
+        None => bake(),
+    }
+}
+
+// A bake's step ended with how many it baked. One that found nothing to bake reads a row or two at each write:
+// a line only when that took a while
+fn baked_so_many(work: Option<Mark>, count: Option<usize>) {
+    let Some(mut work) = work else {
+        return;
+    };
+    let count = count.unwrap_or(0);
+
+    if count == 0 && work.elapsed_ms() < 1.0 {
+        work.forget();
+        return;
+    }
+
+    work.count("count", count);
 }
 
 // SQLite's count of the commits other connections made to the file, as this one sees it; None when

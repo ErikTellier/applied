@@ -18,7 +18,8 @@ use super::{
     AgentMode, ToolError, ToolResult, board, diagram, effects, formulas, page_style, pictures,
     prefab_tools, tools, variables, visual,
 };
-use crate::http::{App, lock};
+use crate::http::App;
+use crate::trace::{reading, writing};
 use applied_contracts::brick::{FONT_FAMILIES, FONT_WEIGHTS, MAX_NAME_LENGTH};
 
 /// The protocol's revisions applied answers, the latest first.
@@ -983,7 +984,7 @@ pub fn call(app: &App, name: &str, args: &Value) -> ToolResult {
                 Err(error) => ToolError::from(error),
             })?
     } else if tool.writes {
-        let writer = lock(&app.writer)?;
+        let writer = writing(&app.writer)?;
         let transaction = writer.unchecked_transaction()?;
         let value = run(&transaction, name, args, &project)?;
         transaction.commit()?;
@@ -1006,7 +1007,7 @@ pub fn call(app: &App, name: &str, args: &Value) -> ToolResult {
 
         value
     } else {
-        let reader = lock(&app.reader)?;
+        let reader = reading(&app.reader)?;
         run(&reader, name, args, &project)?
     };
 

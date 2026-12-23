@@ -319,6 +319,7 @@ fn a_sheet_goes_on_from_the_one_before() {
     let mut same = sheet(&base);
     same.resume(&before);
     assert!(same.calculate().is_empty());
+    assert_eq!(same.calculated(), 0);
     let mut zoomed = sheet(&base);
     zoomed.set_view(
         7,
@@ -326,4 +327,11 @@ fn a_sheet_goes_on_from_the_one_before() {
     );
     zoomed.resume(&before);
     assert_eq!(zoomed.calculate(), [7]);
+    assert_eq!(zoomed.calculated(), 1);
+
+    // What came out the same was calculated all the same: the count is of the work, not of what it changed
+    let mut written = sheet(&with(1, "1 + 1"));
+    written.resume(&before);
+    assert_eq!(written.calculate(), [1]);
+    assert_eq!(written.calculated(), 3);
 }

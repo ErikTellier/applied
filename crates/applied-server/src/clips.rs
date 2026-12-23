@@ -373,7 +373,7 @@ fn is_faded(bricks: &Bricks, i: usize) -> bool {
 /// Clips
 ///
 /// Usage:  the clips of a list of bricks, by their place in it. Default: nothing is clipped.
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub struct Clips {
     // Each different frame's clips, the first none
     chains: Vec<Vec<ClipBox>>,

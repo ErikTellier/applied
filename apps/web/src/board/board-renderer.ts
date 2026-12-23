@@ -88,6 +88,7 @@ import { ARROW_INSTANCE_FLOATS, KIND_NONE, smallestLabel } from './arrows.js';
 import { BoardEditor } from './board-editor.js';
 import { BoardGrid } from './board-grid.js';
 import type { NotebookPage } from '../api/notebook.js';
+import { ARROWS, DRAW, END, LAYOUT, PLOTS, REST, TEXTS, UPLOADS, probe } from '../session/probe.js';
 import { DEFAULT_LOOK, mix, pageLook, type PageLook } from './page-look.js';
 import { plotCode, surfaceCode, withPlots } from './plot-code.js';
 import { BoardTexts } from './board-texts.js';
@@ -160,6 +161,7 @@ const UPLOAD_BUDGET_MS = 4;
  *   - textsMode, htmlTexts:         who draws the texts (docs/specs/html-texts.md), and the
  *                                   texts the browser draws
  *   - loadedChunks, totalChunks:    the chunks on the GPU, and of the board
+ *   - loadedObjects:                the bricks of the chunks on the GPU
  *   - drawnTiles:                   the preview tiles drawn
  *   - drawCalls:                    the draw calls of the frame: a chunk each, one for the
  *                                   tiles (one atlas, one batch)
@@ -188,6 +190,7 @@ export interface RenderStats {
   htmlTexts: number;
   loadedChunks: number;
   totalChunks: number;
+  loadedObjects: number;
   drawnTiles: number;
   drawCalls: number;
   gpuBytes: number;
@@ -518,6 +521,7 @@ export class BoardRenderer {
       htmlTexts: 0,
       loadedChunks: 0,
       totalChunks: board.chunks.length,
+      loadedObjects: 0,
       drawnTiles: 0,
       drawCalls: 0,
       gpuBytes: 0,
@@ -1227,6 +1231,7 @@ export class BoardRenderer {
     this.effectsWaiting.delete(key);
 
     this.stats.gpuBytes -= chunk.bytes;
+    this.stats.loadedObjects -= chunk.count;
     this.stats.loadedChunks = this.loaded.size;
   }
 
@@ -1400,6 +1405,7 @@ export class BoardRenderer {
   // Uploads the arrived chunks the budget allows, draws each pass the insides ask for (the view's
   // own alone when it shows no compact frame), asks for more chunks, draws the overlay
   private draw(): void {
+    probe.lap?.(DRAW);
     const start = performance.now();
     const viewport = this.viewport;
 
@@ -1413,8 +1419,10 @@ export class BoardRenderer {
       this.settle();
     }
 
+    probe.lap?.(LAYOUT);
     this.uploadArrived();
     this.uploadAll = false;
+    probe.lap?.(UPLOADS);
     // The text being written is the field's, not drawn
     this.live.edited = this.selection.editing;
     this.refreshInsides();
@@ -1438,6 +1446,7 @@ export class BoardRenderer {
     const drawn = this.placePass(viewport);
     // The glyphs the pass asked for, sent at once (docs/specs/typography.md)
     this.brickFont?.atlas.flush();
+    probe.lap?.(TEXTS);
 
     // The texts in view have asked for their faces: the others after them
     if (this.brickFont && !this.facesAsked) {
@@ -1462,6 +1471,7 @@ export class BoardRenderer {
     this.stats.drawAt = performance.now();
     this.stats.drawMs = this.stats.drawAt - start;
     this.stats.frames = this.frames.drawn;
+    probe.lap?.(END);
 
     // Arrows left to route (a chunk arrived after this frame's routing, or around the bricks
     // beyond this frame's budget) drawn at the next one
@@ -1648,6 +1658,7 @@ export class BoardRenderer {
     boardClips.setView(this.view, viewport, this.gl.resolution);
     const gridShown =
       this.grid?.update(this.view, viewport, this.looks.get(level) ?? DEFAULT_LOOK) ?? false;
+    probe.lap?.(REST);
     const liveShown = this.drawLive(viewport);
     styledDraws += this.styled.showLive((mesh) => {
       this.placeAt(mesh, this.live.origin.x, this.live.origin.y, viewport, 1);
@@ -1658,6 +1669,7 @@ export class BoardRenderer {
       }) ?? 0;
     const drawingShown = this.drawDrawing(viewport);
     const liveStrokesShown = this.drawLiveStrokes(viewport);
+    probe.lap?.(UPLOADS);
     const detailed = scale >= SQUARES_MIN_SCALE;
     const squares = detailed ? work.squares : [];
     const imageDraws = this.images.update(
@@ -1679,14 +1691,17 @@ export class BoardRenderer {
       this.gl.resolution,
     );
     this.placeAt(this.icons.layer, this.live.origin.x, this.live.origin.y, viewport, 1);
+    probe.lap?.(REST);
     const plotted = detailed ? squares : undefined;
     const plotDraws =
       (this.plots?.update(plotted, this.live, rect) ?? 0) +
       (this.surfaces?.update(plotted, this.live, rect, this.view.scale) ?? 0);
     this.placeAt(this.plotLayer, this.live.origin.x, this.live.origin.y, viewport, 1);
+    probe.lap?.(PLOTS);
     this.stats.iconsDrawn = this.icons.drawn;
     this.stats.iconCells = this.icons.cells;
     const arrowsShown = this.drawArrows(viewport);
+    probe.lap?.(ARROWS);
     boardClips.setTable(this.live.clips);
     boardStyles.send();
     // The page cards' tiles, and inside a page the card it was entered through while its chunks
@@ -1734,6 +1749,7 @@ export class BoardRenderer {
       void this.askFont();
     }
 
+    probe.lap?.(REST);
     // The browser draws the view's texts while they can be read (docs/specs/html-texts.md); the
     // GPU's are then neither built nor shown, a drag of 1 000 bricks laying none out
     const textsMode: TextsMode = this.gpuTexts
@@ -1782,6 +1798,7 @@ export class BoardRenderer {
         })
       : 0;
 
+    probe.lap?.(TEXTS);
     this.stats.mode = this.view.scale < SQUARES_MIN_SCALE ? 'tiles' : 'squares';
     this.stats.drawnTiles = drawnTiles;
     this.stats.drawnSquares = drawnSquares;
@@ -2390,6 +2407,7 @@ export class BoardRenderer {
       this.editor.arrows.bricksArrived(next.place.cx, next.place.cy, ids, instances);
       this.loaded.add(next.key);
       this.loadedRevs.set(next.key, next.place.rev);
+      this.stats.loadedObjects += instances.byteLength / INSTANCE_BYTES;
       this.stats.loadedChunks = this.loaded.size;
       this.stats.gpuBytes +=
         instances.byteLength + order.byteLength + frameBytes + strokeBytes + effectBytes;

@@ -254,6 +254,25 @@ fn laws_of_chance_are_values() {
 }
 
 #[test]
+fn bars_of_a_law_are_named_beside_others() {
+    let alone = plot("plot(pdf(poisson(6)))");
+    assert!(alone.pieces[0].name.is_none() && alone.titles.1.is_some());
+
+    for formula in [
+        "plot(pdf(binomial(20, 0.3)), pdf(poisson(6)))",
+        "plot(pdf(poisson(6)), pdf(poisson(6)))",
+        "plot(pdf(poisson(6)), x -> x / 100)",
+    ] {
+        let several = plot(formula);
+        assert!(
+            several.pieces.iter().all(|piece| piece.name.is_some()),
+            "{formula}"
+        );
+        assert!(several.titles.1.is_none(), "{formula}");
+    }
+}
+
+#[test]
 fn a_law_is_drawn_where_it_is_worth_seeing() {
     let bell = plot("plot(pdf(normal(12 s, 0.5 s)))");
     assert_eq!(
