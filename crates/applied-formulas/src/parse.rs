@@ -1922,24 +1922,30 @@ impl Reader<'_> {
             });
         }
 
-        // [12.1, 11.8] s: a unit right after, unless it is a name a person multiplies by
-        let unit = match token(self.chars, self.at) {
-            (Token::Word(word), _, _)
-                if !is_keyword(&word)
-                    && !self.is_step(&word)
-                    && !self.typed.is_some_and(|typed| {
-                        typed.names.knows(std::slice::from_ref(&word), typed.here)
-                    }) =>
-            {
-                match read_at(self.chars, self.at, false) {
-                    Ok(Some((unit, after))) => {
-                        self.at = after;
-                        Some(Arc::new(unit))
-                    }
-                    _ => None,
-                }
+        // [12.1, 11.8] s: the unit is told from a name as after one number (docs/specs/plots-and-algebra.md, item 2)
+        let end = self.at;
+        let is_name = match token(self.chars, end) {
+            (Token::Word(word), _, _) => {
+                is_keyword(&word)
+                    || self.is_step(&word)
+                    || self.own.contains(&word)
+                    || self.typed.is_some_and(|typed| {
+                        (self.unit_is_letter(open, end) || items.iter().any(has_unit))
+                            && typed.names.knows(&[word], typed.here)
+                    })
             }
-            _ => None,
+            _ => true,
+        };
+        let unit = if is_name {
+            None
+        } else {
+            match read_at(self.chars, end, false) {
+                Ok(Some((unit, after))) => {
+                    self.at = after;
+                    Some(Arc::new(unit))
+                }
+                _ => None,
+            }
         };
 
         Ok(Node::List { items, unit })
@@ -2639,6 +2645,15 @@ impl Reader<'_> {
 
         let to = self.sum()?;
         Ok(Range { name, from, to })
+    }
+}
+
+// Whether a value of a list is a number written with its unit, or its percent sign
+fn has_unit(item: &Node) -> bool {
+    match item {
+        Node::Number { unit, percent, .. } => unit.is_some() || *percent,
+        Node::Neg(inner) => has_unit(inner),
+        _ => false,
     }
 }
 

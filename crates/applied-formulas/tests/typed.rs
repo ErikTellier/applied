@@ -268,6 +268,35 @@ fn units_are_typed_as_they_are_written() {
     }
 }
 
+// Decided on 2026-12-23: 100 V was volts and [100; 200] V five thousand when a line was named V
+#[test]
+fn a_list_takes_the_unit_a_number_would() {
+    for (after, list) in [
+        // V, A and S are lines of the page
+        ("V", "[100, 200] V"),
+        ("A", "[100, 200] A"),
+        // A letter multiplied, as in "2 A R"
+        ("A n", "[100, 200] * A * n"),
+        ("V + 1", "[100, 200] V + 1"),
+        ("Width", "[100, 200] * Width"),
+        ("n", "[100, 200] * n"),
+        ("* V", "[100, 200] * V"),
+    ] {
+        assert_eq!(back(&format!("[100; 200] {after}")), list, "{after}");
+        // The rule is one: the same after a number
+        assert_eq!(
+            back(&format!("100 {after}")),
+            list.replace("[100, 200]", "100"),
+            "{after}"
+        );
+    }
+
+    // Values that have their unit take no other: as 100 m V, a product
+    assert_eq!(back("[1 m; 2 m] V"), "[1 m, 2 m] * V");
+    // A letter of its own is never a unit
+    assert_eq!(back("s -> [1; 2] s"), "s -> [1, 2] * s");
+}
+
 #[test]
 fn a_piece_stands_for_its_line() {
     let twelve = piece(16, "12");
