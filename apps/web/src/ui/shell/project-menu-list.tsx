@@ -3,10 +3,12 @@
 import { useState, type KeyboardEvent, type ReactElement } from 'react';
 import { MAX_TITLE_LENGTH } from '@applied/contracts/title';
 import type { AppUpdate, ProjectCommand, ProjectInfo } from '../../api/project.js';
+import { probe } from '../../session/probe.js';
 import {
   AgentsIcon,
   NewProjectIcon,
   OpenProjectIcon,
+  RecordIcon,
   SaveCopyIcon,
   UpdateIcon,
 } from '../action-icons.js';
@@ -193,6 +195,22 @@ function projectEntries({
       },
     },
   ];
+
+  // The app's own: in a browser, the stats overlay has it (docs/specs/session-recorder.md)
+  if (app) {
+    entries.push({
+      kind: 'item',
+      label: probe.lap ? 'Stop recording this session' : 'Record this session',
+      icon: <RecordIcon />,
+      onPick: () => {
+        run(() => {
+          void import('../../session/recorder.js').then(({ toggleRecording }) => {
+            toggleRecording();
+          });
+        });
+      },
+    });
+  }
 
   // About: the desktop app's version, a check for updates, and the update once downloaded
   if (app?.version !== undefined) {

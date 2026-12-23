@@ -26,7 +26,7 @@ use tower_http::services::{ServeDir, ServeFile};
 
 use crate::agents::routes::MCP_PATH;
 use crate::db::DbError;
-use crate::http::{App, BODY_LIMIT, HttpError, api_routes, not_found};
+use crate::http::{App, BODY_LIMIT, HttpError, not_found, timed_routes};
 use crate::project::Desktop;
 
 /// The cookie that carries the app's token.
@@ -133,7 +133,7 @@ pub fn new_token() -> Result<String, DbError> {
 /// Returns: the API, the front at every other path (its index for a path it lacks, the page
 /// routing in the browser), the guard before both
 pub fn site(app: Arc<App>, front: Option<&Path>, guard: Option<Guard>) -> Router {
-    let routes = api_routes();
+    let routes = timed_routes(&app);
     // The page's inline scripts are hashed as built: a front built again is served by a server
     // started again
     let policy = front.and_then(|folder| {

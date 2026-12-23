@@ -182,6 +182,15 @@ impl Desktop for Handle {
         std::env::current_exe().ok()
     }
 
+    // %APPDATA%\applied\sessions; beside the file opened for the bench or a test
+    fn sessions(&self) -> Option<PathBuf> {
+        if !self.0.remembers {
+            return None;
+        }
+
+        app_file("sessions")
+    }
+
     fn act(&self, action: ProjectAction) {
         // Taken off the list at once, so the window reads the list without it right after
         if let ProjectAction::Forget(path) = &action {

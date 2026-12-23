@@ -52,6 +52,7 @@ mod prefabs;
 mod project;
 mod rich_text;
 mod schema;
+mod sessions;
 mod set_formulas;
 mod site;
 mod store;

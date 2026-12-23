@@ -31,6 +31,7 @@ const STATS: RenderStats = {
   htmlTexts: 312,
   loadedChunks: 3,
   totalChunks: 10,
+  loadedObjects: 0,
   drawnTiles: 0,
   drawCalls: 5,
   gpuBytes: 4 * 1024 * 1024,

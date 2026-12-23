@@ -1109,6 +1109,15 @@ button.notebook-fold:hover {
   flex: 1;
 }
 
+.stats-record {
+  display: inline-flex;
+  align-items: center;
+}
+
+.stats-record[aria-pressed='true'] {
+  color: #d92d20;
+}
+
 .stats-section h3 {
   margin: 0.4rem 0 0.1rem;
   font: inherit;

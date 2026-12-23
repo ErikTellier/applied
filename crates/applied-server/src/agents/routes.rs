@@ -21,7 +21,8 @@ use serde_json::{Value, json};
 use super::journal::{steps, undo_last};
 use super::mcp::{AGENTS_OFF, handle};
 use super::{AgentMode, ToolError};
-use crate::http::{Answer, App, HttpError, blocking, json_response, lock};
+use crate::http::{Answer, App, HttpError, blocking, json_response};
+use crate::trace::{reading, spawn_working, writing};
 
 /// The path the MCP server answers at.
 pub const MCP_PATH: &str = "/mcp";
@@ -78,7 +79,7 @@ pub async fn mcp_post(State(app): State<Arc<App>>, headers: HeaderMap, body: Byt
         );
     };
     let worker = app.clone();
-    let answer = tokio::task::spawn_blocking(move || match &message {
+    let answer = spawn_working(move || match &message {
         Value::Array(messages) => {
             let answers: Vec<Value> = messages
                 .iter()
@@ -165,11 +166,9 @@ pub async fn agents_put(State(app): State<Arc<App>>, body: Bytes) -> Answer {
 ///          in the way
 pub async fn agents_undo(State(app): State<Arc<App>>) -> Answer {
     let writer = app.writer.clone();
-    let undone = tokio::task::spawn_blocking(move || -> Result<_, ToolError> {
-        undo_last(&*lock(&writer)?)
-    })
-    .await
-    .map_err(|error| HttpError::new(500, error.to_string()))?;
+    let undone = spawn_working(move || -> Result<_, ToolError> { undo_last(&*writing(&writer)?) })
+        .await
+        .map_err(|error| HttpError::new(500, error.to_string()))?;
 
     match undone {
         Ok(undone) => {
@@ -207,7 +206,7 @@ async fn agents_state(app: &Arc<App>) -> Answer {
 // The mode, the setup to paste in a client and the journal's last steps
 async fn agents_value(app: &Arc<App>) -> Result<Value, HttpError> {
     let reader = app.clone();
-    let steps = blocking(move || steps(&*lock(&reader.reader)?)).await?;
+    let steps = blocking(move || steps(&*reading(&reader.reader)?)).await?;
 
     Ok(json!({
         "mode": app.agents.mode().name(),

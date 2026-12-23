@@ -92,30 +92,58 @@ point, correct it, prove the gain.
 What the recorder writes and all the rest reads, fixed first so that both are built side by side. A change of it is made here
 first.
 
+- **The folder:** `sessions/<id>/` beside the board's file (`serve --db X/y.db` gives `X/sessions/<id>/`); in the desktop app,
+  `%APPDATA%\applied\sessions\<id>\`. The id is the start's date in UTC: `2026-12-23T10-15-30-123`.
 - **`session.json`:** `version` (1), `id`, `started` and `ended` (ISO 8601), `stopped` (`person`, `length`, `size`, `closed`),
-  `app` (version, commit when known), `place` (`browser` or `desktop`), `machine` (cores, memory, screen's rate, window's size,
-  pixel ratio, GPU's name), `pinned`, `journey` (its name and play, when it is one), `cost` (the recorder's own time, in ms).
+  `app` (`version`, `commit` when known), `place` (`browser` or `desktop`), `machine` (`cores`, `memory` in bytes, the screen's
+  `rate` in Hz as measured, the window's `width` and `height`, `pixel_ratio`, `gpu`), `pinned`, `journey` (`name`, `play`, and
+  `run` when given), `cost` (the recorder's own time, in ms). Written at the start and again at each sending. While it
+  runs, or after a crash until the server lists it again, `ended` and `stopped` are missing.
 - **`traces.jsonl`** and **`metrics.jsonl`:** OTLP in JSON, a request a line. `service.name` is `applied-web` or
-  `applied-server`. Ids in hexadecimal, 64-bit integers as strings, enums as numbers, names in lowerCamelCase.
+  `applied-server`. Ids in hexadecimal, 64-bit integers as strings, enums as numbers, names in lowerCamelCase. An attribute in
+  ms is a `doubleValue`, a count an `intValue` (a string).
 - **`frames.bin`:** every frame, which would be too long as JSON. Little-endian blocks, one a sending: `SRF1`, a u32 count n,
   then columns of n values: `at` (f64, ms since the epoch), then in f32 `interval`, `work`, `layout`, `uploads`, `texts`,
-  `arrows`, `plots` (ms), `draws` (a count). A frame not drawn has a work of 0.
+  `arrows`, `plots` (ms), `draws` (a count).
+  - A row is a frame from its start to the next one's: `at` is when it **ended**, `interval` its whole length, `work` our time
+    spent inside it (the board's draw, and the containers laid out during an event), the parts included. A frame not drawn has a
+    work of 0. No work is longer than its interval: a draw that goes past the frame's end is cut there, the rest is the next's.
+  - No row for the time the window was out of sight.
+- **Cut short:** a last line of a `.jsonl` that is not whole, or a last block of `frames.bin` too short, is a crash's: skip it.
+- **Late:** a frame whose interval is over the lesser of 33 ms and three of the screen's refreshes (16.7 ms at 180 Hz, 33 ms at
+  60 Hz). Its span goes from `at - interval` to `at`.
 
-| Span (kind)                                      | Parent               | Attributes of ours (`applied.`)                             |
-| ------------------------------------------------ | -------------------- | ----------------------------------------------------------- |
-| `action <kind>`                                  | none                 | `kind`, `objects`, `shown_ms` (until the screen showed it)  |
-| `open board`, `open page`                        | none, or the action  | `page`, `page_kind`, `objects`, `preview_ms`, `complete_ms` |
-| `frame late` (over 33 ms, or 3 of the screen's)  | the action, if any   | the parts of `frames.bin`                                   |
-| `long task`                                      | the action, if any   | `script`, `function`, when the browser says                 |
-| `GET /v1/…` (client), the route and not its ids  | the action or open   | OpenTelemetry's own: `http.request.method`, `http.route`, … |
-| `GET /v1/…` (server)                             | the client's         | the same, and `bytes_in`, `bytes_out`                       |
-| `db wait`, `db read`, `db write`                 | the server's request | `rows`, when known                                          |
-| `formulas calculate`                             | the server's request | `lines`                                                     |
-| `bake chunks`, `bake preview`, `bake thumbnails` | none                 | `count`                                                     |
-| `version save`                                   | the request          | `bytes`                                                     |
+| Span (kind)                                      | Parent               | Attributes of ours (`applied.`)                                                                                                       |
+| ------------------------------------------------ | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `action <kind>`                                  | none                 | `kind`, `objects`, `shown_ms` (the longest wait until the screen showed one of its events), `handled_ms` (the page's time on them)    |
+| `open board`, `open page`                        | none, or the action  | `page`, `page_kind`, `objects`, `preview_ms`, `complete_ms`                                                                           |
+| `draw`                                           | the opening          | none: from the last answer read to all of it shown                                                                                    |
+| `recorder start`                                 | `open board`         | none: what the recorder itself added to the opening                                                                                   |
+| `frame late`                                     | the action, if any   | the columns of `frames.bin`, by their names                                                                                           |
+| `long task`                                      | the action, if any   | `script`, `function`, when the browser says                                                                                           |
+| `GET /v1/…` (client), the route and not its ids  | the action or open   | `wait_ms` (until the first byte); OpenTelemetry's own: `http.request.method`, `http.route`, `http.response.status_code`, `error.type` |
+| `receive`, `decode`                              | the client's request | none: the first byte to the last; the answer read by the page                                                                         |
+| `GET /v1/…` (server)                             | the client's         | OpenTelemetry's own, and `bytes_in`, `bytes_out`                                                                                      |
+| `db wait`, `db read`, `db write`                 | the server's request | `rows`, when known                                                                                                                    |
+| `formulas calculate`                             | the server's request | `lines` (those whose result changed)                                                                                                  |
+| `bake chunks`, `bake preview`, `bake thumbnails` | none                 | `count`                                                                                                                               |
+| `version save`                                   | the request          | `bytes`                                                                                                                               |
+
+- `db read` and `db write` last as long as the connection is held: a `formulas calculate` lies inside one, and is not added to it.
+- What is left of an opening or of a request between its parts is the page busy with something else. It is not hidden: the
+  reader calculates it, and shows it as "unaccounted".
+- The kinds of an action: `move`, `resize`, `rotate`, `arrow`, `label`, `select`, `draw`, `drag`, `pan`, `zoom`, `scroll`,
+  `slide`, `turn`, `click`, `type`, `nudge`, `delete`, `undo`, `redo`, `copy`, `cut`, `paste`, `shortcut`, `key`.
 
 Metrics, every second: `applied.page.memory`, `applied.server.memory` (By), `applied.objects.loaded`, `applied.objects.shown`,
-`applied.changes.waiting`, `applied.chunks.loaded` (gauges), and `applied.frame.interval` (a histogram, ms).
+`applied.changes.waiting`, `applied.chunks.loaded` (gauges), and `applied.frame.interval` (a histogram, ms, delta: each point
+holds its own second). `applied.page.memory` has no point while the browser gives the same figure again, which it does for
+minutes: a figure missing, rather than a false one.
+
+**For a script that plays a journey:** `?record&journey=<name>&play=<n>&run=<id>` (letters, digits, `-`, `_`, `.`) starts the
+recording. The page then has `window.__recorder`, `{ id, stop() }`: `stop()` answers `{ id, folder }` once the last rows are
+sent and every file is written whole. A change of page stays in the same recording. An example of all this is in
+`packages/contracts/fixtures/session/`.
 
 ### Performance, to be measured
 
@@ -165,6 +193,43 @@ design is drawn meanwhile.
 - An alarm, a figure followed over weeks, several PCs in one view: Grafana does it, by the export.
 - The person's own time spent on a page or a task ("time tracking"): another feature, if wanted.
 - Dashboards made by the person on a whiteboard: the plots do them already, and the example shows one.
+
+## As built
+
+### S1, the recorder (2026-12-23)
+
+**Where:** `apps/web/src/session/` (`probe.ts` alone is in the first script; `recorder.ts` and the rest are fetched when a
+recording starts), `crates/applied-server/src/trace.rs` (spans and marks), `sessions.rs` (folders and files),
+`session_routes.rs` (routes, and the layer that times the others).
+
+**Decided while building:**
+
+- **A `traceparent` names the thread, and the server answers with the route** (`x-applied-route`), so that both spans have the same
+  name and no address is ever kept.
+- **A request's times are the browser's own** (its resource timing), and so are those by which the two clocks are compared.
+  Measured by the page, they were late by all its thread was busy: up to 28 ms on a page slowed on purpose. Now a server's
+  span lies inside its client's to 0.03 ms.
+- **One recording at a time a server:** another started ends the first (`closed`). A page that says nothing for 90 s, or that
+  closes, ends its own.
+- **What is sent twice is written once:** each sending has a number.
+- **Long tasks:** the browser names the recorder's file for the code that goes on after a `fetch`, since it is wrapped. No script is
+  written then. A script that is not the app's is `other`.
+- **The recorder adds to an opening** its start and its code: about 15 ms (361 ms for 346), shown as `recorder start`.
+
+**Measured** (Edge, 180 Hz, two other sessions building on the same PC):
+
+| What                                                   | Limit            | Measured                                                                    |
+| ------------------------------------------------------ | ---------------- | --------------------------------------------------------------------------- |
+| First script, off                                      | +0.5 KB          | +0.3 KB (440.0 KB)                                                          |
+| A frame's draw, off, against dev                       | nothing moves    | no difference past the 0.1 ms the overlay shows                             |
+| On, a frame                                            | 0.1 ms           | 0.01 ms                                                                     |
+| On, frames over 33 ms, 1 000 000 bricks panned, zoomed | no more than off | 0, as off (5 plays of 1 000 frames each)                                    |
+| On, a request                                          | 2 %              | about 0.01 ms: within the noise from 1 ms on, 8 % of the shortest (0.18 ms) |
+
+**Two slownesses put in on purpose,** then taken out: 50 ms in the texts' layout is found in `texts` (47 to 51 ms) of each frame
+late under the move; 200 ms in the changes' write is found in its `db write` (261 ms, for about 65 without), three spans under the same move.
+
+**Not there yet:** the Session window and the export (S3, S4). A `find a value` is one `formulas calculate`, without its `lines`.
 
 ## Open questions
 
