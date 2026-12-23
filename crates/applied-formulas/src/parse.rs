@@ -701,6 +701,7 @@ impl Formula {
             bars: 0,
             spanning: false,
             own: Vec::new(),
+            drawn: false,
             typed,
             leaves: chars.contains(&'\n').then(Vec::new),
         };
@@ -1335,6 +1336,8 @@ pub(crate) struct Reader<'a> {
     pub(crate) spanning: bool,
     /// The letters of the functions around, which are never units: "t -> 2t" is twice t, not two tonnes.
     pub(crate) own: Vec<String>,
+    /// Whether what is read is drawn by a plot, whose letters leave "9.81 m/s^2" its unit.
+    drawn: bool,
     /// Set when a person types the formula: what is read then is told in typed.rs.
     pub(crate) typed: Option<Typing<'a>>,
     /// Where each value and name starts, when the formula has several lines.
@@ -1359,6 +1362,7 @@ impl<'a> Reader<'a> {
             bars: 0,
             spanning: false,
             own: Vec::new(),
+            drawn: false,
             typed: Some(typing),
             leaves: None,
         }
@@ -1401,6 +1405,7 @@ impl Reader<'_> {
             bars: self.bars,
             spanning: self.spanning,
             own: self.own.clone(),
+            drawn: self.drawn,
             typed: self.typed,
             leaves: None,
         }
@@ -2005,11 +2010,37 @@ impl Reader<'_> {
         })
     }
 
+    // Whether a letter of its own that follows a number is a unit all the same, being over another one: "9.81 m/s^2" in
+    // what is drawn along a letter m (docs/specs/formulas-for-people.md, item 27). Not right after the number, 2t/h, nor
+    // over a letter or a line that divides
+    fn unit_over_another(&self, end: usize) -> bool {
+        let Ok(Some((unit, after))) = read_at(self.chars, end, false) else {
+            return false;
+        };
+
+        // "m per s", as it is kept: nothing else is written so
+        if self
+            .text(end, after)
+            .split_whitespace()
+            .any(|word| word == "per")
+        {
+            return true;
+        }
+
+        self.drawn
+            && self.chars.get(end).is_some_and(|c| c.is_whitespace())
+            && self.typed.is_some_and(|typed| {
+                under_at(self.chars, after, Some(&unit)).is_some_and(|(_, name, _)| {
+                    !self.own.contains(&name) && !typed.names.knows(&[name], typed.here)
+                })
+            })
+    }
+
     // What follows a number or a list, from `start` to `end`, where the reader stands: its unit, or whether it is
     // in per cent
     fn unit_after(&mut self, start: usize, end: usize) -> Result<(Option<Held>, bool), Fault> {
         let no_unit = matches!(token(self.chars, end).0, Token::Word(ref word)
-            if self.is_step(word) || self.own.contains(word));
+            if self.is_step(word) || (self.own.contains(word) && !self.unit_over_another(end)));
         let unit = if no_unit || (self.typed.is_some() && self.unit_is_letter(start, end)) {
             Ok(None)
         } else {
@@ -2181,11 +2212,13 @@ impl Reader<'_> {
         let mut range = None;
         let mut ranges = Vec::new();
         let outer = self.own.len();
+        let drawn = self.drawn;
 
         // "int(2x; x = 0..1)": the letters it is about are no units in it
-        if matches!(what, Called::Func(func) if func.is_algebra() || func == Func::Floor)
-            || (what == Called::Func(Func::Diff) && !matches!(self.peek().0, Token::Sign('[')))
-        {
+        let algebra = matches!(what, Called::Func(func) if func.is_algebra() || func == Func::Floor)
+            || (what == Called::Func(Func::Diff) && !matches!(self.peek().0, Token::Sign('[')));
+
+        if algebra {
             self.own.extend(self.letters_about());
         }
 
@@ -2197,6 +2230,7 @@ impl Reader<'_> {
                 }
 
                 let draws = matches!(what, Called::Func(Func::Plot | Func::Plot3d | Func::Polar));
+                self.drawn = draws || (drawn && !algebra);
 
                 // "x = 0..10" is a range, "x = 3" the line where it holds
                 if draws && !args.is_empty() && self.range_comes() && self.through_comes() {
@@ -2262,6 +2296,7 @@ impl Reader<'_> {
         }
 
         self.own.truncate(outer);
+        self.drawn = drawn;
 
         self.bars = bars;
         self.calls -= 1;
