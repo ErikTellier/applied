@@ -266,6 +266,23 @@ impl Mark {
         })))
     }
 
+    /// around
+    ///
+    /// Args:    work: what the step does, on this thread
+    /// Returns: what it gives, the steps marked meanwhile this one's children: a work no request asked for
+    ///          (a bake) tells its waits and its writes too
+    pub fn around<T>(&self, work: impl FnOnce() -> T) -> T {
+        let _working = self.0.as_ref().map(|open| {
+            Working::on(Some(Cause {
+                sink: open.sink.clone(),
+                trace: open.span.trace,
+                id: open.span.id,
+            }))
+        });
+
+        work()
+    }
+
     /// span
     ///
     /// Returns: the span, to say more of it; None while nothing is recorded

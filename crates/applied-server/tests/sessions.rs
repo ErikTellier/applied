@@ -178,6 +178,36 @@ fn holds_each_requests_spans_together_under_many_at_once() {
 }
 
 #[test]
+fn tells_what_a_bake_waited_for_and_wrote() {
+    let (_place, board) = Place::new("bakes");
+    serve(&board, async |app| {
+        let id = start(&app).await;
+        let version = get(&app, "/v1/board", &[]).await.json()["version"].clone();
+        let changes = json!({ "changes": [{ "op": "create", "ref": "a", "brick": plain(0, 0) }] });
+        let to = format!("/v1/board/{version}/changes");
+        assert_eq!(send_json(&app, "POST", &to, &changes).await.status, 200);
+        tokio::time::sleep(Duration::from_millis(2_600)).await;
+        let spans = spans(&stop(&app, &id).await);
+        let bake = spans
+            .iter()
+            .find(|span| {
+                span["name"] == "bake chunks" && fact(span, "applied.count").as_deref() == Some("1")
+            })
+            .expect("the bake of the change");
+        let steps: Vec<&Value> = spans
+            .iter()
+            .filter(|span| span["parentSpanId"] == bake["spanId"])
+            .collect();
+        let names: Vec<&str> = steps
+            .iter()
+            .filter_map(|span| span["name"].as_str())
+            .collect();
+        assert_eq!(names, ["db wait", "db write"]);
+        assert!(steps.iter().all(|step| step["traceId"] == bake["traceId"]));
+    });
+}
+
+#[test]
 fn writes_nothing_of_what_the_project_holds() {
     let (_place, board) = Place::new("words");
     serve(&board, async |app| {

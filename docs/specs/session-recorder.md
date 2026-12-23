@@ -127,21 +127,21 @@ first.
 - **Late:** a frame whose interval is over the lesser of 33 ms and three of the screen's refreshes (16.7 ms at 180 Hz, 33 ms at
   60 Hz). Its span goes from `at - interval` to `at`.
 
-| Span (kind)                                      | Parent               | Attributes of ours (`applied.`)                                                                                                       |
-| ------------------------------------------------ | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| `action <kind>`                                  | none                 | `kind`, `objects`, `shown_ms` (the longest wait until the screen showed one of its events), `handled_ms` (the page's time on them)    |
-| `open board`, `open page`                        | none, or the action  | `page`, `page_kind`, `objects`, `preview_ms`, `complete_ms`                                                                           |
-| `draw`                                           | the opening          | none: from the last answer read to all of it shown                                                                                    |
-| `recorder start`                                 | `open board`         | none: what the recorder itself added to the opening                                                                                   |
-| `frame late`                                     | the action, if any   | the columns of `frames.bin`, by their names                                                                                           |
-| `long task`                                      | the action, if any   | `script`, `function`, when the browser says                                                                                           |
-| `GET /v1/…` (client), the route and not its ids  | the action or open   | `wait_ms` (until the first byte); OpenTelemetry's own: `http.request.method`, `http.route`, `http.response.status_code`, `error.type` |
-| `receive`, `decode`                              | the client's request | none: the first byte to the last; the answer read by the page                                                                         |
-| `GET /v1/…` (server)                             | the client's         | OpenTelemetry's own, and `bytes_in`, `bytes_out`                                                                                      |
-| `db wait`, `db read`, `db write`                 | the server's request | `rows`, when known                                                                                                                    |
-| `formulas calculate`                             | the server's request | `lines` (those whose result changed)                                                                                                  |
-| `bake chunks`, `bake preview`, `bake thumbnails` | none                 | `count`                                                                                                                               |
-| `version save`                                   | the request          | `bytes`                                                                                                                               |
+| Span (kind)                                      | Parent                          | Attributes of ours (`applied.`)                                                                                                       |
+| ------------------------------------------------ | ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `action <kind>`                                  | none                            | `kind`, `objects`, `shown_ms` (the longest wait until the screen showed one of its events), `handled_ms` (the page's time on them)    |
+| `open board`, `open page`                        | none, or the action             | `page`, `page_kind`, `objects`, `preview_ms`, `complete_ms`                                                                           |
+| `draw`                                           | the opening                     | none: from the last answer read to all of it shown                                                                                    |
+| `recorder start`                                 | `open board`                    | none: what the recorder itself added to the opening                                                                                   |
+| `frame late`                                     | the action, if any              | the columns of `frames.bin`, by their names                                                                                           |
+| `long task`                                      | the action, if any              | `script`, `function`, when the browser says                                                                                           |
+| `GET /v1/…` (client), the route and not its ids  | the action or open              | `wait_ms` (until the first byte); OpenTelemetry's own: `http.request.method`, `http.route`, `http.response.status_code`, `error.type` |
+| `receive`, `decode`                              | the client's request            | none: the first byte to the last; the answer read by the page                                                                         |
+| `GET /v1/…` (server)                             | the client's                    | OpenTelemetry's own, and `bytes_in`, `bytes_out`                                                                                      |
+| `db wait`, `db read`, `db write`                 | the server's request, or a bake | `rows`, when known                                                                                                                    |
+| `formulas calculate`                             | the server's request            | `lines` (those whose result changed)                                                                                                  |
+| `bake chunks`, `bake preview`, `bake thumbnails` | none                            | `count`                                                                                                                               |
+| `version save`                                   | the request                     | `bytes`                                                                                                                               |
 
 - `db read` and `db write` last as long as the connection is held: a `formulas calculate` lies inside one, and is not added to it.
 - What is left of an opening or of a request between its parts is the page busy with something else. It is not hidden: the

@@ -67,6 +67,7 @@ use crate::raster::{
     HIGHLIGHTER_TINT, ICON_TINT, TEXT_BAR, is_pictured, is_rich, rich_bars, tint, title_bar,
 };
 use crate::surface_paint::surface_pixels;
+use crate::trace::writing;
 
 /// A thumbnail's long side, in pixels.
 pub const THUMB_SIDE: usize = 384;
@@ -261,9 +262,7 @@ pub fn bake_thumbs(reader: &mut Connection, writer: &Mutex<Connection>) -> Resul
     let Some(bake) = planned.filter(|bake| !bake.rows.is_empty() || !bake.gone.is_empty()) else {
         return Ok(0);
     };
-    let mut writer = writer
-        .lock()
-        .map_err(|_| "The writer's lock is poisoned.")?;
+    let mut writer = writing(writer)?;
     let transaction = writer.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let written = write_thumbs(&transaction, &bake)?;
     transaction.commit()?;

@@ -219,7 +219,7 @@ async fn run(
                     .lock()
                     .map_err(|_| "The baker's lock is poisoned.")?;
                 let work = timing.work("bake chunks");
-                let baked = bake_changes(&mut reader, &chunk_writer);
+                let baked = around(work.as_ref(), || bake_changes(&mut reader, &chunk_writer));
                 baked_so_many(
                     work,
                     baked
@@ -243,7 +243,7 @@ async fn run(
                 let thumbs = tokio::task::spawn_blocking(move || {
                     let mut reader = reader.lock().map_err(|_| "The baker's lock is poisoned.")?;
                     let work = timing.work("bake thumbnails");
-                    let baked = bake_thumbs(&mut reader, &writer);
+                    let baked = around(work.as_ref(), || bake_thumbs(&mut reader, &writer));
                     baked_so_many(work, baked.as_ref().ok().copied());
                     baked
                 })
@@ -284,7 +284,7 @@ async fn run(
             let baked = tokio::task::spawn_blocking(move || {
                 let mut reader = reader.lock().map_err(|_| "The baker's lock is poisoned.")?;
                 let work = timing.work("bake preview");
-                let baked = bake_preview_again(&mut reader, &writer);
+                let baked = around(work.as_ref(), || bake_preview_again(&mut reader, &writer));
                 baked_so_many(work, baked.as_ref().ok().map(|baked| usize::from(*baked)));
                 baked
             })
@@ -300,6 +300,14 @@ async fn run(
 
         // Batches saved during the bake were noticed by the notify: nothing more to do here
         sleep(Duration::ZERO).await;
+    }
+}
+
+// A bake done, its wait for the writer and its write told under its step while a session is recorded
+fn around<T>(step: Option<&Mark>, bake: impl FnOnce() -> T) -> T {
+    match step {
+        Some(step) => step.around(bake),
+        None => bake(),
     }
 }
 
