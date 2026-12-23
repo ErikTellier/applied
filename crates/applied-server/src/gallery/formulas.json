@@ -498,6 +498,94 @@
               }
             }
           ]
+        },
+        {
+          "title": "Surfaces, turned by hand",
+          "column": 2,
+          "columns": 2,
+          "cell": [420, 410],
+          "samples": [
+            {
+              "name": "Heights over a floor",
+              "try": "Double click the surface, then drag it.",
+              "see": "It turns and tilts. Escape: the turn is kept.",
+              "draw": [
+                {
+                  "op": "add",
+                  "x": 0,
+                  "y": 0,
+                  "width": 420,
+                  "height": 340,
+                  "fill": "#FFFFFF",
+                  "corners": 10,
+                  "stroke": { "color": "#94A3B8", "width": 1.5 },
+                  "color": "#111827",
+                  "name": "Waves",
+                  "formula": "plot3d(sin(x) cos(y), x = -pi..pi, y = -pi..pi)"
+                }
+              ]
+            },
+            {
+              "name": "With units",
+              "try": "Double click it, then point at the surface.",
+              "see": "The place under the pointer, in its units.",
+              "draw": [
+                {
+                  "op": "add",
+                  "x": 0,
+                  "y": 0,
+                  "width": 420,
+                  "height": 340,
+                  "fill": "#FFFFFF",
+                  "corners": 10,
+                  "stroke": { "color": "#94A3B8", "width": 1.5 },
+                  "color": "#111827",
+                  "name": "Kinetic energy",
+                  "formula": "plot3d(0.5 m v^2, m = 0 kg..2 kg, v = 0 m/s..10 m/s)"
+                }
+              ]
+            },
+            {
+              "name": "Places given by two letters",
+              "try": "Double click it, then press the arrow keys.",
+              "see": "The ring turns, as long on its three axes.",
+              "draw": [
+                {
+                  "op": "add",
+                  "x": 0,
+                  "y": 0,
+                  "width": 420,
+                  "height": 340,
+                  "fill": "#FFFFFF",
+                  "corners": 10,
+                  "stroke": { "color": "#94A3B8", "width": 1.5 },
+                  "color": "#111827",
+                  "name": "Torus",
+                  "formula": "plot3d(((2 + cos(v)) cos(u), (2 + cos(v)) sin(u), sin(v)), u = 0..2pi, v = 0..2pi)"
+                }
+              ]
+            },
+            {
+              "name": "Two that cross",
+              "try": "Double click it, then turn the wheel over it.",
+              "see": "Another range, worked out again; a line where they meet.",
+              "draw": [
+                {
+                  "op": "add",
+                  "x": 0,
+                  "y": 0,
+                  "width": 420,
+                  "height": 340,
+                  "fill": "#FFFFFF",
+                  "corners": 10,
+                  "stroke": { "color": "#94A3B8", "width": 1.5 },
+                  "color": "#111827",
+                  "name": "A bowl and a slope",
+                  "formula": "plot3d((x^2 + y^2) / 4, 2 + x / 2, x = -3..3, y = -3..3)"
+                }
+              ]
+            }
+          ]
         }
       ]
     },

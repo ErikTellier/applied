@@ -36,6 +36,7 @@ const DRAWN: readonly NextStep[] = [
   call('boxplot', 'Box plot', 'Its middle half, its median and its extremes'),
 ];
 const PLOT = call('plot', 'Plot', 'Its curve');
+const SURFACE = call('plot3d', 'Surface', 'Its heights over a floor, turned by hand');
 const DERIVE: NextStep = {
   label: 'Derive',
   note: 'Its derivative, a function too',
@@ -157,11 +158,8 @@ export function nextSteps(
     ];
   }
 
-  if (made && answer) {
-    return REWRITTEN;
-  }
-
-  return [];
+  // One of two letters has a surface, whatever it comes from
+  return [...(made?.letters.length === 2 ? [SURFACE] : []), ...(made && answer ? REWRITTEN : [])];
 }
 
 /**

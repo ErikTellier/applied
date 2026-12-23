@@ -80,7 +80,7 @@ export function PlotEntry({
     if (next !== now) {
       view.current = next;
       setMoved(true);
-      trialsOf(desk).attempt([{ id: line.id, input: inputOf(line), view: next }], true, read);
+      trialsOf(desk).attempt([{ id: line.id, input: inputOf(line), view: [...next] }], true, read);
     }
   };
 

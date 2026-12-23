@@ -79,10 +79,16 @@ class BlockTrials {
    * attempt
    *
    * Args:    lines: what is being typed or dragged; live: whether the blocks of the board show it
-   *          (a slider); told: given the results
+   *          (a slider); told: given the results; dressed: a text the server wrote as it is to be shown (a surface
+   *          entered, turned by the page)
    * Purpose: one request at a time, the last one asked wins; nothing is written
    */
-  attempt(lines: readonly TrialLine[], live: boolean, told?: (tried: Tried) => void): void {
+  attempt(
+    lines: readonly TrialLine[],
+    live: boolean,
+    told?: (tried: Tried) => void,
+    dressed?: (key: string, text: string) => string,
+  ): void {
     const ask = (): void => {
       this.trying = true;
       // A box pressed is read first. Looked for once the press is done: it writes the formula, which is tried
@@ -96,12 +102,10 @@ class BlockTrials {
             if (live && !this.over) {
               for (const { brick, ...face } of tried.blocks) {
                 const key = keyOf(brick);
-                const fields = this.desk.host.fieldsOf(key);
+                this.take(key);
 
-                if (fields && !this.tried.has(key)) {
-                  const { text, rich = false, fill } = fields;
-                  this.tried.set(key, { text, fill, rich });
-                  this.desk.host.hold(key);
+                if (dressed) {
+                  face.text = dressed(key, face.text);
                 }
 
                 // A box that says its number itself stays the text it is
@@ -144,6 +148,31 @@ class BlockTrials {
     }
   }
 
+  /**
+   * draw
+   *
+   * Args:    key: a block's; text: what it shows from now on, by the page alone
+   * Purpose: a surface turned under the hand: nothing is asked nor written until it is settled
+   */
+  draw(key: string, text: string): void {
+    this.take(key);
+    this.desk.host.show(key, { text });
+  }
+
+  // What a block shows kept, before it shows something else
+  private take(key: string): void {
+    // One name for a block: the page may know it by the reference it was made by, and the server by its number
+    const id = this.desk.idOf(key);
+    const name = id === undefined ? key : keyOf(id);
+    const fields = this.desk.host.fieldsOf(name);
+
+    if (fields && !this.tried.has(name)) {
+      const { text, rich = false, fill } = fields;
+      this.tried.set(name, { text, fill, rich });
+      this.desk.host.hold(name);
+    }
+  }
+
   // Whether the value dragged was let go since the last trial was asked
   private over = true;
 
@@ -161,7 +190,8 @@ class BlockTrials {
     this.over = true;
     this.next = undefined;
     this.tried.clear();
-    const stays = await kept;
+    // Given up, at once: a surface entered again meanwhile would be put back as it was before
+    const stays = kept === false ? false : await kept;
 
     for (const [key, fields] of tried) {
       if (!stays) {

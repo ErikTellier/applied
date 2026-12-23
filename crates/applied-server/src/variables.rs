@@ -35,7 +35,7 @@ use applied_contracts::layout::{
 };
 use applied_contracts::look::{PILL_RADIUS, frame_radius, free_look_of, pack_free_look};
 use applied_contracts::style_more::{EffectKind, FillKind, StyleMore, format_style, parse_style};
-use applied_formulas::plot::View;
+use applied_formulas::plot::Sight;
 use flate2::read::GzDecoder;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
@@ -176,7 +176,7 @@ pub struct Variable {
     /// Whether its formula is only written, without a value (step 4 of the same)
     pub written: bool,
     /// What its plot was zoomed or panned to (docs/specs/plots-and-algebra.md, item 14)
-    pub view: Option<View>,
+    pub view: Option<Sight>,
     /// How its result is shown when it is known exactly: 0 both ways, 1 exact, 2 as a number (item 26 of the same)
     pub form: i64,
 }
@@ -428,10 +428,13 @@ impl Variable {
 
 /// read_view
 ///
-/// Args:    text: a plot's view as stored, a JSON list of its four ends
+/// Args:    text: a plot's view as stored, a JSON list: its four ends, and for a surface turned how it is turned and
+///          tilted, in radians, the four being null when its range is its formula's
 /// Returns: the view; None for one that cannot be drawn
-pub fn read_view(text: &str) -> Option<View> {
-    serde_json::from_str(text).ok().and_then(View::new)
+pub fn read_view(text: &str) -> Option<Sight> {
+    serde_json::from_str::<Vec<Option<f64>>>(text)
+        .ok()
+        .and_then(|ends| Sight::new(&ends))
 }
 
 /// view_of
@@ -447,7 +450,7 @@ pub fn view_of(entry: &Value) -> Result<Option<Option<String>>, String> {
             let text = view.to_string();
             match read_view(&text) {
                 Some(_) => Ok(Some(Some(text))),
-                None => Err("view: needs the ends of x, then those of y, the smaller first".into()),
+                None => Err("view: needs the ends of x, then those of y, the smaller first, and for a surface turned its turn and its tilt in radians, the four ends then being null to keep the formula's range".into()),
             }
         }
     }

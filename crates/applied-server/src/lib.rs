@@ -44,6 +44,7 @@ pub mod rebake;
 pub mod seed;
 pub mod site;
 pub mod store;
+mod surface_paint;
 pub mod text_formulas;
 pub mod text_looks;
 pub mod thumbs;

@@ -21,6 +21,7 @@ use crate::laws::Law;
 use crate::orders;
 use crate::parse::{Cmp, Const, Formula, Func, Node, Op, Range, Ref, height_of, plot_parts};
 use crate::plot::{self, Axis, Mark, Marked, Plot, Samples};
+use crate::surface::{self, Surfaces};
 use crate::traces;
 use crate::unit::{Dims, Held, MAX_HALVES, PLAIN, Unit, natural};
 use crate::value::{
@@ -38,6 +39,11 @@ const PLOT_STEPS: u64 = 3_000_000;
 const PLOT_SHARE: u64 = 8;
 /// The range of a plot that says none.
 const PLOT_RANGE: (f64, f64) = (-10.0, 10.0);
+/// The same for each letter of a surface that says none.
+const SURFACE_RANGE: (f64, f64) = (-5.0, 5.0);
+const TWO_LETTERS: &str = "plot3d draws a function of two letters: plot3d(sin(x) cos(y))";
+const TOO_BROKEN: &str =
+    "This surface breaks in too many places to be drawn: write shorter ranges, x = a..b, y = c..d";
 /// How deep functions may call functions that call functions.
 const MAX_DEPTH: usize = 64;
 
@@ -108,6 +114,15 @@ struct Run<'a, 'f> {
     keeps: Keeps,
 }
 
+// What a plot3d draws: a height over the floor, or a place given by two letters over their ranges
+enum Raised {
+    Height(Function),
+    Placed {
+        functions: Vec<Function>,
+        ends: [(Quantity, Quantity); 2],
+    },
+}
+
 fn test(holds: bool) -> Value {
     Value::Test(Test { holds, over: None })
 }
@@ -139,7 +154,7 @@ pub(crate) fn not_a_number(value: &Value) -> Fault {
                 "A list is not one number: take one of its values, as L[1], or a summary, as mean(L)"
             }
             Value::Function(_) => "A function is not a number: call it, as f(2)",
-            Value::Plot(_) => "A plot is not a number",
+            Value::Plot(_) | Value::Surfaces(_) => "A plot is not a number",
             Value::Law(_) => "A law of chance is not a number: draw it with sample, or read it with pdf, cdf or inverse",
             Value::Exact(_) => "This is not one number",
             Value::Tested(_) => "A test of hypotheses is read by its p-value: pvalue(T)",
@@ -509,7 +524,7 @@ fn as_test(value: Value) -> Result<bool, Fault> {
         Value::Number(_) => refused("A number is not true or false: compare it, with < or ="),
         Value::List(_) => refused("A list is not true or false: take one of its values, as L[1]"),
         Value::Function(_) => refused("A function is not true or false: call it, as f(2)"),
-        Value::Plot(_) => refused("A plot is not true or false"),
+        Value::Plot(_) | Value::Surfaces(_) => refused("A plot is not true or false"),
         Value::Law(_) => refused("A law of chance is not true or false"),
         Value::Exact(_) => refused("An answer of the algebra is not true or false"),
         Value::Tested(_) => refused("A test of hypotheses is a p-value: compare it, as T < 0.05"),
@@ -592,6 +607,7 @@ impl Made {
                 Value::List(_)
                 | Value::Function(_)
                 | Value::Plot(_)
+                | Value::Surfaces(_)
                 | Value::Law(_)
                 | Value::Pairs(_),
             ) => {
@@ -1125,7 +1141,10 @@ impl<'f> Run<'_, 'f> {
     // A function of the engine called; node: the whole call
     fn call(&mut self, func: Func, args: &'f [Node], node: &'f Node) -> Result<Value, Fault> {
         match func {
-            Func::Plot => return self.plot(args),
+            Func::Plot | Func::Plot3d => return self.plot(func, args),
+            Func::Triple => {
+                return refused("Three functions are drawn by plot3d: plot3d((u, v, u v))");
+            }
             _ if func.is_algebra() => {
                 return match self.algebra(func, args)? {
                     Value::Exact(answer) => self.answer_read(&answer),
@@ -1135,7 +1154,7 @@ impl<'f> Run<'_, 'f> {
                     value => Ok(value),
                 };
             }
-            _ if func.draws_lists() => return self.plot(std::slice::from_ref(node)),
+            _ if func.draws_lists() => return self.plot(Func::Plot, std::slice::from_ref(node)),
             _ if func.fits() => return self.fitted(func, args),
             _ if func.is_law() => return self.law(func, args),
             Func::Pdf | Func::Cdf | Func::Inverse => return self.of_law(func, args),
@@ -1305,7 +1324,7 @@ impl<'f> Run<'_, 'f> {
                 count += match self.node(arg)? {
                     Value::List(list) => list.len(),
                     Value::Pairs(pairs) => pairs.0.len(),
-                    Value::Function(_) | Value::Plot(_) | Value::Law(_) => {
+                    Value::Function(_) | Value::Plot(_) | Value::Surfaces(_) | Value::Law(_) => {
                         return refused("A function has no values to count");
                     }
                     _ => 1,
@@ -1943,9 +1962,9 @@ impl<'f> Run<'_, 'f> {
     }
 
     // plot(sin(x), x = 0..6), with the steps of its own
-    fn plot(&mut self, args: &'f [Node]) -> Result<Value, Fault> {
+    fn plot(&mut self, func: Func, args: &'f [Node]) -> Result<Value, Fault> {
         let mut steps = PLOT_STEPS;
-        let made = Run {
+        let mut run = Run {
             lines: self.lines,
             loose: self.loose,
             steps: &mut steps,
@@ -1954,8 +1973,12 @@ impl<'f> Run<'_, 'f> {
             draws: self.draws,
             // A curve has a gap where it is not real, whatever is made of its roots after
             keeps: self.keeps.max(Keeps::Roots),
-        }
-        .plotted(args);
+        };
+        let made = if func == Func::Plot3d {
+            run.raised(args)
+        } else {
+            run.plotted(args)
+        };
         self.step((PLOT_STEPS - steps) / PLOT_SHARE)?;
         made
     }
@@ -2238,26 +2261,6 @@ impl<'f> Run<'_, 'f> {
             )?);
         }
 
-        let axis = |like: &Quantity, (from, to): (f64, f64)| {
-            let widest = Quantity {
-                value: from.abs().max(to.abs()),
-                ..like.clone()
-            };
-
-            match widest.unit() {
-                Some(unit) => Axis {
-                    from: (from - unit.offset) / unit.factor,
-                    to: (to - unit.offset) / unit.factor,
-                    unit: unit.text(),
-                },
-                None => Axis {
-                    from,
-                    to,
-                    unit: String::new(),
-                },
-            }
-        };
-
         let letter = functions
             .iter()
             .zip(&sources)
@@ -2335,6 +2338,449 @@ impl<'f> Run<'_, 'f> {
             letter,
             marks: marks.into(),
         })))
+    }
+
+    // plot3d(sin(x) cos(y), x = 0..6, y = 0..6): each function sampled over a grid (surface.rs)
+    fn raised(&mut self, args: &'f [Node]) -> Result<Value, Fault> {
+        let (parts, floor) = plot_parts(args);
+
+        if parts.len() > surface::MOST_PARTS {
+            return refused("plot3d draws four surfaces at most, one a colour");
+        }
+
+        let mut given = Vec::with_capacity(2);
+
+        for range in floor {
+            given.push(self.ends(range)?);
+        }
+
+        let moved = match (self.lines.view.x, self.lines.view.y) {
+            (Some(x), Some(y)) => Some([x, y]),
+            _ => None,
+        };
+        let usual = || {
+            (
+                Quantity::plain(SURFACE_RANGE.0),
+                Quantity::plain(SURFACE_RANGE.1),
+            )
+        };
+        let mut floor = given.into_iter();
+        let (x, y) = (
+            floor.next().unwrap_or_else(usual),
+            floor.next().unwrap_or_else(usual),
+        );
+        // Those of the letters the floor is drawn over, x and y unless a function or a range says others
+        let mut letters: Option<Vec<String>> = None;
+        let mut raised = Vec::with_capacity(parts.len());
+
+        for part in parts {
+            if let Node::Call(Func::Triple, own) = part {
+                raised.push(self.triple(own)?);
+                continue;
+            }
+
+            let function = match self.node(part)? {
+                Value::Function(function) if function.letters.len() == 2 => {
+                    // plot3d(P, U = 0..5, R = 1..2) names it, its letters unread
+                    let at = vec![Value::Number(x.0.clone()), Value::Number(y.0.clone())];
+                    let named = match self.called(&function, at) {
+                        Ok(Value::Function(named)) if named.letters.len() != 2 => {
+                            return refused(TWO_LETTERS);
+                        }
+                        Ok(Value::Function(named)) => Some(named),
+                        _ => None,
+                    };
+                    letters.get_or_insert_with(|| function.letters.to_vec());
+                    named.unwrap_or(function)
+                }
+                _ => return refused(TWO_LETTERS),
+            };
+            raised.push(Raised::Height(function));
+        }
+
+        // Each step as long on the three axes, as soon as one is placed by two letters: a circle is round. A height is
+        // then placed by its own two, x and y
+        let equal = raised
+            .iter()
+            .any(|one| matches!(one, Raised::Placed { .. }));
+
+        if equal {
+            for one in &mut raised {
+                if let Raised::Height(function) = one {
+                    *one = Raised::Placed {
+                        functions: vec![function.clone()],
+                        ends: [x.clone(), y.clone()],
+                    };
+                }
+            }
+
+            return self.placed(parts, raised, letters, moved);
+        }
+
+        let floor = moved.unwrap_or([(x.0.value, x.1.value), (y.0.value, y.1.value)]);
+        let forms = vec![surface::Form::Heights; raised.len()];
+        let functions: Vec<Function> = raised
+            .into_iter()
+            .filter_map(|one| match one {
+                Raised::Height(function) => Some(function),
+                Raised::Placed { .. } => None,
+            })
+            .collect();
+        let likes = (&x.0, &y.0);
+        let mut side = surface::side_of(&forms, 0);
+
+        loop {
+            let mut unit: Option<Quantity> = None;
+            let mut why = None;
+            let mut values = Vec::with_capacity(functions.len());
+
+            for function in &functions {
+                let own = surface::grid(floor, side, &mut |x, y| {
+                    self.over_floor(function, likes, (x, y))
+                });
+                let mut found = Vec::with_capacity(own.len());
+
+                for value in own {
+                    found.push(match value {
+                        Ok(value) => {
+                            let first = unit.get_or_insert_with(|| value.clone());
+                            same_unit(first, &value, "drawn together")?;
+                            Some(value.value)
+                        }
+                        Err(Fault::TooLong) => return Err(Fault::TooLong),
+                        Err(fault) => {
+                            why.get_or_insert(fault);
+                            None
+                        }
+                    });
+                }
+
+                // Nowhere a height: why, as its formula alone would say it. Moved away from it, it is only empty
+                if moved.is_none()
+                    && found.iter().all(Option::is_none)
+                    && let Some(why) = why.take()
+                {
+                    return Err(why);
+                }
+
+                values.push(found);
+            }
+
+            let met: Vec<f64> = values.iter().flatten().copied().flatten().collect();
+            let seen = surface::spread(met).unwrap_or((-1.0, 1.0));
+            let like = unit.unwrap_or_else(|| Quantity::plain(0.0));
+            let tall = self.lines.view.tall.unwrap_or_else(|| {
+                let (low, high) = seen;
+                // A level surface stands in the middle
+                let (low, high) = if high - low > 1e-9 * low.abs().max(high.abs()) {
+                    (low, high)
+                } else {
+                    let room = low.abs().max(high.abs()).max(1e-300) / 2.0;
+                    let room = if low == 0.0 && high == 0.0 { 1.0 } else { room };
+                    (low - room, high + room)
+                };
+                in_steps(&like, (low, high), (high - low) / 4.0)
+            });
+            let room = surface::Room::new([floor[0], floor[1], tall], false);
+            let mut made = Vec::with_capacity(functions.len());
+
+            for (function, values) in functions.iter().zip(&values) {
+                made.push(surface::heights(values, side, &room, &mut |x, y| {
+                    self.over_floor(function, likes, (x, y))
+                        .ok()
+                        .map(|value| value.value)
+                }));
+            }
+
+            // Its steps spent, what is missing would be taken for a hole
+            if *self.steps == 0 {
+                return Err(Fault::TooLong);
+            }
+
+            let taken: usize = made
+                .iter()
+                .map(|part| surface::signs_of(part.form, &part.cuts))
+                .sum();
+
+            if let Some(coarser) = surface::coarser(&forms, taken, side) {
+                if coarser == 0 {
+                    return refused(TOO_BROKEN);
+                }
+
+                side = coarser;
+                continue;
+            }
+
+            let mut titles = letters.unwrap_or_else(|| vec!["x".to_owned(), "y".to_owned()]);
+            titles.push("z".to_owned());
+            return Ok(Value::Surfaces(Box::new(Surfaces {
+                axes: [
+                    axis(&x.0, floor[0]),
+                    axis(&y.0, floor[1]),
+                    axis(&like, tall),
+                ],
+                letters: [
+                    std::mem::take(&mut titles[0]),
+                    std::mem::take(&mut titles[1]),
+                    std::mem::take(&mut titles[2]),
+                ],
+                view: plot::View {
+                    x: floor[0],
+                    y: floor[1],
+                },
+                height: tall,
+                equal: false,
+                turn: self.lines.view.turn,
+                parts: made.into(),
+                sources: parts.to_vec().into(),
+            })));
+        }
+    }
+
+    // A surface's three functions, and the ranges of their two letters
+    fn triple(&mut self, own: &'f [Node]) -> Result<Raised, Fault> {
+        let (functions, ranges) = plot_parts(own);
+        let mut found = Vec::with_capacity(3);
+
+        for function in functions {
+            match self.node(function)? {
+                Value::Function(function) if function.letters.len() == 2 => found.push(function),
+                _ => return refused(TWO_LETTERS),
+            }
+        }
+
+        let around = || (Quantity::plain(0.0), Quantity::plain(std::f64::consts::TAU));
+        let ends = match ranges {
+            [u, v] => [self.ends(u)?, self.ends(v)?],
+            _ => [around(), around()],
+        };
+        Ok(Raised::Placed {
+            functions: found,
+            ends,
+        })
+    }
+
+    // A height at a place of the floor
+    fn over_floor(
+        &mut self,
+        function: &Function,
+        (across, along): (&Quantity, &Quantity),
+        (x, y): (f64, f64),
+    ) -> Result<Quantity, Fault> {
+        self.step(1)?;
+        let at = |value: f64, like: &Quantity| {
+            Value::Number(Quantity {
+                value,
+                ..like.clone()
+            })
+        };
+        finite(as_number(
+            self.called(function, vec![at(x, across), at(y, along)])?,
+        )?)
+    }
+
+    // Where two letters place a surface: by three functions, or, of a height alone, over themselves
+    fn place(
+        &mut self,
+        functions: &[Function],
+        likes: (&Quantity, &Quantity),
+        (u, v): (f64, f64),
+    ) -> Result<[Quantity; 3], Fault> {
+        if let [height] = functions {
+            let z = self.over_floor(height, likes, (u, v))?;
+            let at = |value: f64, like: &Quantity| Quantity {
+                value,
+                ..like.clone()
+            };
+            return Ok([at(u, likes.0), at(v, likes.1), z]);
+        }
+
+        Ok([
+            self.over_floor(&functions[0], likes, (u, v))?,
+            self.over_floor(&functions[1], likes, (u, v))?,
+            self.over_floor(&functions[2], likes, (u, v))?,
+        ])
+    }
+
+    // The surfaces of which one at least is placed by two letters: one step is as long on each axis
+    fn placed(
+        &mut self,
+        parts: &'f [Node],
+        raised: Vec<Raised>,
+        letters: Option<Vec<String>>,
+        moved: Option<[(f64, f64); 2]>,
+    ) -> Result<Value, Fault> {
+        let forms = vec![surface::Form::Placed; raised.len()];
+        let mut side = surface::side_of(&forms, 0);
+
+        loop {
+            let mut like: Option<Quantity> = None;
+            let mut why = None;
+            let mut first = Vec::with_capacity(raised.len());
+
+            for one in &raised {
+                let Raised::Placed { functions, ends } = one else {
+                    continue;
+                };
+                let likes = (&ends[0].0, &ends[1].0);
+                let whole = [0, 1].map(|letter| (ends[letter].0.value, ends[letter].1.value));
+                let found = surface::grid(whole, side, &mut |u, v| {
+                    self.place(functions, likes, (u, v))
+                });
+                let mut spots = Vec::with_capacity(found.len());
+
+                for place in found {
+                    spots.push(match place {
+                        Ok(place) => {
+                            for own in &place {
+                                let first = like.get_or_insert_with(|| own.clone());
+                                same_unit(first, own, "drawn together")?;
+
+                                // A zero goes with any unit, and says none
+                                if first.is_nothing() {
+                                    *first = own.clone();
+                                }
+                            }
+
+                            Some(place.map(|own| own.value))
+                        }
+                        Err(Fault::TooLong) => return Err(Fault::TooLong),
+                        Err(fault) => {
+                            why.get_or_insert(fault);
+                            None
+                        }
+                    });
+                }
+
+                if spots.iter().all(Option::is_none)
+                    && let Some(why) = why.take()
+                {
+                    return Err(why);
+                }
+
+                first.push((whole, spots));
+            }
+
+            let like = like.unwrap_or_else(|| Quantity::plain(0.0));
+            // What holds them, seen over the floor it was moved to
+            let within = |spot: &surface::Spot| {
+                moved.is_none_or(|floor| {
+                    (0..2).all(|axis| (floor[axis].0..=floor[axis].1).contains(&spot[axis]))
+                })
+            };
+            let own = [0, 1, 2].map(|axis| {
+                let met: Vec<f64> = first
+                    .iter()
+                    .flat_map(|(_, spots)| spots.iter().flatten())
+                    .filter(|spot| axis < 2 || within(spot))
+                    .map(|spot| spot[axis])
+                    .collect();
+                surface::spread(met)
+            });
+            let floor = [0, 1].map(|axis| {
+                moved
+                    .map(|floor| floor[axis])
+                    .or(own[axis])
+                    .unwrap_or((-1.0, 1.0))
+            });
+            let wide = floor
+                .iter()
+                .map(|(low, high)| high - low)
+                .fold(0.0, f64::max);
+            let tall = own[2].unwrap_or((-wide / 4.0, wide / 4.0));
+            let least = wide.max(if moved.is_none() {
+                tall.1 - tall.0
+            } else {
+                0.0
+            });
+            let least = if least > 0.0 { least } else { 1.0 };
+            let ends = if moved.is_some() {
+                [
+                    floor[0],
+                    floor[1],
+                    self.lines
+                        .view
+                        .tall
+                        .unwrap_or_else(|| in_steps(&like, tall, least / 6.0)),
+                ]
+            } else {
+                [floor[0], floor[1], tall].map(|ends| in_steps(&like, ends, least / 6.0))
+            };
+            let room = surface::Room::new(ends, true);
+            let mut made = Vec::with_capacity(raised.len());
+
+            for (one, (whole, mut spots)) in raised.iter().zip(first) {
+                let Raised::Placed { functions, ends } = one else {
+                    continue;
+                };
+                let likes = (&ends[0].0, &ends[1].0);
+                let mut place = |u: f64, v: f64| {
+                    self.place(functions, likes, (u, v))
+                        .ok()
+                        .map(|place| place.map(|own| own.value))
+                };
+                // Little of it seen: the grid is spent on that part
+                let seen = surface::seen_part(whole, &spots, side, &room);
+
+                if let Some(part) = seen {
+                    spots = surface::grid(part, side, &mut place);
+                }
+
+                let ends_now = seen.unwrap_or(whole);
+                let net = if functions.len() == 1 {
+                    // A height among them keeps the lines of its floor, at the axes' numbers
+                    [0, 1].map(|letter| {
+                        let (from, to) = ends_now[letter];
+                        let step = step_of(&like, least / 6.0);
+                        let first = (from / step - 1e-9).ceil() * step;
+                        ((first - from) / (to - from), step / (to - from))
+                    })
+                } else {
+                    [(0, 12.0), (1, 6.0)].map(|(letter, most)| {
+                        surface::lines_of(ends_now[letter], ends[letter].0.is_plain(), most)
+                    })
+                };
+                made.push(surface::placed(
+                    ends_now, &spots, side, &room, net, &mut place,
+                ));
+            }
+
+            if *self.steps == 0 {
+                return Err(Fault::TooLong);
+            }
+
+            let taken: usize = made
+                .iter()
+                .map(|part| surface::signs_of(part.form, &part.cuts))
+                .sum();
+
+            if let Some(coarser) = surface::coarser(&forms, taken, side) {
+                if coarser == 0 {
+                    return refused(TOO_BROKEN);
+                }
+
+                side = coarser;
+                continue;
+            }
+
+            let mut titles = letters
+                .unwrap_or_else(|| vec!["x".to_owned(), "y".to_owned()])
+                .into_iter();
+            let mut title = || titles.next().unwrap_or_default();
+            return Ok(Value::Surfaces(Box::new(Surfaces {
+                axes: room.ends.map(|ends| axis(&like, ends)),
+                letters: [title(), title(), "z".to_owned()],
+                view: plot::View {
+                    x: room.ends[0],
+                    y: room.ends[1],
+                },
+                height: room.ends[2],
+                equal: true,
+                turn: self.lines.view.turn,
+                parts: made.into(),
+                sources: parts.to_vec().into(),
+            })));
+        }
     }
 
     // What a plot draws of lists; None when it draws none
@@ -4499,6 +4945,48 @@ fn times(a: Quantity, b: Quantity, op: Op) -> Result<Quantity, Fault> {
         loose: false,
         known: None,
     })
+}
+
+// An axis in the unit its farthest end reads best in
+fn axis(like: &Quantity, (from, to): (f64, f64)) -> Axis {
+    let widest = Quantity {
+        value: from.abs().max(to.abs()),
+        ..like.clone()
+    };
+
+    match widest.unit() {
+        Some(unit) => Axis {
+            from: (from - unit.offset) / unit.factor,
+            to: (to - unit.offset) / unit.factor,
+            unit: unit.text(),
+        },
+        None => Axis {
+            from,
+            to,
+            unit: String::new(),
+        },
+    }
+}
+
+// The step an axis is counted by, near one of the SI's, a round one in the unit it is written in
+fn step_of(like: &Quantity, least: f64) -> f64 {
+    let factor = like.unit().map_or(1.0, |unit| unit.factor);
+    surface::step_near(least / factor) * factor
+}
+
+// A range from one number of its axis to another, in the unit it is written in
+fn in_steps(like: &Quantity, (low, high): (f64, f64), least: f64) -> (f64, f64) {
+    let widest = Quantity {
+        value: low.abs().max(high.abs()),
+        ..like.clone()
+    };
+    let (factor, offset) = widest
+        .unit()
+        .map_or((1.0, 0.0), |unit| (unit.factor, unit.offset));
+    let step = surface::step_near(least / factor);
+    let shown = |value: f64| (value - offset) / factor;
+    let (from, to) = surface::rounded((shown(low), shown(high)), step);
+    (from * factor + offset, to * factor + offset)
 }
 
 // The error when two quantities do not have the same unit

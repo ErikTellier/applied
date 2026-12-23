@@ -22,4 +22,5 @@ pub mod rich_text;
 pub mod set_formula;
 pub mod stroke;
 pub mod style_more;
+pub mod surface;
 pub mod title;

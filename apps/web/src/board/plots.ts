@@ -269,7 +269,7 @@ function written(value: number, step: number, comma: boolean): string {
 }
 
 /** Whether this PC writes 0,5: the numbers of the page's own are written as the server's are. */
-const writesComma = (): boolean => (0.5).toLocaleString().includes(',');
+export const writesComma = (): boolean => (0.5).toLocaleString().includes(',');
 
 // Where an axis stands: at zero, or at the side of the view that is nearest to it
 const zeroIn = ([from, to]: readonly [number, number]): number =>
@@ -433,6 +433,35 @@ export function marksOf(
   }
 
   return [...marks, ...labelsOf(plot, width, height, marks, { x, y }, comma)];
+}
+
+/** Words around a plot, of one size and face: `medium` for a weight of 500, not the text's, `italic` for a letter. */
+export interface PlotWords {
+  size: number;
+  medium: boolean;
+  italic: boolean;
+  marks: PlotMark[];
+}
+
+/**
+ * wordsIn
+ *
+ * Args:    text, place: as plotAreaOf's
+ * Returns: the plot's place and its words, for the texts' painters; undefined for a text that holds none
+ */
+export function wordsIn(
+  text: string,
+  ...place: Parameters<typeof plotAreaOf> extends [string, ...infer Rest] ? Rest : never
+): { area: PlotArea; words: PlotWords[] } | undefined {
+  const plot = plotIn(text);
+
+  if (!plot) {
+    return undefined;
+  }
+
+  const area = plotAreaOf(text, ...place);
+  const marks = marksOf(shownIn(plot, area.width, area.height), area.width, area.height);
+  return { area, words: [{ size: NUMBER_SIZE, medium: false, italic: false, marks }] };
 }
 
 /**

@@ -3,7 +3,7 @@
 import { readFileSync } from 'node:fs';
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { Plot } from '@applied/contracts/plot';
-import { askPlots } from '../../src/board/plot-code.js';
+import { plotCode } from '../../src/board/plot-code.js';
 import {
   CURVE_COLORS,
   FILLED,
@@ -35,7 +35,7 @@ const plot = (more: Partial<Plot> = {}): Plot => ({
   ...more,
 });
 // What lays a text out finds the plots' code there
-beforeAll(askPlots);
+beforeAll(() => plotCode.ask());
 
 const BOX = { across: 1, down: 1, lower: 0 };
 const texts = (one: Plot, width = 320, height = 220): string[] =>

@@ -91,6 +91,19 @@ export function resultWords(
 /** The ends of a plot's x, then those of its y. */
 export type PlotEnds = [left: number, right: number, bottom: number, top: number];
 
+/** What a plot was left showing: its ends; for a surface, those of x and of y, null for its formula's own, then how it is
+ * turned and tilted, in radians. */
+export type PlotSight =
+  | PlotEnds
+  | [
+      left: number | null,
+      right: number | null,
+      bottom: number | null,
+      top: number | null,
+      turn: number,
+      tilt: number,
+    ];
+
 /** A part of a formula set, and where it is in what is typed (LineResult.spots). */
 export type Spot = [
   left: number,
@@ -196,10 +209,10 @@ export const isInteger = (value: unknown): value is number => Number.isInteger(v
 /**
  * endsOf
  *
- * Args:    value: a plot's or a line's `view`
+ * Args:    value: a plot's `view`
  * Returns: its four ends; undefined for anything else
  */
-export function endsOf(value: unknown): PlotEnds | undefined {
+function endsOf(value: unknown): PlotEnds | undefined {
   const [left, right, bottom, top] = Array.isArray(value) ? (value as unknown[]) : [];
   return typeof left === 'number' &&
     typeof right === 'number' &&
@@ -207,6 +220,21 @@ export function endsOf(value: unknown): PlotEnds | undefined {
     typeof top === 'number'
     ? [left, right, bottom, top]
     : undefined;
+}
+
+/**
+ * sightOf
+ *
+ * Args:    value: a line's `view`
+ * Returns: what its plot was zoomed to, a surface's ends of x and of y then how it is turned and tilted; undefined for
+ *          anything else
+ */
+export function sightOf(value: unknown): PlotSight | undefined {
+  const ends = endsOf(value);
+  const [, , , , turn, tilt] = Array.isArray(value) ? (value as unknown[]) : [];
+  return typeof turn === 'number' && typeof tilt === 'number'
+    ? [...(ends ?? ([null, null, null, null] as const)), turn, tilt]
+    : ends;
 }
 
 /**

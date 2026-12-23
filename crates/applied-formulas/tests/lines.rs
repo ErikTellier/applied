@@ -320,7 +320,10 @@ fn a_sheet_goes_on_from_the_one_before() {
     same.resume(&before);
     assert!(same.calculate().is_empty());
     let mut zoomed = sheet(&base);
-    zoomed.set_view(7, applied_formulas::plot::View::new([1.0, 2.0, 0.0, 1.0]));
+    zoomed.set_view(
+        7,
+        applied_formulas::plot::Sight::new(&[Some(1.0), Some(2.0), Some(0.0), Some(1.0)]),
+    );
     zoomed.resume(&before);
     assert_eq!(zoomed.calculate(), [7]);
 }

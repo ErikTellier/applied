@@ -45,7 +45,9 @@ describe('nextSteps', () => {
       '= series(A)',
       '= A([0..5])',
     ]);
-    expect(formulas({ function: { letters: ['x', 'y'], order: 0 } })).toEqual([]);
+    // One of two letters has a surface
+    expect(formulas({ function: { letters: ['x', 'y'], order: 0 } })).toEqual(['= plot3d(A)']);
+    expect(formulas({ function: { letters: ['x', 'y', 'z'], order: 0 } })).toEqual([]);
   });
 
   it('goes on from an answer of the algebra: derived, solved, rewritten', () => {
@@ -60,6 +62,7 @@ describe('nextSteps', () => {
       '= factor(A)',
     ]);
     expect(formulas({ answer, function: { letters: ['x', 'y'], order: 0 } })).toEqual([
+      '= plot3d(A)',
       '= simplify(A)',
       '= expand(A)',
       '= factor(A)',

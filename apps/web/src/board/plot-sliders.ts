@@ -25,7 +25,7 @@ export function slidersOf(line: Variable | undefined, lines: readonly Variable[]
   }
 
   // Told by its formula, not by what it shows: it stays one while a letter dragged leaves it nothing to draw
-  if (!/^\s*plot\(/u.test(line.formula ?? '')) {
+  if (!/^\s*plot(?:3d)?\(/u.test(line.formula ?? '')) {
     return [];
   }
 

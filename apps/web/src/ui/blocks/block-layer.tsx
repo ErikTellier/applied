@@ -40,7 +40,14 @@ import { inked, nameColour, namesOn, writtenName } from '../../board/formula-nam
 import { asSeen } from '../../board/formula-pieces.js';
 import { boardSections, fieldOf, nameOf } from '../../board/lines.js';
 import { keyOf } from '../../board/live-layer.js';
-import { askPlots, holdsPlot, untilLoaded } from '../../board/plot-code.js';
+import {
+  holdsPlot,
+  holdsSurface,
+  plotCode,
+  SURFACE_SIGN,
+  surfaceCode,
+  untilLoaded,
+} from '../../board/plot-code.js';
 import { titleHolds } from '../../board/title-place.js';
 import { boardVariables } from '../../board/variables.js';
 import { loadedOnce } from '../loaded.js';
@@ -59,9 +66,17 @@ const plotPreview = loadedOnce(() =>
 const plotEntry = loadedOnce(() =>
   untilLoaded(() => import('./plot-entry.js')).then((module) => module.PlotEntry),
 );
+// And a surface's, apart: a plot fetches nothing of them
+const surfacePreview = loadedOnce(() =>
+  untilLoaded(() => import('./surface-preview.js')).then((module) => module.SurfacePreview),
+);
+const surfaceEntry = loadedOnce(() =>
+  untilLoaded(() => import('./surface-entry.js')).then((module) => module.SurfaceEntry),
+);
 
 // The functions that draw, as they are typed: no need to wait for the server's answer to fetch what draws it
 const DRAWS = /\b(?:plot|polar|points|line|scatter|histogram|bars|boxplot|pie)\s*\(/iu;
+const DRAWS_SURFACE = /\bplot3d\s*\(/iu;
 
 /** What the layer uses of the engine (the engine itself fits). */
 type BlockEngine = Pick<
@@ -172,18 +187,26 @@ export function BlockLayer({ engine, hidden, page, pages }: BlockLayerProps): Re
 
   const entered = useSyncExternalStore(blocks.subscribe, () => blocks.entered);
   const drawing = draft !== undefined && DRAWS.test(draft.input);
-  const plotted = chosen !== undefined && holdsPlot(engine.editor.fieldsOf(chosen)?.text ?? '');
+  const raising = draft !== undefined && DRAWS_SURFACE.test(draft.input);
+  const shown = chosen === undefined ? '' : (engine.editor.fieldsOf(chosen)?.text ?? '');
+  const plotted = holdsPlot(shown);
+  const raised = holdsSurface(shown);
 
   useEffect(() => {
     if (drawing) {
-      void askPlots();
+      void plotCode.ask();
       void plotPreview.load();
     }
 
-    if (plotted) {
-      void plotEntry.load();
+    if (raising) {
+      void surfaceCode.ask();
+      void surfacePreview.load();
     }
-  }, [drawing, plotted]);
+
+    if (plotted) {
+      void (raised ? surfaceEntry : plotEntry).load();
+    }
+  }, [drawing, plotted, raised, raising]);
 
   // Anything else selected, or opened, leaves the plot entered
   useEffect(() => {
@@ -341,7 +364,11 @@ export function BlockLayer({ engine, hidden, page, pages }: BlockLayerProps): Re
       )}
       {entered !== undefined && entered === chosen && (
         <div key={`plot-${entered}`} className="block-entered" data-brick={entered}>
-          <plotEntry.Slot desk={blocks} brick={entered} />
+          {raised ? (
+            <surfaceEntry.Slot desk={blocks} brick={entered} />
+          ) : (
+            <plotEntry.Slot desk={blocks} brick={entered} />
+          )}
         </div>
       )}
       {draft && (
@@ -1012,7 +1039,13 @@ function BlockEditor({
             data-unfinished={faulty && said && toFill ? '' : undefined}
             data-test={result?.test === undefined ? undefined : String(result.test)}
           >
-            {result?.plot === undefined ? gives : <plotPreview.Slot plot={result.plot} />}
+            {result?.plot === undefined ? (
+              gives
+            ) : result.plot.startsWith(SURFACE_SIGN) ? (
+              <surfacePreview.Slot plot={result.plot} />
+            ) : (
+              <plotPreview.Slot plot={result.plot} />
+            )}
           </output>
           {measured && unitField}
         </div>

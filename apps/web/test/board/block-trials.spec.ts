@@ -44,3 +44,51 @@ describe('attempt', () => {
     });
   });
 });
+
+// A surface turned by the page (docs/specs/plots-and-algebra.md, item 15c)
+describe('draw', () => {
+  // A board of one block just made, known by its reference and by its number
+  function board() {
+    const shown: Record<string, unknown>[] = [];
+    const held: string[] = [];
+    let text = 'at rest';
+    const desk = {
+      idOf: () => 7,
+      host: {
+        fieldsOf: () => ({ text, rich: true, fill: 0 }),
+        hold: (key: string) => held.push(key),
+        release: (key: string) => held.splice(held.indexOf(key), 1),
+        show: (key: string, fields: { text?: string }) => {
+          shown.push({ key, ...fields });
+          text = fields.text ?? text;
+        },
+        labelOf: () => undefined,
+      },
+    } as unknown as BlockDesk;
+    return { desk, held, shown, text: () => text };
+  }
+
+  it('given up, gives back what the block showed at first, whatever name it went by', async () => {
+    asked.mockResolvedValueOnce(Response.json({ blocks: [{ brick: 7, text: 'sampled' }] }));
+    const { desk, held, text } = board();
+    const trials = trialsOf(desk);
+    trials.draw('ref-1', 'turned');
+    await new Promise<void>((told) => {
+      trials.attempt(
+        lines,
+        true,
+        () => {
+          told();
+        },
+        (key, words) => `${key} ${words}, turned`,
+      );
+    });
+    expect(held).toEqual(['#7']);
+    expect(text()).toMatch(/turned$/u);
+
+    // At once: one entered again in the same turn is not put back after it
+    void trials.settle(false);
+    expect(text()).toBe('at rest');
+    expect(held).toEqual([]);
+  });
+});

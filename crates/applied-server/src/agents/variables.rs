@@ -79,6 +79,7 @@ pub fn read_variables_tool(connection: &Connection) -> ToolResult {
                         ("worst", "worst"),
                         ("list", "list"),
                         ("function", "function"),
+                        ("surface", "surface"),
                     ] {
                         if !written && let Some(told) = result.get(from) {
                             record.insert(to.into(), told.clone());

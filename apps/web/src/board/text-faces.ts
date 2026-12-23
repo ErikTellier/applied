@@ -27,11 +27,15 @@ export const MATH_FACE = 32;
  * drawn again as one whose font is loading. */
 export const PLOT_FACE = 33;
 
+/** The same, for a surface's. */
+export const SURFACE_FACE = 34;
+
 /** The maths font's family, as a page names it. */
 export const MATH_FAMILY = 'STIX Two Math';
 
 // The weights' and the families' indexes the rules below name (FONT_WEIGHTS, FONT_FAMILIES)
 const REGULAR = 0;
+const MEDIUM = 1;
 const SEMIBOLD = 2;
 const BOLD = 3;
 const SERIF = 1;
@@ -79,6 +83,15 @@ export function faceOf(bold: boolean, italic: boolean, mono: boolean, font = 0):
 
   return drawnFace(fontOf(family, weight) | (italic ? FACE_ITALIC : 0));
 }
+
+/**
+ * mediumOf
+ *
+ * Args:    font: a brick's font; italic: whether it is slanted
+ * Returns: the face of its family in 500
+ */
+export const mediumOf = (font: number, italic: boolean): number =>
+  faceOf(false, italic, false, fontOf(fontFamily(font), MEDIUM));
 
 /**
  * faceFamily

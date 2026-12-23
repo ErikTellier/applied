@@ -60,6 +60,11 @@
       "types": "./dist/board.plot.d.ts",
       "default": "./dist/board.plot.js"
     },
+    "./surface": {
+      "@applied/source": "./src/board.surface.ts",
+      "types": "./dist/board.surface.d.ts",
+      "default": "./dist/board.surface.js"
+    },
     "./style-more": {
       "@applied/source": "./src/board.style-more.ts",
       "types": "./dist/board.style-more.d.ts",

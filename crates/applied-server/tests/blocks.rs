@@ -9,6 +9,7 @@ use std::sync::Arc;
 use applied_contracts::rich_text::{
     LINE_NAME, LINE_PLOT, LINE_RESULT, LINE_SET, parse_lines, untoned,
 };
+use applied_contracts::surface::read_surface;
 use applied_server::http::App;
 use axum::http::StatusCode;
 use common::{TempBoard, describe, plain, request, send_json, serve};
@@ -834,6 +835,59 @@ fn a_plot_keeps_what_it_was_zoomed_to_until_its_formula_changes() {
             .status,
             400
         );
+    });
+}
+
+#[test]
+fn a_surface_keeps_how_it_was_turned_and_one_undo_gives_it_back() {
+    let board = TempBoard::new();
+
+    serve(&board, async |app| {
+        let id = bricks(&app, 1).await[0];
+        let input = "= plot3d(x y, x = 0..2, y = 0..4)";
+        let answer = set(&app, json!([{ "brick": id, "input": input }])).await;
+        let own = line(&answer, "Block 1").clone();
+        assert_eq!(own["result"]["view"], json!([0.0, 2.0, 0.0, 4.0]), "{own}");
+        let shown = |line: &Value| {
+            read_surface(line["result"]["plot"].as_str().expect("a surface")).expect("read")
+        };
+        assert!((shown(&own).turn.0 - 0.52).abs() < 1e-3);
+
+        // Turned alone, it keeps its own range
+        let turned = json!([null, null, null, null, 1.5, 0.75]);
+        let kept = set(&app, json!([{ "brick": id, "view": turned }])).await;
+        let kept_line = line(&kept, "Block 1");
+        assert_eq!(kept_line["view"], turned);
+        assert_eq!(kept_line["result"]["view"], own["result"]["view"]);
+        let turn = shown(kept_line).turn;
+        assert!((turn.0 - 1.5).abs() < 1e-3 && (turn.1 - 0.75).abs() < 1e-3);
+        assert_eq!(shown(kept_line).parts, shown(&own).parts);
+
+        // Tried further off, it is worked out again and nothing is kept
+        let far = json!([-2.0, 4.0, -4.0, 8.0, 1.5, 0.75]);
+        let trial = json!({ "lines": [{ "id": own["id"], "input": input, "view": far }] });
+        let tried = send_json(&app, "POST", "/v1/variables/trial", &trial)
+            .await
+            .json();
+        let tried = json!({ "result": tried["results"][own["id"].to_string()] });
+        assert_eq!(shown(&tried).ends[0], (-2.0, 4.0));
+
+        // One undo stands it as it was, a redo turns it again
+        let undone = set(&app, kept["before"].clone()).await;
+        assert!(line(&undone, "Block 1")["view"].is_null());
+        assert_eq!(shown(line(&undone, "Block 1")).turn, shown(&own).turn);
+        let again = set(&app, kept["after"].clone()).await;
+        assert_eq!(line(&again, "Block 1")["view"], turned);
+
+        for wrong in [
+            json!([null, null, null, null, 1.5]),
+            json!([null, null, null, null, null, 1.0]),
+            json!([null, 2.0, null, null, 1.5, 0.7]),
+        ] {
+            let body = json!({ "blocks": [{ "brick": id, "view": wrong }] });
+            let status = send_json(&app, "POST", "/v1/blocks", &body).await.status;
+            assert_eq!(status, 400, "{wrong}");
+        }
     });
 }
 

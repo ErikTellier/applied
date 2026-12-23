@@ -198,6 +198,24 @@ export const TABS: readonly { name: string; shapes: readonly Shape[] }[] = [
         'path',
         'parametric, trajectory, paramétrique, trajectoire, chemin',
       ),
+      found(
+        {
+          note: 'The surface of a formula',
+          put: 'plot3d(|; x = -5..5; y = -5..5)',
+          word: 'plot3d',
+        },
+        'surface',
+        '3d, relief, three dimensions, trois dimensions',
+      ),
+      found(
+        {
+          note: 'A surface followed by two letters',
+          put: 'plot3d((|; |; |); u = 0..2 pi; v = 0..2 pi)',
+          word: '(x; y; z)',
+        },
+        'parametric surface',
+        'torus, sphere, tore, sphère, paramétrique',
+      ),
       word('polar', 'How far from the centre, by the angle θ'),
       word('points', 'Two lists as dots', '|; |'),
       word('line', 'Two lists as a broken line', '|; |'),

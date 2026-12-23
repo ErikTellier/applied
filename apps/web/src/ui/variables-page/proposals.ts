@@ -75,6 +75,13 @@ const CALLED: readonly Called[] = [
     'curve, graph, chart, draw, graphique',
   ),
   called(
+    'plot3d',
+    'formula; x = from..to; y = from..to',
+    'Draws the surface of a formula of two letters, turned by hand',
+    ['surface'],
+    '3d, three dimensions, relief, trois dimensions, surface',
+  ),
+  called(
     'polar',
     'distance; θ = from..to',
     'How far from the centre, by the angle θ',

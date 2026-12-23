@@ -99,6 +99,7 @@ pub fn doubt(sheet: &Sheet, line: i64, tolerances: &HashMap<i64, f64>) -> Option
         Value::List(_)
         | Value::Function(_)
         | Value::Plot(_)
+        | Value::Surfaces(_)
         | Value::Law(_)
         | Value::Exact(_)
         | Value::Tested(_)

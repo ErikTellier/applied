@@ -28,6 +28,7 @@ mod paper;
 pub mod parse;
 pub mod plot;
 pub mod sheet;
+pub mod surface;
 mod traces;
 pub mod typed;
 pub mod unit;

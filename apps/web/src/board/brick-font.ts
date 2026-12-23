@@ -15,7 +15,7 @@ import { signedDistanceField } from './sdf.js';
 import { PAGE_STEP, type Glyph, type GlyphFont } from './text-glyphs.js';
 import type { Measure } from './text-layout.js';
 import { loadMathFont } from './math-font.js';
-import { askPlots } from './plot-code.js';
+import { plotCode, surfaceCode } from './plot-code.js';
 import {
   centredByMetrics,
   drawnFace,
@@ -23,6 +23,7 @@ import {
   faceFont,
   MATH_FACE,
   PLOT_FACE,
+  SURFACE_FACE,
   thinningOf,
 } from './text-faces.js';
 
@@ -78,8 +79,10 @@ export async function installBrickFont(): Promise<BrickFont> {
     face === MATH_FACE
       ? loadMathFont()
       : face === PLOT_FACE
-        ? askPlots()
-        : document.fonts.load(faceFont(face, GLYPH_PX)),
+        ? plotCode.ask()
+        : face === SURFACE_FACE
+          ? surfaceCode.ask()
+          : document.fonts.load(faceFont(face, GLYPH_PX)),
   );
   await faces.ask(0);
 

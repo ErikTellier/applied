@@ -92,13 +92,70 @@ impl View {
     }
 }
 
+/// Sight
+///
+/// Usage:  how a plot was left: the view it was moved to, None for its formula's own range, and how far a surface was
+///         turned round and tilted, in radians, None for as it is drawn at first.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Sight {
+    pub view: Option<View>,
+    pub turn: Option<(f64, f64)>,
+}
+
+impl Sight {
+    /// new
+    ///
+    /// Args:    ends: a view's four, then, for a surface turned, its turn and its tilt, the four then being None when only
+    ///          the turn was changed
+    /// Returns: it; None for one that cannot be drawn
+    pub fn new(ends: &[Option<f64>]) -> Option<Self> {
+        let (four, turn) = match ends {
+            [_, _, _, _] => (ends, None),
+            [four @ .., Some(turn), Some(tilt)] if four.len() == 4 => {
+                let tilts = (0.0..=std::f64::consts::FRAC_PI_2 + 1e-9).contains(tilt);
+
+                if !turn.is_finite() || !tilts {
+                    return None;
+                }
+
+                (four, Some((*turn, *tilt)))
+            }
+            _ => return None,
+        };
+        let view = match four {
+            [None, None, None, None] if turn.is_some() => None,
+            [Some(left), Some(right), Some(bottom), Some(top)] => {
+                Some(View::new([*left, *right, *bottom, *top])?)
+            }
+            _ => return None,
+        };
+        Some(Self { view, turn })
+    }
+
+    /// What `new` takes: four ends, or six numbers.
+    pub fn ends(&self) -> Vec<Option<f64>> {
+        let mut ends = self
+            .view
+            .map_or_else(|| vec![None; 4], |view| view.ends().map(Some).to_vec());
+
+        if let Some((turn, tilt)) = self.turn {
+            ends.extend([Some(turn), Some(tilt)]);
+        }
+
+        ends
+    }
+}
+
 /// Kept
 ///
-/// Usage:  what a plot keeps of a view whatever its curves ask for: its range, its height, each or neither.
+/// Usage:  what a plot keeps of a view whatever its curves ask for: its range, its height, each or neither; for a surface
+///         the ranges of the floor, how it was turned, and the height it is held at while a value it reads is dragged.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Kept {
     pub x: Option<(f64, f64)>,
     pub y: Option<(f64, f64)>,
+    pub turn: Option<(f64, f64)>,
+    pub tall: Option<(f64, f64)>,
 }
 
 /// Mark

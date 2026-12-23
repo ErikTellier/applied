@@ -2,18 +2,10 @@
 // the wheel and a drag give it, and the value of a curve under the pointer. Pure: ui/blocks/plot-entry.tsx is moved
 // by the hand, the server samples the curves again.
 import { INK, type Plot } from '@applied/contracts/plot';
-import {
-  colorOf,
-  isPie,
-  partShown,
-  plotAreaOf,
-  plotIn,
-  shownIn,
-  ticksOf,
-  valueWords,
-  type PlotArea,
-} from './plots.js';
-import { textSharesOf, textSizeOf } from './text-layout.js';
+import { areaIn, overArea, type PlotFields } from './plot-area.js';
+import { colorOf, isPie, partShown, plotIn, shownIn, ticksOf, valueWords } from './plots.js';
+
+export { areaIn } from './plot-area.js';
 
 /** The ends of x, then those of y, in the SI's units, as the server keeps them. */
 export type PlotView = readonly [left: number, right: number, bottom: number, top: number];
@@ -263,25 +255,6 @@ function nearestOn(
   return best;
 }
 
-/** What the place of a plot in its block depends on. */
-interface PlotFields {
-  text: string;
-  width: number;
-  height: number;
-  shape: number;
-  look?: number;
-  textSize: number;
-}
-
-/**
- * areaIn
- *
- * Args:    fields: a block's that shows a plot
- * Returns: where its curves are, from its top-left corner, in board units
- */
-export const areaIn = ({ text, width, height, shape, look, textSize }: PlotFields): PlotArea =>
-  plotAreaOf(text, width, height, textSizeOf(textSize), textSharesOf(shape, look ?? 0), 0);
-
 /**
  * plotSeen
  *
@@ -336,11 +309,5 @@ export function overPlot(
     return false;
   }
 
-  const turn = -fields.angle * 2 * Math.PI;
-  const dx = x - fields.x - fields.width / 2;
-  const dy = y - fields.y - fields.height / 2;
-  const area = areaIn(fields);
-  const left = dx * Math.cos(turn) - dy * Math.sin(turn) + fields.width / 2 - area.x;
-  const top = dx * Math.sin(turn) + dy * Math.cos(turn) + fields.height / 2 - area.y;
-  return left >= 0 && top >= 0 && left <= area.width && top <= area.height;
+  return overArea(fields, x, y);
 }
