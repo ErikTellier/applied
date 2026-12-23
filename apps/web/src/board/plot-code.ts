@@ -2,7 +2,8 @@
 // few boards hold a plot, and what draws one is several kilobytes; fewer still hold a surface, whose code comes apart. Each
 // is asked for as soon as one is seen in the data (a chunk that arrives, a block written, a formula being typed), once
 // for the page; until it is there, codeOf() gives nothing and a plot is left out, never drawn wrong. Kept apart from
-// what it loads, so that whoever meets a text can ask.
+// what it loads, so that whoever meets a text can ask. The database pages' code (docs/specs/database-diagram.md) is
+// fetched the same way: for a page of that kind, or at the first table met on another.
 import { PLOT_MARK } from '@applied/contracts/rich-text';
 
 /** What draws, places and reads the plots (plot-drawing.ts), and the surfaces (surface-drawing.ts). */
@@ -83,6 +84,9 @@ export const plotCode = /* @__PURE__ */ new LateCode(() => import('./plot-drawin
 /** The surfaces' code. */
 export const surfaceCode = /* @__PURE__ */ new LateCode(() => import('./surface-drawing.js'));
 
+/** What a page with tables needs: its model, its drawing, its edits (src/database/). */
+export const databaseCode = /* @__PURE__ */ new LateCode(() => import('../database/index.js'));
+
 // The functions that draw, as they are typed
 const DRAWS_CURVES = /\b(?:plot|polar|points|line|scatter|histogram|bars|boxplot|pie)\s*\(/iu;
 const DRAWS_SURFACE = /\bplot3d\s*\(/iu;
@@ -127,12 +131,22 @@ export function nextPlot(bytes: Uint8Array, from: number): number {
  * withPlots
  *
  * Args:    chunk: one that has just arrived
- * Returns: the chunk, once what draws its plots is there too, so that its tile gives way to whole blocks; at once when it
+ * Returns: the chunk, once what draws its plots and its tables is there too, so that its tile gives way to whole blocks; at once when it
  *          holds none, and all the same when the code fails or takes PATIENCE_MS
  */
-export function withPlots<T extends { texts: { bytes: Uint8Array } }>(chunk: T): T | Promise<T> {
+export function withPlots<
+  T extends {
+    texts: { bytes: Uint8Array };
+    parents?: { definition: readonly string[] } | undefined;
+  },
+>(chunk: T): T | Promise<T> {
   const { bytes } = chunk.texts;
   const awaited = new Set<Promise<void>>();
+
+  if (!databaseCode.now && chunk.parents?.definition.some((definition) => definition !== '')) {
+    void databaseCode.ask();
+    awaited.add(databaseCode.answered);
+  }
 
   for (
     let at = plotCode.now && surfaceCode.now ? -1 : nextPlot(bytes, 0);

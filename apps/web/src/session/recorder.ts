@@ -105,7 +105,8 @@ interface Opening extends Cause {
   name: 'open board' | 'open page';
   start: number;
   page: number;
-  variables: boolean;
+  // What the page is (NotebookPage's kind)
+  kind: string;
   preview: number | undefined;
   // When the last of what it asked for was read
   read: number;
@@ -449,7 +450,7 @@ class Recorder {
 
     if (this.opening?.name === 'open board') {
       this.opening.page = page;
-      this.opening.variables = this.isVariables(page);
+      this.opening.kind = this.kindOf(page);
     }
 
     this.forget = engine.shell.subscribe(() => {
@@ -463,9 +464,9 @@ class Recorder {
     });
   }
 
-  private isVariables(page: number): boolean {
+  private kindOf(page: number): string {
     return (
-      this.engine?.shell.get().notebook.pages.find(({ id }) => id === page)?.kind === 'variables'
+      this.engine?.shell.get().notebook.pages.find(({ id }) => id === page)?.kind ?? 'whiteboard'
     );
   }
 
@@ -481,7 +482,7 @@ class Recorder {
       name: 'open page',
       start,
       page,
-      variables: this.isVariables(page),
+      kind: this.kindOf(page),
       preview: undefined,
       read: start,
       there: false,
@@ -497,7 +498,7 @@ class Recorder {
       name: 'open board',
       start: 0,
       page: 0,
-      variables: false,
+      kind: 'whiteboard',
       preview: undefined,
       read: 0,
       there: false,
@@ -568,7 +569,7 @@ class Recorder {
       return;
     }
 
-    if (opening.variables) {
+    if (opening.kind === 'variables') {
       if (opening.there) {
         opening.preview = at;
         this.endOpening(at);
@@ -606,14 +607,14 @@ class Recorder {
     }
 
     this.opening = undefined;
-    const { trace, id, parent, name, start, preview, page, variables, read } = opening;
+    const { trace, id, parent, name, start, preview, page, kind, read } = opening;
     const end = complete ?? performance.now();
     const facts: Record<string, Fact> = {
       page: { count: page },
-      page_kind: { word: variables ? 'variables' : 'whiteboard' },
+      page_kind: { word: kind },
     };
 
-    if (!variables && this.engine) {
+    if (kind !== 'variables' && this.engine) {
       facts['objects'] = { count: this.shown() };
     }
 

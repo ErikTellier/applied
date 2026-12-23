@@ -79,10 +79,11 @@ export interface PageType {
   many: string;
 }
 
-/** The page types, by kind (docs/specs/variables-pages.md). */
+/** The page types, by kind (docs/specs/variables-pages.md, docs/specs/database-diagram.md). */
 export const PAGE_TYPES: Readonly<Record<PageKind, PageType>> = {
   whiteboard: { word: 'Whiteboard', one: 'object', many: 'objects' },
   variables: { word: 'Variables', one: 'value', many: 'values' },
+  database: { word: 'Database', one: 'object', many: 'objects' },
 };
 
 /**

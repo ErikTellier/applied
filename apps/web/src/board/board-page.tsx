@@ -31,7 +31,6 @@ import { selectionTab } from '../ui/inspector/selection-tab.js';
 import { PageTree, treeSearch } from '../ui/shell/page-tree.js';
 import { pagePath } from '../ui/shell/page-tree-rows.js';
 import { TopBar } from '../ui/shell/top-bar.js';
-import { PlayBar } from '../ui/shell/play-bar.js';
 import { PlayContext } from '../ui/inspector/play-context.js';
 import { Dock } from '../ui/shell/dock.js';
 import { ToolBar } from '../ui/shell/tool-bar.js';
@@ -114,6 +113,10 @@ const layers = loadedOnce(() =>
 // right-click comes later
 const ContextMenu = lazy(() =>
   import('../ui/shell/context-menu.js').then((module) => ({ default: module.ContextMenu })),
+);
+// Play's bar, fetched as the board is shown, outside the first script, to be there when Play starts
+const PlayBar = lazy(() =>
+  import('../ui/shell/play-bar.js').then((module) => ({ default: module.PlayBar })),
 );
 // Where the inspector's being shown is remembered
 const INSPECTOR_KEY = 'applied.inspector';
@@ -1198,7 +1201,11 @@ function Shell({
             {/* A page of the lists over the board: its card's tile where it would land */}
             {cardDrop && <cardDropTile.Slot drop={cardDrop} />}
             {/* Play's bar (docs/specs/variables-and-prefabs.md, item 34) */}
-            {engine && <PlayBar play={engine.play} />}
+            {engine && (
+              <Suspense fallback={null}>
+                <PlayBar play={engine.play} />
+              </Suspense>
+            )}
             {/* The blocks that calculate (docs/specs/formulas.md, step 3): none over a
                 variables page, whose engine sleeps, so that no loop follows the board's view there */}
             {engine && (

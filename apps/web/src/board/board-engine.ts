@@ -46,6 +46,7 @@ import type { BrickFields } from '@applied/contracts/change';
 import { toBase64 } from '@applied/contracts/stroke';
 import { boardPaints, COLOR_ROW } from './palette-glsl.js';
 import { attachControls, type Ink, type KeyInput } from './board-controls.js';
+import type { BoardDatabase } from '../database/board-database.js';
 import type { BoardEditor, EditChange } from './board-editor.js';
 import { iconBrick } from './icon-set.js';
 import { keyOf } from './live-layer.js';
@@ -114,7 +115,7 @@ import {
   drawingOrder,
 } from './inspector-edits.js';
 import { fillPictureEdits, isPictureProperty, pictureEdits } from './shadow-edits.js';
-import { pickedArrowOf, type PickedArrow } from './arrow-copies.js';
+import { pickedArrowOf, wholeRelations, type PickedArrow } from './arrow-copies.js';
 import { pastedText, pastedWith, readClipboard, toClipboard } from './clipboard.js';
 import {
   boardSize,
@@ -132,7 +133,7 @@ import {
 } from './images.js';
 import { arrowPaints, seenPaints } from './colour-usage.js';
 import { brickAt, frameInsideAt, MAX_SELECTED } from './hit-test.js';
-import { codeOf, holdsPlot } from './plot-code.js';
+import { codeOf, databaseCode, holdsPlot, untilLoaded } from './plot-code.js';
 import { intersects, type Rect } from './rect.js';
 import type { History } from './history.js';
 import {
@@ -148,7 +149,7 @@ import {
 } from './inspector-state.js';
 import { ownNumber } from './count.js';
 import { copyLook, pasteLookEdits, type CopiedLook } from './look-copy.js';
-import { RulerLayer } from './ruler-layer.js';
+import type { RulerLayer } from './ruler-layer.js';
 import { guideLines } from './rulers.js';
 import { childEdits, isChildProperty, isLayoutProperty, layoutEdits } from './layout-edits.js';
 import { type Restyle, styleEdits } from './style-edits.js';
@@ -278,6 +279,8 @@ const GRAPH_KEYS: Partial<Record<string, number>> = {
 const FLIGHT_MS = 250;
 // An object reached whose chunk is not read yet: how often it is looked for, and for how long, in ms
 const REACH_EVERY_MS = 30;
+// How often the saving is looked at by what waits for it, in ms
+const SAVED_EVERY_MS = 30;
 const REACH_MS = 15_000;
 
 // The tools' shortcuts (letters, any case, without Ctrl)
@@ -430,6 +433,9 @@ export interface BoardEngine {
    * once it is held, false when it does not come.
    */
   reach: (key: string, box: Rect) => Promise<boolean>;
+  /** The tables of the page shown (docs/specs/database-diagram.md), once their code is there: a page
+   * of that kind asks for it, a table met on another too; undefined until then. */
+  readonly database: BoardDatabase | undefined;
   /** Told of each change of the selection, the hover and the objects; gives what stops it. */
   onObjects: (listener: () => void) => () => void;
   /** The box of what the page shown holds, undefined for an empty one. */
@@ -689,6 +695,29 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   const groupIds = new GroupIds(reserveGroups);
   void groupIds.ready().catch(() => undefined);
 
+  // The tables of the page shown (docs/specs/database-diagram.md), once a page has some
+  let tables: BoardDatabase | undefined;
+  void databaseCode.arrived.then(() => {
+    const code = databaseCode.now;
+
+    if (code) {
+      tables = new code.BoardDatabase({
+        editor,
+        live: renderer.live,
+        apply: (changes) => {
+          history.apply(changes);
+        },
+        ref: nextRef,
+        reach,
+        redraw: () => {
+          renderer.requestFrame();
+        },
+      });
+      renderer.drawTables(tables);
+      tables.show(page);
+    }
+  });
+
   // The bricks selected, with their fields
   const picked = (keys: Iterable<string> = selection.selected): Picked[] => {
     // One object at a time while a counted field sets each from its own value (editEach)
@@ -717,7 +746,12 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       const drawn = isArrowKey(key) ? editor.arrowRoute(key) : undefined;
 
       if (drawn) {
-        arrows.push(pickedArrowOf(key, drawn));
+        // Its ends' bricks by the keys the selection has: one saved and not baked yet has two
+        const now = <E extends { brick: string | null }>(end: E): E =>
+          end.brick === null ? end : { ...end, brick: editor.keyNow(end.brick) };
+        const { fields } = drawn;
+        const ends = { start: now(fields.start), end: now(fields.end) };
+        arrows.push(pickedArrowOf(key, { ...drawn, fields: { ...fields, ...ends } }));
       }
     }
 
@@ -1006,8 +1040,10 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
 
   // The rulers and the page's guides (docs/specs/variables-and-prefabs.md, item 8), off at first:
   // their layer made when they are shown and taken away when hidden, so that nothing of them is
-  // drawn nor computed while they are off. The guides snap the gestures only while they are shown
+  // drawn nor computed while they are off, and its code fetched the first time, out of the first script.
+  // The guides snap the gestures only while they are shown
   let rulerLayer: RulerLayer | undefined;
+  let rulersOn = false;
   const showRulers = (): void => {
     if (!rulerLayer) {
       return;
@@ -1019,18 +1055,25 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     selection.rulerGuides = guideLines(guides, origin);
   };
   const toggleRulers = (): void => {
-    if (rulerLayer) {
-      rulerLayer.destroy();
+    rulersOn = !rulersOn;
+    shell.set({ rulers: rulersOn });
+
+    if (!rulersOn) {
+      rulerLayer?.destroy();
       rulerLayer = undefined;
       selection.rulerGuides = undefined;
-    } else {
-      rulerLayer = new RulerLayer(host, (guides) => {
-        notebookActions.setSettings(page.id, { guides });
-      });
-      showRulers();
+      return;
     }
 
-    shell.set({ rulers: rulerLayer !== undefined });
+    void untilLoaded(() => import('./ruler-layer.js')).then((code) => {
+      // Hidden again, or the page gone, meanwhile
+      if (rulersOn && !rulerLayer) {
+        rulerLayer = new code.RulerLayer(host, (guides) => {
+          notebookActions.setSettings(page.id, { guides });
+        });
+        showRulers();
+      }
+    });
   };
 
   // The view set, kept within its level, the zoom and the path shown
@@ -1415,6 +1458,12 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     // item 15): the palette is the page's
     boardPaints.setDark(page.dark ?? false);
     showRulers();
+
+    if (page.kind === 'database') {
+      void databaseCode.ask();
+    }
+
+    tables?.show(page);
   };
 
   // The notebook shown: the page shown followed (renamed, moved), or another shown when it is
@@ -1455,6 +1504,13 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       .finally(() => {
         notebookPending -= 1;
       });
+  };
+
+  // Once every edit made is saved, or given up
+  const saved = async (): Promise<void> => {
+    while (editor.pending > 0 && !editor.givenUp) {
+      await new Promise((resolve) => setTimeout(resolve, SAVED_EVERY_MS));
+    }
   };
 
   // Several requests one after the other (a page given back, then the arrangement it was in)
@@ -1633,7 +1689,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
         section,
         title: options.title ?? 'Untitled page',
         ...(parent ? { parent } : {}),
-        ...(options.kind === 'variables' ? { kind: options.kind } : {}),
+        ...(options.kind ? { kind: options.kind } : {}),
         ...(options.first ? { first: true } : {}),
       };
       notebookPending += 1;
@@ -1852,7 +1908,11 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
           setNotebook(withPage(notebook, { ...now, ...to }));
           // One after the other: a list is written whole, so the last must arrive last
           sending(() => {
-            settingsSent = settingsSent.catch(() => undefined).then(() => updatePage(id, to));
+            settingsSent = settingsSent
+              .catch(() => undefined)
+              // The server gives the tables their size at another level: once it has the edits made before
+              .then(() => (to.level === undefined ? undefined : saved()))
+              .then(() => updatePage(id, to));
             return settingsSent;
           });
         }
@@ -2033,6 +2093,8 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       void askHidden();
     }
 
+    tables?.changed();
+    tables?.described(description.baked);
     refreshInspector();
     tellObjects();
   };
@@ -2603,9 +2665,10 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     }
 
     try {
-      history.apply(
-        freshGroups<EditChange & { op: 'create' }>([...pairs, ...arrows].map((pair) => pair.copy)),
+      const made = freshGroups<EditChange & { op: 'create' }>(
+        [...pairs, ...arrows].map((pair) => pair.copy),
       );
+      history.apply(tables?.land(made) ?? made);
     } catch {
       // Out of the board's extent: nothing copied
       return undefined;
@@ -3681,7 +3744,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
 
     const keys = carried();
     const bricks = picked(keys);
-    const arrows = pickedArrows(keys);
+    const arrows = wholeRelations(pickedArrows(keys), new Set(keys));
 
     if (bricks.length + arrows.length === 0) {
       return undefined;
@@ -3774,6 +3837,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       }
     }
 
+    let landing = false;
     const changes: (EditChange & { op: 'create' })[] = made
       ? freshGroups<EditChange & { op: 'create' }>([...made.bricks, ...made.arrows])
       : [pastedText(text, at, nextRef, renderer.measure)].flatMap((one) => (one ? [one] : []));
@@ -3783,11 +3847,21 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     }
 
     const land = (landed: (EditChange & { op: 'create' })[]): boolean => {
+      // Tables are named apart from the page's own, which must be known first
+      if (!landing && landed.some((one) => 'brick' in one && one.brick.definition)) {
+        landing = true;
+        void databaseCode
+          .ask()
+          .then(() => tables?.ready)
+          .then(() => land(landed));
+        return true;
+      }
+
       // An open text closed first: its step ends, the paste makes its own
       selection.close();
 
       try {
-        history.apply(landed);
+        history.apply(tables?.land(landed) ?? landed);
       } catch {
         // Refused: nothing pasted
         return false;
@@ -5133,6 +5207,9 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     // The variables pages' changes (docs/specs/variables-pages.md), steps of the same history
     lines,
     blocks,
+    get database() {
+      return tables;
+    },
     play,
     focus: focusBoard,
     stop: () => {
@@ -5142,6 +5219,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       host.removeEventListener('pointerdown', onPress, { capture: true });
       detach();
       tools.detach();
+      rulersOn = false;
       rulerLayer?.destroy();
       setPipetteBoard(undefined);
       renderer.destroy();

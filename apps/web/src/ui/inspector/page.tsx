@@ -81,7 +81,7 @@ export function PagePanel({
       {info && (
         <>
           <PanelHead
-            icon={<PageIcon size={16} />}
+            icon={<PageIcon size={16} kind={page?.kind} />}
             name={info.title === '' ? 'Untitled' : info.title}
             kind={info.kind}
             onHide={onHide}

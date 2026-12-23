@@ -649,6 +649,10 @@ export class ArrowStore {
   // and the ids of those the server says an end hides while the page does not hold that end's brick
   private readonly hides = new Set<number>();
   private readonly names = new Map<number, string>();
+  // The relations of a database, by slot (docs/specs/database-diagram.md): what each one says
+  private readonly definitions = new Map<number, string>();
+  /** Grows whenever a relation may have changed, or the key of a table one is on. */
+  relationEdits = 0;
   private away: ReadonlySet<number> = new Set();
   private selected = new Set<number>();
   // The instances no arrow uses
@@ -789,6 +793,7 @@ export class ArrowStore {
       this.anchor(slot);
     } else {
       this.states[slot] = DELETED;
+      this.relationEdits += this.definitions.has(slot) ? 1 : 0;
     }
 
     this.stale.add(slot);
@@ -857,6 +862,8 @@ export class ArrowStore {
 
       this.anchor(slot);
     }
+
+    this.relationEdits += 1;
   }
 
   /**
@@ -2129,6 +2136,12 @@ export class ArrowStore {
       fields.name = name;
     }
 
+    const definition = this.definitions.get(slot);
+
+    if (definition !== undefined) {
+      fields.definition = definition;
+    }
+
     return fields;
   }
 
@@ -2165,6 +2178,7 @@ export class ArrowStore {
     this.setBends(slot, fields.bends);
     this.setOrder(slot, fields.order ?? undefined);
     this.setLayer(slot, fields.hidden === true, fields.name ?? '');
+    this.setDefinition(slot, fields.definition ?? '');
   }
 
   // A slot's groups: kept apart only when there are some
@@ -2192,6 +2206,13 @@ export class ArrowStore {
     }
 
     return keys;
+  }
+
+  /** The keys of the relations of a database the page holds (docs/specs/database-diagram.md). */
+  relationKeys(): string[] {
+    return [...this.definitions.keys()]
+      .filter((slot) => this.states[slot] === HELD)
+      .map((slot) => this.keyOf(slot));
   }
 
   /** Whether an arrow is hidden, on its own or by what it is on. */
@@ -2302,6 +2323,18 @@ export class ArrowStore {
     const order = snapshot.orders[i] ?? NO_ARROW_ORDER;
     this.setOrder(slot, order === NO_ARROW_ORDER ? undefined : order);
     this.setLayer(slot, snapshot.hidden[i] === 1, snapshot.names.get(i) ?? '');
+    this.setDefinition(slot, snapshot.definitions.get(i) ?? '');
+  }
+
+  // What a slot's relation says, '' for an arrow that is none: kept apart only for those that are
+  private setDefinition(slot: number, definition: string): void {
+    if (definition !== '') {
+      this.definitions.set(slot, definition);
+    } else if (!this.definitions.delete(slot)) {
+      return;
+    }
+
+    this.relationEdits += 1;
   }
 
   // Whether a slot's arrow is hidden, and its name: kept apart only for the few that are or have one
@@ -2421,6 +2454,7 @@ export class ArrowStore {
     this.bends.delete(slot);
     this.orders.delete(slot);
     this.setLayer(slot, false, '');
+    this.setDefinition(slot, '');
     this.texts.delete(slot);
     this.groups.delete(slot);
     this.dropLabel(slot);

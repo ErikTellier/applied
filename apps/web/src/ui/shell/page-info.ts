@@ -32,7 +32,7 @@ interface InfoRow {
 /**
  * PageInfo
  *
- * Usage:  the panel's head and rows for a page: its kind's name ("Whiteboard"), its title, and
+ * Usage:  the panel's head and rows for a page: its kind's name ("Whiteboard", "Database"), its title, and
  * its rows in order.
  */
 export interface PageInfo {
@@ -155,7 +155,7 @@ export function pageInfo(
   }
 
   return {
-    kind: 'Whiteboard',
+    kind: page.kind === 'database' ? 'Database' : 'Whiteboard',
     title: page.title,
     rows,
   };

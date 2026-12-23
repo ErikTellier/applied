@@ -1,0 +1,134 @@
+// What a paste or a duplicate brings to a page, made to hold there (docs/specs/database-diagram.md): a
+// table or an enum whose name the page has is given another (`orders_2`), the columns copied with an
+// enum follow it, and each block takes its size at the page's level of detail, the relations copied
+// ending on its rows. The changes are those the page was about to make, so it stays one step.
+import type { BrickFields } from '@applied/contracts/change';
+import {
+  drawnPair,
+  readDefinition,
+  writeDefinition,
+  type EnumDef,
+  type RelationDef,
+  type TableDef,
+} from '@applied/contracts/database';
+import { relationEnds, type TableLayout } from '@applied/contracts/database-layout';
+import type { EditChange } from '../board/board-editor.js';
+import { layoutOf, linkedColumns, sizeOf, type DatabaseModel, type Relation } from './model.js';
+import { endOn } from './relations.js';
+import { freeName, sameName } from './table-edits.js';
+
+/** A change that makes a brick or an arrow. */
+export type Made = EditChange & { op: 'create' };
+
+/**
+ * landedCopies
+ *
+ * Args:    made: the changes that make the copies; model: the page they land on
+ * Returns: the same changes, in their order, those of the tables, the enums and the relations as they
+ *          are to be made; the very list given when it holds none
+ */
+export function landedCopies(made: Made[], model: DatabaseModel): Made[] {
+  const tables = new Map<string, { brick: BrickFields; def: TableDef }>();
+  const enums = new Map<string, { brick: BrickFields; def: EnumDef }>();
+  const relations = new Map<string, Relation>();
+
+  for (const change of made) {
+    const arrow = 'arrow' in change ? change.arrow : undefined;
+    const def = readDefinition(
+      ('brick' in change ? change.brick.definition : arrow?.definition) ?? '',
+    );
+
+    if ('brick' in change && def?.kind === 'table') {
+      tables.set(change.ref, { brick: change.brick, def });
+    } else if ('brick' in change && def?.kind === 'enum') {
+      enums.set(change.ref, { brick: change.brick, def });
+    } else if (def?.kind === 'relation' && arrow?.start.brick && arrow.end.brick) {
+      relations.set(change.ref, relationOf(change.ref, arrow.start.brick, arrow.end.brick, def));
+    }
+  }
+
+  if (tables.size + enums.size === 0) {
+    return made;
+  }
+
+  // The enums first, for the columns of their type to follow
+  const names = [...model.enums.values()].map(({ def }) => def.name);
+
+  for (const copy of enums.values()) {
+    const { name } = copy.def;
+    copy.def = { ...copy.def, name: freeName(name, names) };
+    names.push(copy.def.name);
+
+    if (copy.def.name !== name) {
+      for (const table of tables.values()) {
+        table.def = {
+          ...table.def,
+          columns: table.def.columns.map((column) =>
+            sameName(column.type, name) ? { ...column, type: copy.def.name } : column,
+          ),
+        };
+      }
+    }
+  }
+
+  const taken = [...model.tables.values()].map(({ def }) => def.name);
+
+  for (const copy of tables.values()) {
+    copy.def = { ...copy.def, name: freeName(copy.def.name, taken) };
+    taken.push(copy.def.name);
+  }
+
+  const linked = linkedColumns(relations.values());
+  const layouts = new Map<string, TableLayout>(
+    [...tables].map(([key, { def }]) => [key, layoutOf(def, model.level, linked.get(key))]),
+  );
+
+  return made.map((change): Made => {
+    if ('brick' in change) {
+      const copy = tables.get(change.ref) ?? enums.get(change.ref);
+
+      return copy
+        ? {
+            ...change,
+            brick: {
+              ...copy.brick,
+              ...sizeOf(copy.def, model.level, linked.get(change.ref)),
+              definition: writeDefinition(copy.def),
+            },
+          }
+        : change;
+    }
+
+    const relation = relations.get(change.ref);
+    const placed = (table: string, column: number) => {
+      const brick = tables.get(table)?.brick;
+      const layout = layouts.get(table);
+      return brick && layout ? { x: brick.x, y: brick.y, layout, column } : undefined;
+    };
+    const [pointing, pointed] = relation ? drawnPair(relation.def) : [0, 0];
+    const from = relation && placed(relation.from, pointing);
+    const to = relation && placed(relation.to, pointed);
+
+    if (!relation || !from || !to) {
+      return change;
+    }
+
+    const { start, end } = relationEnds(from, to);
+    return {
+      ...change,
+      arrow: {
+        ...change.arrow,
+        start: endOn(relation.from, start),
+        end: endOn(relation.to, end),
+      },
+    };
+  });
+}
+
+const relationOf = (key: string, from: string, to: string, def: RelationDef): Relation => ({
+  key,
+  from,
+  to,
+  locked: false,
+  def,
+});

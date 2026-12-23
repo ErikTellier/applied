@@ -64,6 +64,7 @@ import { showsEffects } from './effect-kinds.js';
 import type { EffectsSource } from './effects.js';
 import { BoardIcons } from './board-icons.js';
 import { BoardImages } from './board-images.js';
+import type { BoardDatabase } from '../database/board-database.js';
 import type { BoardPlots } from './board-plots.js';
 import type { BoardSurfaces } from './board-surfaces.js';
 import { UploadsLayer } from './uploads-layer.js';
@@ -272,6 +273,8 @@ export class BoardRenderer {
   // its code is there (plot-code.ts)
   private readonly plotLayer = new Container();
   private plots: BoardPlots | undefined;
+  // The tables of a page (docs/specs/database-diagram.md), once the engine has them
+  private tables: BoardDatabase | undefined;
   private surfaces: BoardSurfaces | undefined;
   private readonly icons: BoardIcons;
   /** The pictures being added: their waiting boxes, the drop outline, the messages. */
@@ -301,7 +304,7 @@ export class BoardRenderer {
     }
   >();
   // The live layer, its mesh, and the editing API over it
-  private readonly live: LiveLayer;
+  readonly live: LiveLayer;
   private liveMesh: Mesh<Geometry, Shader> | undefined;
   // The bricks drawn with a style past their columns (docs/specs/inspector-looks.md)
   private readonly styled: StyledLayer;
@@ -771,6 +774,7 @@ export class BoardRenderer {
     this.images.destroy();
     this.icons.destroy();
     this.plots?.destroy();
+    this.tables?.destroy();
     this.surfaces?.destroy();
     this.backdrop?.destroy();
     this.uploads.destroy();
@@ -779,6 +783,18 @@ export class BoardRenderer {
     window.clearTimeout(this.programsTimer);
     boardPrograms.detach();
     this.gl.destroy({ removeView: true });
+  }
+
+  /** The tables drawn with the board from now on, with the plots, over the bricks. */
+  drawTables(tables: BoardDatabase): void {
+    if (this.abort.signal.aborted) {
+      tables.destroy();
+      return;
+    }
+
+    this.tables = tables;
+    this.plotLayer.addChild(tables.layer);
+    this.requestFrame();
   }
 
   // PixiJS initialised: the canvas in the host, its size followed, the first frame asked for
@@ -1707,7 +1723,8 @@ export class BoardRenderer {
     const plotted = detailed ? squares : undefined;
     const plotDraws =
       (this.plots?.update(plotted, this.live, rect) ?? 0) +
-      (this.surfaces?.update(plotted, this.live, rect, this.view.scale) ?? 0);
+      (this.surfaces?.update(plotted, this.live, rect, this.view.scale) ?? 0) +
+      (this.tables?.update(plotted, rect) ?? 0);
     this.placeAt(this.plotLayer, this.live.origin.x, this.live.origin.y, viewport, 1);
     probe.lap?.(PLOTS);
     this.stats.iconsDrawn = this.icons.drawn;

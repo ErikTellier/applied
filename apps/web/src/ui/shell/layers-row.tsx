@@ -13,12 +13,14 @@ import {
   SHAPE_CARD,
   SHAPE_DIAMOND,
   SHAPE_ELLIPSE,
+  SHAPE_ENUM,
   SHAPE_FRAME,
   SHAPE_ICON,
   SHAPE_IMAGE,
   SHAPE_NOTE,
   SHAPE_RECTANGLE,
   SHAPE_STROKE,
+  SHAPE_TABLE,
   SHAPE_TEXT,
 } from '@applied/contracts/brick';
 import { LAYOUT_COLUMN, LAYOUT_NONE, LAYOUT_ROW, unpackLayout } from '@applied/contracts/layout';
@@ -44,7 +46,7 @@ import type { Shown } from './layers-actions.js';
 import { RenameField } from './page-tree.js';
 import { FrameIcon } from './panel-icons.js';
 import { GroupIcon } from './selection-icons.js';
-import { TreeFoldIcon } from './tree-icons.js';
+import { DatabaseKindIcon, TreeFoldIcon } from './tree-icons.js';
 
 // How far in a level is drawn, in pixels, and the first
 const INDENT_PX = 16;
@@ -65,6 +67,8 @@ const KINDS: Record<number, { name: string; icon: ComponentType }> = {
   [SHAPE_IMAGE]: { name: 'Picture', icon: ImageIcon },
   [SHAPE_ICON]: { name: 'Icon', icon: IconsIcon },
   [SHAPE_CARD]: { name: 'Card', icon: PageIcon },
+  [SHAPE_TABLE]: { name: 'Table', icon: DatabaseKindIcon },
+  [SHAPE_ENUM]: { name: 'Type', icon: DatabaseKindIcon },
 };
 
 /**

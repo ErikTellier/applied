@@ -46,6 +46,7 @@ export const PART_FIELDS = [
   'name',
   'pressLink',
   'hoverLink',
+  'definition',
 ] as const;
 
 export type PartField = (typeof PART_FIELDS)[number];
@@ -80,6 +81,7 @@ const FIELD_KEYS: Record<Exclude<PartField, 'place'>, readonly (keyof BrickField
   name: ['name'],
   pressLink: [],
   hoverLink: [],
+  definition: ['definition'],
 };
 
 // The value a field has when a brick leaves it out
@@ -104,6 +106,7 @@ const ABSENT: Partial<Record<keyof BrickFields, unknown>> = {
   hidden: false,
   name: '',
   styleMore: '',
+  definition: '',
 };
 
 const valueOf = (brick: BrickFields, key: keyof BrickFields): unknown => brick[key] ?? ABSENT[key];

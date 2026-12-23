@@ -3,7 +3,12 @@
 // view, renamed, hidden, locked, and moved to another place of the list. Every change goes through
 // the page's history, one step each. Kept apart from the panel (layers.tsx), and out of the first
 // script with it.
-import { MAX_NAME_LENGTH, MAX_TEXT_LENGTH, SHAPE_STROKE } from '@applied/contracts/brick';
+import {
+  MAX_NAME_LENGTH,
+  MAX_TEXT_LENGTH,
+  SHAPE_STROKE,
+  isDatabaseBlock,
+} from '@applied/contracts/brick';
 import type { BrickFields } from '@applied/contracts/change';
 import { LAYOUT_NONE, isGraphMode, readingOrder, unpackLayout } from '@applied/contracts/layout';
 import { richPlain } from '@applied/contracts/rich-text';
@@ -592,6 +597,11 @@ export class LayerActions {
 
 // The first line of a brick's or an arrow's text that says something
 function firstLine(fields: BrickFields | PageArrow): string {
+  // A table's and an enum's name is in their definition (docs/specs/database-diagram.md)
+  if ('shape' in fields && isDatabaseBlock(fields.shape)) {
+    return (JSON.parse(fields.definition ?? '{}') as { name?: string }).name ?? '';
+  }
+
   const text = 'rich' in fields && fields.rich ? richPlain(fields.text) : fields.text;
   return (
     text

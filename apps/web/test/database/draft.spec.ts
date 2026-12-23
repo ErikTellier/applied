@@ -1,0 +1,250 @@
+// A page's database changed through a draft (src/database/draft.ts), and copies made to land on it
+// (copies.ts), without a board: the bricks and the arrows they call for.
+import type { BrickFields } from '@applied/contracts/change';
+import { readDefinition, writeDefinition, type TableDef } from '@applied/contracts/database';
+import { isArrowEdit, type EditChange } from '../../src/board/board-editor.js';
+import type { PageArrow } from '../../src/board/arrows.js';
+import { landedCopies, type Made } from '../../src/database/copies.js';
+import { DatabaseDraft } from '../../src/database/draft.js';
+import { sizeOf, type DatabaseModel, type TableBlock } from '../../src/database/model.js';
+import {
+  addColumn,
+  changeColumn,
+  deleteColumn,
+  moveColumn,
+  newEnum,
+  newTable,
+} from '../../src/database/table-edits.js';
+
+const EMPTY: DatabaseModel = {
+  level: 'all',
+  tables: new Map(),
+  enums: new Map(),
+  groups: new Map(),
+  relations: new Map(),
+};
+
+let made = 0;
+const ref = (): string => `n${String((made += 1))}`;
+
+const block = (key: string, def: TableDef, x: number, locked = false): TableBlock => ({
+  key,
+  x,
+  y: 0,
+  ...sizeOf(def, 'all'),
+  color: 2,
+  parent: undefined,
+  locked,
+  def,
+});
+
+// customers, and orders with customer_id (2) pointing at it
+function shop(locked = false): DatabaseModel {
+  const orders = addColumn(newTable('orders'), { name: 'customer_id', type: 'bigint' })?.table;
+
+  return {
+    ...EMPTY,
+    tables: new Map([
+      ['#1', block('#1', newTable('customers'), 0, locked)],
+      ['#2', block('#2', orders ?? newTable('orders'), 400)],
+    ]),
+    relations: new Map([
+      [
+        'a#9',
+        {
+          key: 'a#9',
+          from: '#2',
+          to: '#1',
+          locked: false,
+          def: {
+            kind: 'relation',
+            pairs: [[2, 1]],
+            fromEnd: 'many',
+            toEnd: 'one',
+            onDelete: '',
+            purpose: '',
+            state: 'inPlace',
+          },
+        },
+      ],
+    ]),
+  };
+}
+
+const arrowOf = (change: EditChange | undefined): Partial<PageArrow> =>
+  change && isArrowEdit(change)
+    ? change.op === 'create'
+      ? change.arrow
+      : change.op === 'update'
+        ? change.fields
+        : {}
+    : {};
+
+const tableOf = (model: DatabaseModel, key: string): TableDef =>
+  model.tables.get(key)?.def ?? newTable('?');
+
+describe('DatabaseDraft', () => {
+  it('makes tables and a relation that makes its column', () => {
+    const draft = new DatabaseDraft(EMPTY, ref);
+    const customers = draft.addTable(newTable('customers'), { x: 0, y: 0 });
+    const orders = draft.addTable(newTable('orders'), { x: 400, y: 0 });
+    const relation = draft.relate({ table: orders }, { table: customers });
+    expect(draft.table(orders)?.columns[1]).toMatchObject({ name: 'customer_id', type: 'bigint' });
+    expect(draft.relate({ table: orders, column: 2 }, { table: customers })).toBe(relation);
+
+    const changes = draft.changes() ?? [];
+    expect(changes.map(({ op }) => op)).toEqual(['create', 'create', 'create']);
+    // Its start on the left of orders, in the middle of its second row; its end on the key's
+    const { start, end, startHead, endHead } = arrowOf(changes[2]);
+    expect(start).toMatchObject({ brick: orders, side: 3, x: 400, y: 34 + 26 + 28 + 14 });
+    expect(end).toMatchObject({ brick: customers, side: 1, x: 236, y: 34 + 26 + 14 });
+    expect([startHead, endHead]).toEqual([9, 10]);
+  });
+
+  it('relates to nothing without a key, nor a column to itself', () => {
+    const bare = { ...newTable('logs'), columns: [] };
+    const draft = new DatabaseDraft(EMPTY, ref);
+    const logs = draft.addTable(bare, { x: 0, y: 0 });
+    const users = draft.addTable(newTable('users'), { x: 400, y: 0 });
+    expect(draft.relate({ table: users }, { table: logs })).toBeUndefined();
+    expect(draft.relate({ table: users, column: 1 }, { table: users })).toBeUndefined();
+    // A table may point at itself, by another column; its key alone points once
+    expect(draft.relate({ table: users }, { table: users })).toBeDefined();
+    const alone = draft.relate({ table: users, column: 1 }, { table: users, column: 2 });
+    expect(draft.relations.get(alone ?? '')?.def.fromEnd).toBe('one');
+  });
+
+  it('relates to a key of several columns by as many pairs, the shared ones first', () => {
+    const tenant = { name: 'tenant', type: 'uuid', key: true };
+    const keyed = (name: string): TableDef =>
+      addColumn(newTable(name), tenant)?.table ?? newTable(name);
+    const draft = new DatabaseDraft(EMPTY, ref);
+    const roles = draft.addTable(keyed('roles'), { x: 0, y: 0 });
+    const members = draft.addTable(keyed('members'), { x: 400, y: 0 });
+    const link = draft.relate({ table: members }, { table: roles }) ?? '';
+    // tenant (2) is shared, role_id (3) made for id (1), and the line is on it
+    expect(draft.relations.get(link)?.def.pairs).toEqual([
+      [2, 2],
+      [3, 1],
+    ]);
+    expect(draft.table(members)?.columns[2]).toMatchObject({ name: 'role_id', type: 'bigint' });
+    expect(draft.relate({ table: members, column: 3 }, { table: roles })).toBe(link);
+    const row = (at: number): number => 34 + 26 + 28 * at + 14;
+    const { start, end } = arrowOf(draft.changes()?.[2]);
+    expect([start?.y, end?.y]).toEqual([row(2), row(0)]);
+
+    // To itself, by a column beside the shared one; one of its columns deleted, it goes whole
+    const self = draft.relate({ table: roles }, { table: roles }) ?? '';
+    expect(draft.relations.get(self)?.def.pairs).toEqual([
+      [2, 2],
+      [3, 1],
+    ]);
+    draft.setTable(members, deleteColumn(draft.table(members) ?? newTable('?'), 2));
+    expect([...draft.relations.keys()]).toEqual([self]);
+  });
+
+  it('keeps a relation on its column through a move and a rename', () => {
+    const model = shop();
+    const draft = new DatabaseDraft(model, ref);
+    draft.setTable(
+      '#2',
+      changeColumn(moveColumn(tableOf(model, '#2'), 2, 0), 2, { name: 'buyer' }),
+    );
+    const changes = draft.changes() ?? [];
+    expect(changes).toHaveLength(2);
+    expect(arrowOf(changes[1]).start?.y).toBe(34 + 26 + 14);
+    expect(arrowOf(changes[1]).definition).toBeUndefined();
+  });
+
+  it('deletes the relations of a column and of a table, before it', () => {
+    const model = shop();
+    const column = new DatabaseDraft(model, ref);
+    column.setTable('#2', deleteColumn(tableOf(model, '#2'), 2));
+    expect(column.changes()?.map(({ op, ...change }) => [op, 'id' in change && change.id])).toEqual(
+      [
+        ['delete', 'a#9'],
+        ['update', '#2'],
+      ],
+    );
+
+    const table = new DatabaseDraft(model, ref);
+    table.remove('#1');
+    expect(table.changes()).toEqual([
+      { op: 'delete', kind: 'arrow', id: 'a#9' },
+      { op: 'delete', id: '#1' },
+    ]);
+  });
+
+  it('gives nothing for nothing, and refuses a locked block', () => {
+    const model = shop(true);
+    const draft = new DatabaseDraft(model, ref);
+    draft.setTable('#1', { ...tableOf(model, '#1') });
+    expect(draft.changes()).toEqual([]);
+    draft.setTable('#1', { ...tableOf(model, '#1'), purpose: 'Who buys' });
+    expect(draft.changes()).toBeUndefined();
+  });
+
+  it('has the columns of an enum follow its name', () => {
+    const list = newEnum('state');
+    const model = shop();
+    const draft = new DatabaseDraft(
+      { ...model, enums: new Map([['#3', { ...block('#3', newTable('x'), 0), def: list }]]) },
+      ref,
+    );
+    draft.setTable('#2', changeColumn(tableOf(model, '#2'), 2, { type: 'State' }));
+    draft.setEnum('#3', { ...list, name: 'order_state' });
+    expect(draft.table('#2')?.columns[1]?.type).toBe('order_state');
+  });
+});
+
+describe('landedCopies', () => {
+  it('names the copies apart, their enum followed and their relation on its rows', () => {
+    // What a page at the level "names" copied
+    const model = shop();
+    const copy = (name: string, x: number, type = 'bigint'): BrickFields => {
+      const def = addColumn({ ...newTable(name) }, { name: 'state', type })?.table;
+      return {
+        x,
+        y: 0,
+        width: 236,
+        height: 34,
+        definition: writeDefinition(def ?? newTable(name)),
+      } as BrickFields;
+    };
+    const list = { definition: writeDefinition(newEnum('state')) } as BrickFields;
+    const relation = model.relations.get('a#9');
+    const end = (brick: string) => ({ brick, side: 0, at: 0, x: 0, y: 0 });
+    const given: Made[] = [
+      { op: 'create', ref: 'a', brick: copy('orders', 400, 'state') },
+      { op: 'create', ref: 'b', brick: copy('customers', 0) },
+      { op: 'create', ref: 'c', brick: list },
+      {
+        op: 'create',
+        kind: 'arrow',
+        ref: 'a:r',
+        arrow: {
+          start: end('a'),
+          end: end('b'),
+          definition: relation ? writeDefinition(relation.def) : '',
+        } as PageArrow,
+      },
+    ];
+    const landed = landedCopies(given, {
+      ...model,
+      enums: new Map([['#3', { ...block('#3', newTable('x'), 0), def: newEnum('state') }]]),
+    });
+    const defs = landed.map((change) =>
+      'brick' in change ? readDefinition(change.brick.definition ?? '') : null,
+    );
+    expect(defs.map((def) => (def && 'name' in def ? def.name : ''))).toEqual([
+      'orders_2',
+      'customers_2',
+      'state_2',
+      '',
+    ]);
+    expect(defs[0]?.kind === 'table' && defs[0].columns[1]?.type).toBe('state_2');
+    expect('brick' in (landed[0] ?? {}) && landed[0]).toMatchObject({ brick: { height: 116 } });
+    expect(arrowOf(landed[3]).start).toMatchObject({ side: 3, x: 400, y: 34 + 26 + 28 + 14 });
+    expect(landedCopies([], model)).toEqual([]);
+  });
+});

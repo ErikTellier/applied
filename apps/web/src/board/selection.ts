@@ -17,6 +17,7 @@
 import { firstLine } from './first-line.js';
 import { type LayoutParent, shownSizes } from './layouts.js';
 import {
+  isDatabaseBlock,
   SHAPE_ICON,
   SHAPE_IMAGE,
   SHAPE_STROKE,
@@ -1700,7 +1701,7 @@ export class Selection {
     }
 
     // A stroke and a picture have no text (docs/specs/pencil.md, images.md), an icon's is its name
-    // (docs/specs/icon-library.md); a locked object's is not edited (docs/specs/lock.md)
+    // (docs/specs/icon-library.md), a table's are its definition's; a locked object's is not edited (docs/specs/lock.md)
     const fields = isArrowKey(key) ? undefined : this.editor.fieldsOf(key);
     const shape = fields?.shape;
 
@@ -1708,6 +1709,7 @@ export class Selection {
       shape === SHAPE_STROKE ||
       shape === SHAPE_IMAGE ||
       shape === SHAPE_ICON ||
+      (shape !== undefined && isDatabaseBlock(shape)) ||
       this.isLocked(key)
     ) {
       return false;

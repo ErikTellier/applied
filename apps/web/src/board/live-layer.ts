@@ -81,7 +81,7 @@ import {
   effectFlags,
 } from './gpu-layout.js';
 import type { LargeBricks } from './large-bricks.js';
-import { codeOf, holdsPlot } from './plot-code.js';
+import { codeOf, databaseCode, holdsPlot } from './plot-code.js';
 import type { Rect } from './rect.js';
 import { KIND_HIDDEN, setStrokeKind, type ChunkStrokes } from './stroke-shape.js';
 import { drawnStyled } from './styled-bricks.js';
@@ -609,6 +609,10 @@ export class LiveLayer {
       void codeOf(fields.text).ask();
     }
 
+    if (fields?.definition) {
+      void databaseCode.ask();
+    }
+
     brick.fields = fields;
     this.clips.setFrame(key, fields);
     this.textsDirty = true;
@@ -1031,14 +1035,17 @@ function layoutFieldsOf(layouts: ChunkLayouts | undefined, index: number): { lay
 }
 
 // The frame holding a baked brick, whether its layout leaves it where it is, whether it clips what it
-// holds, its layout settings' text, whether it is hidden, its name and its look's settings, as its
-// chunk lists them;
+// holds, its layout settings' text, whether it is hidden, its name, its look's settings and what a
+// table, an enum or a group holds (docs/specs/database-diagram.md), as its chunk lists them;
 // nothing for a brick with none of them (docs/specs/layouts-without-limits.md, steps 2 to 4;
 // docs/specs/layers-and-modes.md)
 function parentFieldsOf(
   parents: ChunkParents | undefined,
   index: number,
-): Pick<BrickFields, 'absolute' | 'clip' | 'layoutMore' | 'hidden' | 'name' | 'styleMore'> & {
+): Pick<
+  BrickFields,
+  'absolute' | 'clip' | 'layoutMore' | 'hidden' | 'name' | 'styleMore' | 'definition'
+> & {
   parent?: number;
 } {
   const at = parentAtIndex(parents, index);
@@ -1052,6 +1059,7 @@ function parentFieldsOf(
   const layoutMore = parents?.more[at] ?? '';
   const name = parents?.name[at] ?? '';
   const styleMore = parents?.style[at] ?? '';
+  const definition = parents?.definition[at] ?? '';
 
   return {
     ...(parent === 0 ? {} : { parent }),
@@ -1061,6 +1069,7 @@ function parentFieldsOf(
     ...((placing & PLACING_HIDDEN) === 0 ? {} : { hidden: true }),
     ...(name === '' ? {} : { name }),
     ...(styleMore === '' ? {} : { styleMore }),
+    ...(definition === '' ? {} : { definition }),
   };
 }
 

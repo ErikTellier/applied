@@ -1,9 +1,11 @@
 // A page's icon (docs/specs/whiteboard-1-0.md): the pages list, the command palette and the inspector
-// panel show the whiteboard's icon, or a variables page's (docs/specs/variables-pages.md, item 1), a
-// table of lines, drawn in the current colour.
+// panel show the whiteboard's icon, a variables page's (docs/specs/variables-pages.md, item 1), a
+// table of lines, or a database page's (docs/specs/database-diagram.md, item 1), a cylinder, drawn in
+// the current colour.
 import type { ReactElement } from 'react';
 
 import type { PageKind } from '../api/notebook.js';
+import { DATABASE_PATH } from './shell/tree-icons.js';
 
 /**
  * PageIcon
@@ -18,8 +20,8 @@ export function PageIcon({
   size?: number;
   kind?: PageKind | undefined;
 }): ReactElement {
-  if (kind === 'variables') {
-    return <VariablesPageIcon size={size} />;
+  if (kind !== 'whiteboard') {
+    return <TypedPageIcon size={size} kind={kind} />;
   }
 
   return (
@@ -41,13 +43,20 @@ export function PageIcon({
   );
 }
 
+// On a grid of 24: a table, its header and its name column; a cylinder
+const PATHS = {
+  variables:
+    'M6 4h12a2.5 2.5 0 0 1 2.5 2.5v11A2.5 2.5 0 0 1 18 20H6a2.5 2.5 0 0 1-2.5-2.5v-11A2.5 2.5 0 0 1 6 4zM3.5 9.5h17M3.5 14.8h17M9.5 9.5V20',
+  database: DATABASE_PATH,
+};
+
 /**
- * VariablesPageIcon
+ * TypedPageIcon
  *
- * Args:    size: in pixels
- * Returns: a variables page's icon: a table, its header and its name column
+ * Args:    size: in pixels; kind: the page's
+ * Returns: the icon of a page that is no plain whiteboard
  */
-function VariablesPageIcon({ size = 16 }: { size?: number }): ReactElement {
+function TypedPageIcon({ size, kind }: { size: number; kind: keyof typeof PATHS }): ReactElement {
   return (
     <svg
       aria-hidden="true"
@@ -59,10 +68,9 @@ function VariablesPageIcon({ size = 16 }: { size?: number }): ReactElement {
       strokeWidth={size < 20 ? 1.9 : 1.5}
       strokeLinecap="round"
       strokeLinejoin="round"
-      data-kind="variables"
+      data-kind={kind}
     >
-      <rect x="3.5" y="4" width="17" height="16" rx="2.5" />
-      <path d="M3.5 9.5h17M3.5 14.8h17M9.5 9.5V20" />
+      <path d={PATHS[kind]} />
     </svg>
   );
 }

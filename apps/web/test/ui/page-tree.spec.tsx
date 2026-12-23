@@ -326,6 +326,16 @@ describe('the page tree', () => {
     expect(on.arrange).toHaveBeenCalledOnce();
   });
 
+  it('makes a database page from +', () => {
+    const on = handlers();
+    render(
+      <PageTree notebook={notebook()} page={2} on={on} save="saved" project="Shop" {...SEARCH} />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'New page' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Database' }));
+    expect(on.addPage).toHaveBeenCalledWith(1, undefined, { kind: 'database', after: 2 });
+  });
+
   it('makes a whiteboard after the current page from +, its title then ready to type', () => {
     const on = handlers();
     const before = notebook();
@@ -336,7 +346,7 @@ describe('the page tree', () => {
     fireEvent.click(screen.getByRole('button', { name: 'New page' }));
     const menu = screen.getByRole('menu', { name: 'New page' });
     expect(within(menu).queryByRole('menuitem', { name: 'Note page' })).toBeNull();
-    expect(within(menu).queryByRole('menuitem', { name: 'Database' })).toBeNull();
+    expect(within(menu).getByRole('menuitem', { name: 'Database' })).toBeTruthy();
     fireEvent.click(within(menu).getByRole('menuitem', { name: 'Whiteboard' }));
     // Put after Service by the engine, in the step of its making: no move of its own to undo
     expect(on.addPage).toHaveBeenCalledWith(1, undefined, { after: 2 });

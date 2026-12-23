@@ -8,80 +8,10 @@
 // Each test turns agents off and deletes the pages it made: the notebook as it found it.
 import { expect, test, type Page } from '../support/test.js';
 import { E2E } from '../servers.js';
+import { authorization, call, reset } from '../support/agents.js';
 import { readStats } from '../support/stats.js';
 
 test.setTimeout(60_000);
-
-interface Listed {
-  pages: { id: number; region: number; title: string }[];
-  sections: { id: number }[];
-}
-
-interface Called {
-  error: boolean;
-  value: Record<string, unknown>;
-}
-
-// The Authorization header the agents' setup gives a client
-async function authorization(): Promise<string> {
-  const state = (await (await fetch(`${E2E.apiUrl}/v1/agents`)).json()) as {
-    setup: { config: string };
-  };
-  const server = (
-    JSON.parse(state.setup.config) as {
-      mcpServers: { applied: { headers: { Authorization: string } } };
-    }
-  ).mcpServers.applied;
-
-  return server.headers.Authorization;
-}
-
-// One MCP tool called as a client would, with the token the agents' setup gives
-async function call(name: string, args: Record<string, unknown>): Promise<Called> {
-  const response = await fetch(`${E2E.apiUrl}/mcp`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: await authorization() },
-    body: JSON.stringify({
-      jsonrpc: '2.0',
-      id: 1,
-      method: 'tools/call',
-      params: { name, arguments: args },
-    }),
-  });
-  const body = (await response.json()) as {
-    result: { isError?: boolean; content: { text: string }[] };
-  };
-  const text = body.result.content[0]?.text ?? '';
-  const error = body.result.isError === true;
-
-  return {
-    error,
-    value: error ? { message: text } : (JSON.parse(text) as Record<string, unknown>),
-  };
-}
-
-async function notebook(): Promise<Listed> {
-  const response = await fetch(`${E2E.apiUrl}/v1/board`);
-  return ((await response.json()) as { notebook: Listed }).notebook;
-}
-
-// Agents off and the pages and sections made since deleted
-async function reset(): Promise<void> {
-  await fetch(`${E2E.apiUrl}/v1/agents`, {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ mode: 'off' }),
-  });
-  const { sections, pages } = await notebook();
-
-  for (const section of sections.slice(1)) {
-    await fetch(`${E2E.apiUrl}/v1/sections/${String(section.id)}`, { method: 'DELETE' });
-  }
-
-  for (const entry of pages.filter((candidate) => candidate.region !== 0)) {
-    await fetch(`${E2E.apiUrl}/v1/pages/${String(entry.id)}`, { method: 'DELETE' });
-  }
-}
 
 // The agents' panel opened from the project's menu, at the tree's top
 // (docs/specs/whiteboard-shell.md, item 2)

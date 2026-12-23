@@ -1,0 +1,359 @@
+// The database of the page shown, for the board that shows it (docs/specs/database-diagram.md): its
+// model kept in step with the bricks (database-store.ts), its blocks drawn each frame, and its edits,
+// each one step of the board's own history. The board's engine makes one when this code arrives; what
+// points at the tables, edits them in place or lists them asks it and nothing else.
+import { insideAt } from '@applied/contracts/brick';
+import type { Level } from '@applied/contracts/database';
+import type { Container } from 'pixi.js';
+import { readPageDatabase, type PageMark } from '../api/database.js';
+import { arrowTarget } from '../board/arrows.js';
+import type { BoardEditor, EditChange } from '../board/board-editor.js';
+import type { LiveLayer } from '../board/live-layer.js';
+import type { Rect } from '../board/rect.js';
+import { BlockLayer } from './block-picture.js';
+import { eachBlock } from './blocks.js';
+import { landedCopies, type Made } from './copies.js';
+import { DatabaseStore } from './database-store.js';
+import { DatabaseDraft } from './draft.js';
+import { linkedColumns, type DatabaseModel } from './model.js';
+
+// How long after a failure the page is asked for again
+const RETRY_MS = 3_000;
+
+/** What the board gives its database: its editor and its live layer, the history's apply (one step), a
+ * reference for what is made, a brick far from the view waited for, and a frame asked for. */
+export interface DatabaseHost {
+  editor: BoardEditor;
+  live: LiveLayer;
+  apply: (changes: EditChange[]) => void;
+  ref: () => string;
+  reach: (key: string, box: Rect) => Promise<boolean>;
+  redraw: () => void;
+}
+
+/** The page shown, as the notebook has it. */
+export interface DatabasePage {
+  id: number;
+  region: number;
+  level?: Level;
+}
+
+/**
+ * BoardDatabase
+ *
+ * Usage:  show() with the page each time the notebook or the page changes, changed() after each change of
+ *         the board, update() at each frame; `model` is what the page holds, edit() changes it, land()
+ *         makes a paste's copies fit, onChange() tells of each change.
+ */
+export class BoardDatabase {
+  private readonly store: DatabaseStore;
+  private readonly blocks = new BlockLayer();
+  private readonly listeners = new Set<() => void>();
+  private page = 0;
+  private reading: AbortController | undefined;
+  // The board's last change the page was read at, the last baked, and whether a read of it is out
+  private readAt = 0;
+  private baked = 0;
+  private following = false;
+  private linkedOf: { of: unknown; by: Map<string, Set<number>> } | undefined;
+  /** Settles once the page shown is read whole: what an edit and a paste wait for. */
+  ready: Promise<void> = Promise.resolve();
+  /** What the server found to be slips when the page was last read (readMarks). */
+  marks: readonly PageMark[] = [];
+
+  constructor(private readonly host: DatabaseHost) {
+    const { editor, live } = host;
+    this.store = new DatabaseStore({
+      live: () => live.all,
+      fieldsOf: (key) => editor.fieldsOf(key),
+      idOf: (key) => editor.idOf(key),
+      relationKeys: () => editor.arrows.relationKeys(),
+      arrowOf: (key) => editor.arrowOf(key),
+      relationEdits: () => editor.arrows.relationEdits,
+      regionAt: insideAt,
+    });
+  }
+
+  /** The blocks' layer, placed on the board from the live layer's origin. */
+  get layer(): Container {
+    return this.blocks.layer;
+  }
+
+  /** What the page shown holds now. */
+  get model(): DatabaseModel {
+    return this.store.model;
+  }
+
+  /** The key the model knows an object of the board by, from any key the board gives. */
+  keyOf(key: string): string {
+    return this.store.stable(key);
+  }
+
+  /** Told of each change of the model; gives what stops it. */
+  onChange(listener: () => void): () => void {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  /**
+   * show
+   *
+   * Args:    page: the page shown, undefined for one that is no board
+   * Purpose: another page is read whole; the same one takes its level of detail
+   */
+  show({ id, region, level = 'all' }: DatabasePage): void {
+    if (id !== this.page) {
+      this.page = id;
+      this.marks = [];
+      this.readAt = 0;
+      this.store.open(region, level);
+      this.reading?.abort();
+      const reading = new AbortController();
+      this.reading = reading;
+      this.ready = this.read(id, reading.signal);
+      this.tell();
+    } else if (this.store.setLevel(level)) {
+      this.tell();
+    }
+  }
+
+  /** The board changed: what of it is the database's is read again. */
+  changed(): void {
+    if (this.store.refresh()) {
+      this.tell();
+    }
+  }
+
+  /**
+   * described
+   *
+   * Args:    baked: the last change the board's chunks hold, from its description
+   * Purpose: what another page or an agent made may be baked before this page hears of it, and so never
+   *          be live here: the page is read again when changes were baked since it was read
+   */
+  described(baked: number): void {
+    this.baked = baked;
+
+    if (baked > this.readAt && !this.reading && !this.following) {
+      this.following = true;
+      // A paste waits for it, to be named apart from what came
+      this.ready = this.follow().finally(() => {
+        this.following = false;
+      });
+    }
+  }
+
+  private async follow(): Promise<void> {
+    const { page } = this;
+
+    try {
+      const read = await readPageDatabase(page);
+
+      // Older than what was baked meanwhile, it could take back an edit of this page: asked again at
+      // the next description
+      if (page === this.page && !this.reading && read.seq >= this.baked) {
+        this.readAt = read.seq;
+        this.marks = read.marks;
+        this.store.load(read);
+        this.tell();
+      }
+    } catch {
+      // Asked again at the next description
+    }
+  }
+
+  /**
+   * edit
+   *
+   * Args:    make: changes the draft it is given; false gives the edit up
+   * Returns: whether the page changed, or was already so; false when it is refused (a locked block, a
+   *          definition too long) or when the page was left meanwhile
+   * Purpose: one edit, one step of the history. Made at once, before edit() returns, when the page is
+   *          read and holds the bricks it changes, as those in view are; else once they are
+   */
+  async edit(make: (draft: DatabaseDraft) => boolean | undefined): Promise<boolean> {
+    const { page } = this;
+
+    if (this.reading) {
+      await this.ready;
+    }
+
+    const held: string[] = [];
+
+    try {
+      for (;;) {
+        if (page !== this.page) {
+          return false;
+        }
+
+        const draft = new DatabaseDraft(this.model, this.host.ref);
+        const changes = make(draft) === false ? undefined : draft.changes();
+
+        if (!changes) {
+          return false;
+        }
+
+        const away = this.away(changes);
+
+        if (away.length === 0) {
+          return changes.length === 0 || this.apply(changes);
+        }
+
+        // Far from the view, their chunks are not there: each is held as it comes, and the draft made
+        // again on what the page is by then
+        for (const [key, box] of away) {
+          if (!(await this.host.reach(key, box)) || !this.host.editor.hold(key)) {
+            return false;
+          }
+
+          held.push(key);
+        }
+      }
+    } finally {
+      for (const key of held) {
+        this.host.editor.release(key);
+      }
+    }
+  }
+
+  /**
+   * land
+   *
+   * Args:    made: the changes a paste or a duplicate is about to make
+   * Returns: the same, the tables and the enums among them with names of their own (copies.ts)
+   */
+  land(made: Made[]): Made[] {
+    return landedCopies(made, this.model);
+  }
+
+  /**
+   * readMarks
+   *
+   * Returns: the slips of the page as the server holds it now, kept in `marks` too: ask once the edits
+   *          are saved
+   */
+  async readMarks(): Promise<readonly PageMark[]> {
+    const { page } = this;
+    const { marks } = await readPageDatabase(page);
+
+    if (page === this.page) {
+      this.marks = marks;
+      this.tell();
+    }
+
+    return marks;
+  }
+
+  /**
+   * update
+   *
+   * Args:    squares, rect: as eachBlock's
+   * Returns: how many blocks were drawn
+   */
+  update(squares: readonly { cx: number; cy: number }[] | undefined, rect: Rect): number {
+    const { live } = this.host;
+    const { level } = this.model;
+    const linked = this.linked();
+    this.blocks.begin();
+    eachBlock(squares, live, rect, (block) => {
+      this.blocks.show(block, live.origin, level, linked.get(this.store.stable(block.key)));
+    });
+
+    return this.blocks.end();
+  }
+
+  destroy(): void {
+    this.reading?.abort();
+    this.listeners.clear();
+    this.blocks.destroy();
+  }
+
+  // The columns joined, by table, worked out again only when a relation changed
+  private linked(): Map<string, Set<number>> {
+    const { allRelations } = this.store;
+
+    if (this.linkedOf?.of !== allRelations) {
+      this.linkedOf = { of: allRelations, by: linkedColumns(allRelations.values()) };
+    }
+
+    return this.linkedOf.by;
+  }
+
+  private async read(page: number, signal: AbortSignal): Promise<void> {
+    // Asked again after each wait: another page may have been shown meanwhile
+    const left = (): boolean => signal.aborted;
+
+    while (!left()) {
+      try {
+        const read = await readPageDatabase(page, signal);
+
+        if (!left()) {
+          this.reading = undefined;
+          this.marks = read.marks;
+          this.readAt = read.seq;
+          this.store.load(read);
+          this.tell();
+        }
+
+        return;
+      } catch {
+        await new Promise((resolve) => {
+          setTimeout(resolve, signal.aborted ? 0 : RETRY_MS);
+        });
+      }
+    }
+  }
+
+  // The blocks to change that the page does not hold, with their boxes
+  private away(changes: readonly EditChange[]): [string, Rect][] {
+    const away = new Map<string, Rect>();
+
+    for (const change of changes) {
+      if ('kind' in change || change.op === 'create') {
+        continue;
+      }
+
+      const key = String(change.id);
+      const { tables, enums, groups } = this.model;
+      const block = tables.get(key) ?? enums.get(key) ?? groups.get(key);
+
+      if (block && this.host.editor.fieldsOf(key) === undefined) {
+        const { x, y, width, height } = block;
+        away.set(key, { minX: x, minY: y, maxX: x + width, maxY: y + height });
+      }
+    }
+
+    return [...away];
+  }
+
+  // The changes made, one step, each object named as the board knows it now
+  private apply(changes: EditChange[]): boolean {
+    const { editor } = this.host;
+    const target = (id: number | string): number | string => {
+      const key = editor.keyNow(String(id));
+      return key.startsWith('#') ? Number(key.slice(1)) : arrowTarget(key);
+    };
+
+    try {
+      this.host.apply(
+        changes.map((change) =>
+          change.op === 'create' ? change : { ...change, id: target(change.id) },
+        ),
+      );
+    } catch {
+      return false;
+    }
+
+    return true;
+  }
+
+  private tell(): void {
+    for (const listener of this.listeners) {
+      listener();
+    }
+
+    this.host.redraw();
+  }
+}
