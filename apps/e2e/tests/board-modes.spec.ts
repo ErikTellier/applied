@@ -72,7 +72,9 @@ test('keeps Play, its key and its links for Advanced', async ({ page }) => {
     await expect(play).toHaveCount(0);
     await expect(handle).toHaveCount(0);
     await expect(link).toHaveCount(0);
+    // But its key says where it is
     await page.keyboard.press('Control+Alt+P');
+    await expect(page.getByText('Play is in Advanced: press Ctrl+Shift+A first.')).toBeVisible();
     await page.waitForTimeout(500);
     await expect(page.locator('canvas.play-layer')).toHaveCount(0);
 

@@ -4127,10 +4127,12 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       }
 
       // Ctrl+Alt+P: Play, in Advanced alone as its button is (docs/specs/variables-and-prefabs.md,
-      // item 34)
+      // item 34); elsewhere it says so
       if (pressed.alt && (letter === 'p' || pressed.code === 'KeyP')) {
         if (mode() === 'advanced') {
           play.start();
+        } else {
+          renderer.uploads.notice('Play is in Advanced: press Ctrl+Shift+A first.');
         }
 
         return true;
