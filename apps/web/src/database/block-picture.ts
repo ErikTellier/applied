@@ -156,6 +156,7 @@ interface Drawn {
   level: Level;
   linked: ReadonlySet<number> | undefined;
   color: number;
+  hinted: boolean;
   // The stamp its picture was painted at (types, theme, font), the scale, the detail and the part of it
   stamp: number;
   scale: number;
@@ -177,6 +178,8 @@ export class BlockLayer {
   readonly layer = new Container();
   /** The blocks lit up, every one when undefined: read at each frame. */
   lit: ReadonlySet<string> | undefined;
+  /** The tables that show where to write what they are for: read at each frame. */
+  hinted: ReadonlySet<string> | undefined;
   private host: PictureHost | undefined;
   private readonly drawn = new Map<string, Drawn>();
   private readonly waiting: Drawn[] = [];
@@ -305,6 +308,7 @@ export class BlockLayer {
         level,
         linked,
         color: -1,
+        hinted: false,
         stamp: 0,
         scale: 0,
         detail: undefined,
@@ -332,6 +336,13 @@ export class BlockLayer {
 
     if (block.color !== drawn.color) {
       drawn.color = block.color;
+      drawn.stamp = 0;
+    }
+
+    const hinted = this.hinted?.has(key) === true;
+
+    if (hinted !== drawn.hinted) {
+      drawn.hinted = hinted;
       drawn.stamp = 0;
     }
 
@@ -545,6 +556,7 @@ export class BlockLayer {
         dark: view.dark,
         linked: drawn.linked,
         colorOf: this.colorOf,
+        hinted: drawn.hinted,
       },
       pixels,
       view.scale,

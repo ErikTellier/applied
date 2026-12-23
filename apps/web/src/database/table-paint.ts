@@ -108,6 +108,8 @@ const FAR_PX = 13;
 const NO_TEXT_PX = 3.5;
 // A letter's height over its baseline, as a share of its size, halved: what centres a line
 const HALF_CAPITAL = 0.36;
+// What the empty band of a table says while it is pointed at or selected
+const PURPOSE_HINT = 'What it is for';
 // How much wider semi-bold letters are than the regular ones
 const SEMI_WIDER = 1.09;
 
@@ -193,6 +195,8 @@ export interface Painted {
   dark: boolean;
   linked: ReadonlySet<number> | undefined;
   colorOf: (type: string) => number | undefined;
+  /** Whether a table that does not say what it is for shows where to write it. */
+  hinted?: boolean;
 }
 
 const css = (color: number): string => `#${color.toString(16).padStart(6, '0')}`;
@@ -395,7 +399,12 @@ class Pen {
       brush.fillRect(0, y, layout.width, height);
       const size = TYPE_SIZE * lineGrown(this.scale);
       const line = def.purpose.split('\n')[0] ?? '';
-      this.text(line, layout.purpose, size, this.faded(tones.purpose, this.gone), 400);
+
+      if (def.purpose !== '') {
+        this.text(line, layout.purpose, size, this.faded(tones.purpose, this.gone), 400);
+      } else if (block.hinted === true) {
+        this.text(PURPOSE_HINT, layout.purpose, size, mix(tones.body, tones.pale, 0.75), 400);
+      }
     }
 
     const columns = new Map(def.columns.map((column) => [column.id, column]));

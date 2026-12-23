@@ -103,6 +103,26 @@ describe('BoardDatabase', () => {
     expect(database.model.tables.get(relation?.to ?? '')?.def.name).toBe('customers');
   });
 
+  it('leaves to its table a relation put back with it, once undone or redone', async () => {
+    const { database, history } = shown();
+    await database.ready;
+    const made: string[] = [];
+    await database.edit((draft) => {
+      const customers = draft.addTable(newTable('customers'), { x: 0, y: 0 });
+      made.push(customers, draft.addTable(newTable('orders'), { x: 400, y: 0 }));
+      return true;
+    });
+    const [customers = '', orders = ''] = made;
+    await database.edit(
+      (draft) => draft.relate({ table: orders }, { table: customers }) !== undefined,
+    );
+    expect(history.undoCount).toBe(2);
+    const [relation = ''] = database.model.relations.keys();
+    // The column it made is its table's: the table alone is then selected, with its panel
+    expect(database.reverted([orders, relation])).toEqual([orders]);
+    expect(database.reverted([relation])).toEqual([relation]);
+  });
+
   it('knows the tables the page does not hold, and asks for one before it changes it', async () => {
     const def = newTable('customers');
     const { database, reached } = shown([

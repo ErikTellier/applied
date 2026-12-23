@@ -241,6 +241,30 @@ export class LiveLayer {
     return this.bricks.values();
   }
 
+  /**
+   * boundsWith
+   *
+   * Args:    bounds: a rectangle, undefined for none; of: whether a place is of what is asked about
+   * Returns: the rectangle holding it and the live bricks there, undefined when there is neither
+   */
+  boundsWith(bounds: Rect | undefined, of: (x: number, y: number) => boolean): Rect | undefined {
+    let all = bounds;
+
+    for (const { fields } of this.bricks.values()) {
+      if (fields && of(fields.x, fields.y)) {
+        const { x, y, width, height } = fields;
+        all = {
+          minX: Math.min(all?.minX ?? x, x),
+          minY: Math.min(all?.minY ?? y, y),
+          maxX: Math.max(all?.maxX ?? x, x + width),
+          maxY: Math.max(all?.maxY ?? y, y + height),
+        };
+      }
+    }
+
+    return all;
+  }
+
   /** The number of live bricks, deleted ones included. */
   get size(): number {
     return this.bricks.size;

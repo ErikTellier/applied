@@ -59,7 +59,7 @@ export function DatabasePanel({
               kind: 'Relation',
             }
           : {
-              name: 'count' in selection ? `${String(selection.count)} objects` : '',
+              name: `${String(state.several)} objects`,
               kind: 'Selection',
             };
 

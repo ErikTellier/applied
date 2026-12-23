@@ -145,3 +145,25 @@ export function focusOf(
 
   return blocks.size === 0 ? undefined : { blocks, relations, rows: [...rows.values()] };
 }
+
+/**
+ * keptLit
+ *
+ * Args:    focus: what the pointer lights, undefined for nothing; selected: what is selected
+ * Returns: the same, what is selected left lit too, without its own ties: selected, a table never looks
+ *          switched off because the pointer rests on another
+ */
+export function keptLit(focus: Focus | undefined, selected: readonly Target[]): Focus | undefined {
+  if (!focus || selected.length === 0) {
+    return focus;
+  }
+
+  const of = (kind: Target['kind']): string[] =>
+    selected.filter((one) => one.kind === kind).map(({ key }) => key);
+
+  return {
+    ...focus,
+    blocks: new Set([...focus.blocks, ...of('block')]),
+    relations: new Set([...focus.relations, ...of('relation')]),
+  };
+}

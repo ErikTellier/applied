@@ -78,12 +78,12 @@ export type Drag =
     };
 
 /** What the desk shows: the page's database, what is selected, the column selected of a table, the text
- * open, the column being added as typed so far, and the drag under way. `several` when more than one
- * object is selected and one of them at least is the database's. */
+ * open, the column being added as typed so far, and the drag under way. `several` how many objects are
+ * selected when there are more than one, and one of them at least is the database's, 0 otherwise. */
 export interface DeskState {
   model: DatabaseModel;
   target?: Target | undefined;
-  several: boolean;
+  several: number;
   column?: number | undefined;
   field?: Field | undefined;
   row: { name: string; type: string };
@@ -145,7 +145,7 @@ export class DatabaseDesk {
   };
 
   constructor(private readonly host: DeskHost) {
-    this.state = { model: host.tables.model, several: false, row: NO_ROW };
+    this.state = { model: host.tables.model, several: 0, row: NO_ROW };
     this.page = host.shell.get().page;
     const sync = (): void => {
       this.sync();
@@ -1136,7 +1136,9 @@ export class DatabaseDesk {
       target,
       several:
         alone === undefined &&
-        [...selection.selected].some((key) => this.targetOf(key, model) !== undefined),
+        [...selection.selected].some((key) => this.targetOf(key, model) !== undefined)
+          ? selection.selected.size
+          : 0,
       column:
         same && table?.def.columns.some(({ id }) => id === was.column) ? was.column : undefined,
       field: lost ? undefined : field,

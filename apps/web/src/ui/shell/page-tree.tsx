@@ -1171,14 +1171,11 @@ export function PageTree({
         onRename={(name) => {
           setRenaming(undefined);
 
-          if (name === undefined) {
-            return;
-          }
-
-          if (row.kind === 'folder') {
+          // Given up, a page's title is written as it was: the keyboard then goes where it goes after one
+          if (row.kind === 'page') {
+            on.renamePage(row.page.id, name ?? row.page.title).catch(() => undefined);
+          } else if (name !== undefined) {
             on.renameSection(row.section.id, name);
-          } else {
-            on.renamePage(row.page.id, name).catch(() => undefined);
           }
         }}
         onMenu={(x, y) => {

@@ -10,7 +10,7 @@ import {
 } from '@applied/contracts/database';
 import { tableLayout, typeLayout } from '@applied/contracts/database-layout';
 import type { SeenBlock } from '../../src/database/blocks.js';
-import { focusOf, typesOf, type Focus, type Target } from '../../src/database/focus.js';
+import { focusOf, keptLit, typesOf, type Focus, type Target } from '../../src/database/focus.js';
 import {
   GRIP,
   partOf,
@@ -161,6 +161,17 @@ describe('focusOf', () => {
   });
 });
 
+describe('keptLit', () => {
+  it('never dims what is selected, whatever is pointed at', () => {
+    const pointed = focus(block('#3'));
+    const kept = keptLit(pointed, [block('#2'), { kind: 'relation', key: '#7' }]);
+    expect(lit(kept)).toEqual({ blocks: ['#2', '#3'], relations: ['#7'] });
+    // Its ties are not brought out for that: they are of what is pointed at alone
+    expect(kept?.rows).toEqual(pointed?.rows);
+    expect(keptLit(undefined, [block('#2')])).toBeUndefined();
+  });
+});
+
 const defOf = (key: string): TableDef => {
   const def = model.tables.get(key)?.def;
 
@@ -305,6 +316,32 @@ describe('the painting', () => {
 
     expect(calls).toContain('arc');
     expect(calls).toContain('fillText');
+  });
+
+  it('says where a purpose is written on a table that has none, when asked alone', () => {
+    const written = (key: string, hinted: boolean): string[] => {
+      const words: string[] = [];
+      const brush = new Proxy(
+        {},
+        {
+          get:
+            (_, name) =>
+            (text = ''): object => {
+              words.push(...(name === 'fillText' ? [text] : []));
+              return { width: text.length };
+            },
+          set: () => true,
+        },
+      ) as Brush;
+      const def = defOf(key);
+      const layout = tableLayout(def, 'all', new Set());
+      const more = { color: 0x2563eb, dark: false, linked: undefined, colorOf: () => undefined };
+      paintBlock(brush, { def, layout, hinted, ...more }, 1, 1);
+      return words;
+    };
+    expect(written('#2', true)).toContain('What it is for');
+    expect(written('#2', false)).not.toContain('What it is for');
+    expect(written('#1', true)).not.toContain('What it is for');
   });
 
   it('writes in white on a colour, in dark on one too light for it', () => {

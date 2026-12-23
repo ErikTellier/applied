@@ -114,7 +114,7 @@ export function InspectorPanel({
 
   return (
     <aside aria-label="Inspector" className="shell-inspector">
-      {selection && desk && database && (database.target || database.several) ? (
+      {selection && desk && database && (database.target || database.several > 0) ? (
         <databasePanel.Slot
           desk={desk}
           state={database}

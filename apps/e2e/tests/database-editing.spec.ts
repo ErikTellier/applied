@@ -3,7 +3,8 @@
 // - a text is written where it is read, at another zoom too, and Escape leaves it as it was;
 // - the keys of the column selected, a row dragged, the "+", each one step of the history;
 // - a key of two columns joined whole; a relation drawn from a table's edge makes its column;
-// - the inspector's panels, and a table renamed in the layers.
+// - the inspector's panels, and a table renamed in the layers;
+// - what the hand finds on the way: the keyboard back to the board, the whole page seen, a table's panel.
 import type { Page } from '@playwright/test';
 import type { RelationDef, TableDef } from '@applied/contracts/database';
 import { E2E } from '../servers.js';
@@ -333,4 +334,65 @@ test('the inspector and the layers say the rest of it', async ({ page }) => {
   await page.keyboard.type('bookings');
   await page.keyboard.press('Enter');
   await expect.poll(() => said(id, 'bookings')).toContain('id uuid');
+});
+
+for (const [kind, tool, left] of [
+  ['Database', 'Table (T)', 'Escape'],
+  ['Database', 'Table (T)', 'Enter'],
+  ['Whiteboard', 'Text (T)', 'Escape'],
+] as const) {
+  test(`gives the keyboard to a new ${kind} once its name is left by ${left}`, async ({ page }) => {
+    await page.goto('/?stats');
+    await tree(page).getByRole('button', { name: 'New page', exact: true }).click();
+    await page.getByRole('menuitem', { name: kind }).click();
+    await expect(tree(page).getByRole('textbox')).toBeFocused();
+
+    if (left === 'Enter') {
+      // Written, it is on its way to the server for a while: the board does not wait for it
+      await page.route('**/v1/pages/*', async (route) => {
+        await new Promise((resolve) => setTimeout(resolve, 1_500));
+        await route.continue();
+      });
+      await page.keyboard.type('Orders');
+    }
+
+    await page.keyboard.press(left);
+    await page.keyboard.press('t');
+    await expect(page.getByRole('button', { name: tool })).toHaveAttribute('aria-pressed', 'true', {
+      timeout: 1_000,
+    });
+    await page.unrouteAll({ behavior: 'wait' });
+  });
+}
+
+test('sees the whole page, a table made a moment ago with it', async ({ page }) => {
+  await newDatabase(page);
+  const frame = await boardFrame(page);
+  const { centerX, centerY } = await readStats(page);
+  await page.keyboard.press('t');
+  await page.mouse.click(frame.x + 200, frame.y + frame.height - 200);
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Shift+Digit1');
+  // At once, before the server says what the page holds: it goes to the table, down on the left
+  const seen = await stillView(page);
+  expect(centerX - seen.centerX).toBeGreaterThan(200);
+  expect(seen.centerY - centerY).toBeGreaterThan(100);
+});
+
+test('shows the panel of a table dragged after its relation is redone', async ({ page }) => {
+  const id = await newDatabase(page);
+  await writeTable(page, 'customers', []);
+  await writeTable(page, 'orders', []);
+  await expect.poll(() => said(id, 'orders')).toBe('id bigint');
+  const customers = await placeOf(page, id, 'customers');
+  const orders = await placeOf(page, id, 'orders');
+  await drag(page, customers.row(0, 1), [orders.x + 100, orders.y + 15]);
+  await expect.poll(async () => (await relations(id)).length).toBe(1);
+  await page.keyboard.press('Control+z');
+  await expect.poll(async () => (await relations(id)).length).toBe(0);
+  await page.keyboard.press('Control+y');
+  await expect.poll(async () => (await relations(id)).length).toBe(1);
+  await drag(page, [orders.x + 100, orders.y + 15], [orders.x + 160, orders.y + 95]);
+  await expect(page.getByRole('heading', { name: 'orders', exact: true })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Indexes' })).toBeVisible();
 });

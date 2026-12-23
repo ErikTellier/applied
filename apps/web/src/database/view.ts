@@ -17,7 +17,7 @@ import type { Rect } from '../board/rect.js';
 import type { Selection } from '../board/selection.js';
 import { BlockLayer, type PictureFrame } from './block-picture.js';
 import { eachBlock, type SeenBlock } from './blocks.js';
-import { focusOf, typesOf, type Focus, type Target, type TypeOf } from './focus.js';
+import { focusOf, keptLit, typesOf, type Focus, type Target, type TypeOf } from './focus.js';
 import {
   HANDLES_FROM,
   pointedAt,
@@ -398,6 +398,7 @@ export class DatabaseView {
       now?.kind === 'block' && this.host.model().tables.has(now.key) ? now.key : undefined;
     this.lightSoon();
     this.cardSoon();
+    this.refocus();
     this.host.redraw();
 
     for (const listener of this.listeners) {
@@ -428,10 +429,12 @@ export class DatabaseView {
     const model = this.host.model();
     this.levels?.update(model.tables.size + model.types.size > 0);
     const hovered = this.hoverTarget;
+    const selected = this.selectedTargets(model);
+    this.blocks.hinted = this.hushed ? undefined : this.unsaid(model, selected);
     const next = this.hushed
       ? undefined
-      : ((hovered && focusOf([hovered], model, this.typeOf)) ??
-        focusOf(this.selectedTargets(model), model, this.typeOf));
+      : (keptLit(hovered && focusOf([hovered], model, this.typeOf), selected) ??
+        focusOf(selected, model, this.typeOf));
 
     if (next === undefined && this.focus === undefined) {
       return;
@@ -440,6 +443,26 @@ export class DatabaseView {
     this.focus = next;
     this.host.editor.arrows.light(next?.relations);
     this.host.redraw();
+  }
+
+  // The table pointed at and those selected, which say where what they are for is written when they do not
+  // say it; undefined for none
+  private unsaid(
+    model: DatabaseModel,
+    selected: readonly Target[],
+  ): ReadonlySet<string> | undefined {
+    const keys = selected.map(({ key }) => key);
+
+    if (this.held !== undefined) {
+      keys.push(this.held);
+    }
+
+    const silent = keys.filter((key) => {
+      const table = model.tables.get(key);
+      return table?.def.purpose === '' && !table.locked;
+    });
+
+    return silent.length > 0 ? new Set(silent) : undefined;
   }
 
   private selectedTables(): string[] {

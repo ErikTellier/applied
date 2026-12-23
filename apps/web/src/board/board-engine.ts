@@ -9,6 +9,7 @@
 import { HEAD_ARROW, HEAD_NONE, SIDE_E, SIDE_N, SIDE_S, SIDE_W } from '@applied/contracts/arrow';
 import {
   COLOR_INK,
+  insideAt,
   insideOrigin,
   isIconName,
   BRICK_COLORS,
@@ -1131,9 +1132,15 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     showRulers();
   };
 
-  // What the page shown holds: the board's bounds for the board's page, else its region's
+  // What the page shown holds: the board's bounds for the board's page, else its region's, which the
+  // server tells of a few seconds late, and what was made or moved on it since
   const pageBounds = (): Rect | undefined =>
-    page.region === 0 ? boundsOf(renderer.description) : (page.bounds ?? undefined);
+    page.region === 0
+      ? boundsOf(renderer.description)
+      : renderer.live.boundsWith(
+          page.bounds ?? undefined,
+          (x, y) => insideAt(x, y) === page.region,
+        );
 
   // Whether the page shown holds nothing, as its hint says. Told with each page shown: the page left
   // may have been empty (a variables page always is), and the next description is seconds away
@@ -3679,9 +3686,8 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       reverting = false;
     }
 
-    selection.selectOnly(
-      reverted.keys.filter((key) => editor.fieldsOf(key) ?? editor.arrowOf(key)),
-    );
+    const back = reverted.keys.filter((key) => editor.fieldsOf(key) ?? editor.arrowOf(key));
+    selection.selectOnly(tables?.reverted(back) ?? back);
   };
 
   // Whether a change would touch a locked object, or one a locked frame holds: anything but its

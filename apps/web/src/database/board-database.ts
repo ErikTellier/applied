@@ -275,6 +275,23 @@ export class BoardDatabase {
   }
 
   /**
+   * reverted
+   *
+   * Args:    keys: the objects an undo or a redo put back, about to be selected
+   * Returns: the same without the relations put back with a table of theirs: they are the table's, which
+   *          is then selected as a click on it selects it
+   */
+  reverted(keys: string[]): string[] {
+    const { relations } = this.model;
+    const back = new Set(keys.map((key) => this.keyOf(key)));
+
+    return keys.filter((key) => {
+      const relation = relations.get(key);
+      return !relation || !(back.has(relation.from) || back.has(relation.to));
+    });
+  }
+
+  /**
    * readMarks
    *
    * Returns: the slips of the page as the server holds it now, kept in `marks` too: ask once the edits
