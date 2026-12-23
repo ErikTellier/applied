@@ -52,6 +52,8 @@ const STEP_WORDS: Record<string, string> = {
   receive: 'receiving the answer',
   decode: 'decoding the answer',
   'recorder start': RECORDER,
+  'page interface': 'drawing the interface',
+  'page paint': "the browser's layout and paint",
 };
 
 /**
@@ -410,16 +412,36 @@ export function causeWords({ total, parts }: Cause): string {
 
 const nameOfAction = (span: Span): string => span.name.replace(/^action /u, '');
 
+// What the page itself was busy with, whoever asked
+const TASKS = new Set(['long task', 'page interface', 'page paint']);
+
+/**
+ * isTask
+ *
+ * Args:    span
+ * Returns: whether it says what held the page, and no step of what was asked: `tasksOf` gives it
+ */
+export const isTask = (span: Span): boolean => TASKS.has(span.name);
+
 /**
  * tasksOf
  *
  * Args:    spans: a recording's
- * Returns: a function that gives the long tasks that ran in a stretch of time (ms since the epoch), for `explain`,
- *          without going through all those of the session. The browser runs one at a time.
+ * Returns: a function that gives what held the page in a stretch of time (ms since the epoch), for `explain`,
+ *          without going through all those of the session. The browser runs one long task at a time, the interface
+ *          and the paint are inside them or between them.
  */
 export function tasksOf(spans: Span[]): (from: number, to: number) => Span[] {
-  const tasks = spans.filter((span) => span.name === 'long task');
+  const tasks = spans
+    .filter(isTask)
+    .sort((a, b) => a.start + a.duration - (b.start + b.duration) || b.start - a.start);
   const ends = Float64Array.from(tasks, (span) => span.start + span.duration);
+  // The earliest start of each and of all those after it: past it, none of them had begun
+  const begun = Float64Array.from(tasks, (span) => span.start);
+
+  for (let i = begun.length - 2; i >= 0; i--) {
+    begun[i] = Math.min(Number(begun[i]), Number(begun[i + 1]));
+  }
 
   return (from, to) => {
     const inside: Span[] = [];
@@ -427,11 +449,13 @@ export function tasksOf(spans: Span[]): (from: number, to: number) => Span[] {
     for (let i = firstAfter(ends, from); i < tasks.length; i++) {
       const task = tasks[i];
 
-      if (!task || task.start >= to) {
+      if (!task || Number(begun[i]) >= to) {
         break;
       }
 
-      inside.push(task);
+      if (task.start < to) {
+        inside.push(task);
+      }
     }
 
     return inside;

@@ -135,6 +135,7 @@ first.
 | `recorder start`                                 | `open board`                    | none: what the recorder itself added to the opening                                                                                   |
 | `frame late`                                     | the action, if any              | the columns of `frames.bin`, by their names                                                                                           |
 | `long task`                                      | the action, if any              | `script`, `function`, when the browser says                                                                                           |
+| `page interface`, `page paint`                   | the action, if any              | none: React's work and its effects; from a frame's last callback to the page painted. In a late frame alone                           |
 | `GET /v1/…` (client), the route and not its ids  | the action or open              | `wait_ms` (until the first byte); OpenTelemetry's own: `http.request.method`, `http.route`, `http.response.status_code`, `error.type` |
 | `receive`, `decode`                              | the client's request            | none: the first byte to the last; the answer read by the page                                                                         |
 | `GET /v1/…` (server)                             | the client's                    | OpenTelemetry's own, and `bytes_in`, `bytes_out`                                                                                      |
@@ -379,3 +380,35 @@ No table, column or file format changed.
 
 The changes themselves are no quicker: 103 ms at the middle on both servers, asked in turn on one board. All the lines are calculated again for each
 text written.
+
+## As built: the loop's sixth lap, the frames late while a page opens (2026-12-23)
+
+**Why,** by the browser's own profile of the same tour, frame by frame:
+
+- **The GPU programs.** The driver compiled them ahead on its own threads, but PixiJS's own of each was still made in the frame that
+  drew it first, 2 to 9 ms each: 45 of the 50 ms of "The presentation", 28 of "Fills, strokes and effects".
+- **The surfaces' triangles,** calculated in the frame that shows them: 43 of the 72 ms of "Plots", 20 to 30 of "Test flights".
+- **The variables pages:** React, then the browser's layout that measures their rows, 17 to 39 ms. Not corrected.
+- **The board's first frames:** PixiJS's texts of the page cards, React, the panels' code. Not corrected: the panels' code fetched 100 ms
+  later gained nothing beyond the noise, and made the project's menu late.
+
+**What changed:**
+
+- PixiJS's own programs are made once the board is open, one a task, and those a page waits for draw together: it does not show in
+  pieces (`board-programs.ts`). Made while the board opened, they cost it 90 to 110 ms: they wait for its end.
+- The triangles take a third to a half of the time, the same to the bit (`surface-mesh.ts`), and those of the pages not shown yet are made
+  while the page has nothing to do, 12 surfaces at most, about a megabyte each (`BoardSurfaces.prepare`).
+- The recorder names two parts of what was "unaccounted for": the interface (`page interface`) and the browser's own layout and paint
+  (`page paint`). Only in a late frame, from 2 ms on. Nothing is asked of the app: off, it costs nothing.
+
+**Measured,** the journey played three times a side, in turn, another builder at work:
+
+| A play                              | Before           | After            |
+| ----------------------------------- | ---------------- | ---------------- |
+| Lost while pages open               | 245, 273, 273 ms | 101, 106, 123 ms |
+| Worst frame after the first picture | 72, 72, 72 ms    | 39, 39, 39 ms    |
+| Lost on the board after it          | 139, 156, 139 ms | 106, 128, 106 ms |
+| First picture                       | 253, 246, 239 ms | 246, 241, 242 ms |
+| All of the board                    | 492, 502, 484 ms | 468, 480, 470 ms |
+
+First script: 440.6 KB, then 441.0.

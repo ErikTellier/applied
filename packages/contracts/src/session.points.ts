@@ -18,6 +18,7 @@
 import {
   LIMITS,
   RECORDER,
+  isTask,
   byTrace,
   explain,
   felt,
@@ -128,7 +129,7 @@ function casesOf(recording: Recording): Case[] {
   const stutter = ({ interval, cause }: SlowFrame): number =>
     Math.max(0, interval - refresh - ownOf(cause));
   const because = (span: Span, from: number, to: number) => (): Cause => {
-    const spans = (traces.get(span.trace) ?? []).filter((one) => one.name !== 'long task');
+    const spans = (traces.get(span.trace) ?? []).filter((one) => !isTask(one));
     return explain(recording, from, to, [...spans, ...tasks(from, to)]);
   };
 
