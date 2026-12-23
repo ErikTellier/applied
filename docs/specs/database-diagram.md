@@ -196,6 +196,34 @@ Answered on 2026-12-23 by the approval: the recommended answers are kept.
   `customer_id`); onto a key of several columns, one for each, a column of the same name and type being taken first.
 - **The first script** had to give 1.4 KB back: Play's bar and the rulers are now fetched when first used.
 
+### DB2: the drawing and the pointer
+
+- **A block is painted once**, by the browser's 2D canvas at the very pixels it shows at, and drawn as one quad with its
+  own texture (`table-paint.ts`, `block-picture.ts`). It is painted again only when its definition, its colour, its
+  types, the theme or the fonts change, or once a zoom rests (90 ms, or past 2.2 times stretched), 4 ms a frame at the
+  most. A page of 200 tables holds 4 MB of textures.
+- **Three drawings by zoom:** every text from 45 %; from 20 %, the name written large and a bar a row; under it, the
+  block filled with its colour and its name alone. Names grow as far as they have room when the board is reduced.
+- **Dark** follows the page's background, not the switch "Dark", which is the variables' alone.
+- **Relations:** planned in dashes, not enforced in round dots, both in a dash and a dot. The pattern grows by steps as
+  the board is reduced, so that the three never blend into a plain line. Drawn by the arrows' own shader.
+- **What is lit:** a table lights its neighbours, their relations, the types of its columns and the rows that tie them; a
+  column its own ties, or its whole table's when it has none, so that a pointer going down the rows does not make the
+  board blink; a type the columns made of it; a relation its two tables and their rows. The pointer wins over the
+  selection. It waits 120 ms before the rest is dimmed; the whiteboard's own objects are never dimmed.
+- **The card** beside the pointer says in full what a table, a column, a value or a relation is for, with its state, its
+  default and its check. It is not shown when the board already says it all.
+- **The levels** are a switch at the board's corner, beside the zoom: three icons for the page, and under them, while
+  tables are selected, a second line for these. The server resizes the tables and its bake takes 1 to 6 seconds: the
+  relations are drawn on the rows at once meanwhile (`expect`, board/arrows.ts), nothing being saved from here.
+- **No resize, turn nor connect handle** on a table, an enum or a named type, nor a turn handle on a selection with one.
+
+**For DB3**, all in `engine.database.view` (`view.ts`): `pointed`, what is under the pointer (a block's `key`, its `part`,
+the point from its corner; or a relation); `onPoint(listener)`; `partAtPoint(x, y)` for a press or a drag under way;
+`placed(key)`, a block's box and its parts' as drawn; `selectColumn(key, column)`, to light a column's own ties;
+`light(target)` from a list. The parts are `partAt`'s, with `grip` (a row's, left of it) and `value` (an enum's). Under
+40 % the handles are neither shown nor given. A press does nothing of its own yet: it moves the table.
+
 ### For DB2 and DB3
 
 Everything of the page is in `apps/web/src/database/`, fetched in one piece (`databaseCode`, board/plot-code.ts). The
@@ -205,7 +233,10 @@ engine holds one `BoardDatabase`, given as `engine.database`, undefined until th
 | -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------- |
 | `@applied/contracts/database`                | `TableDef`, `ColumnDef`, `IndexDef`, `RuleDef`, `EnumDef`, `NamedTypeDef`, `GroupDef`, `RelationDef`, `readDefinition`, `writeDefinition`, `fullName`, `namedAt`, `drawnPair`, `holdsOnce` | settled, both read                      |
 | `@applied/contracts/database-layout`         | `tableLayout`, `typeLayout`, `typeRows`, `partAt`, `relationEnds`, `typeLabel`, `schemaLabel`                                                                                              | settled, both read                      |
-| `block-picture.ts`                           | `BlockLayer`: `begin()`, `show(block, origin, level, linked)`, `end()`, `layer`. **Temporary: DB2 replaces this file, and keeps this face**                                                | DB2                                     |
+| `view.ts`                                    | `DatabaseView`: the drawing, the pointer, what is lit, the card, the switch (see DB2)                                                                                                      | DB2                                     |
+| `block-picture.ts`, `table-paint.ts`         | `BlockLayer`: `begin(frame, origin)`, `show(block, key, level, linked)`, `end()`, `placedAt`, `lit`; how a block is painted                                                                | DB2                                     |
+| `hover.ts`, `hover-picture.ts`, `focus.ts`   | the part under the pointer, its marks, what it is tied to                                                                                                                                  | DB2                                     |
+| `purpose-card.ts`, `levels.ts`               | the card; the switch of the levels                                                                                                                                                         | DB2                                     |
 | `blocks.ts`                                  | `eachBlock`: the blocks in view, live and baked                                                                                                                                            | DB2                                     |
 | `relations.ts`                               | `relationLook` (dashes, dots, heads), `relationArrow` (its ends)                                                                                                                           | DB2                                     |
 | `table-edits.ts`                             | pure edits of one definition: `newTable`, `newEnum`, `newNamedType`, `addColumn`, `changeColumn`, `moveColumn`, `deleteColumn`, `setIndex`, `setRule`, `setValues`, `freeName`             | DB3                                     |
@@ -221,9 +252,6 @@ engine holds one `BoardDatabase`, given as `engine.database`, undefined until th
   the draft is told in one call is one step to undo. It is made before `edit()` returns when the blocks are held.
 - **Asking which part is under the pointer:** `partAt(layoutOf(def, level, linked), x, y, handles)`, the point taken from the
   block's corner, `handles` for a table that shows them, `linked` from `linkedColumns(model.relations.values())`.
-- **Look of the relations:** planned is dashed (`dashed`), not enforced is dotted (`dashed` and `dotted`), and one that
-  is both is dotted. DB2 must make the two tell apart at a glance, at every zoom, and find how a planned one that is not
-  enforced says both.
 
 Traps met:
 
@@ -236,8 +264,7 @@ Traps met:
 - An arrow or a brick deleted and given back by an undo has another key. In the agents' journal this means that a step
   older than an undone deletion of the same block can no longer be undone (true of every brick, before this).
 - A plain move of a table keeps the side its relations leave by; `draft.settle(key)` chooses again.
-- The selection still offers the resize and turn handles on a table, and the inspector the whiteboard's sections (Fill,
-  Text); the server refuses an angle. DB2 takes the handles away, DB3 the sections.
+- The inspector still offers the whiteboard's sections (Fill, Text) on a table; the server refuses an angle (DB3).
 - The Layers panel's rename is refused for a table, whose name is in its definition: DB3 or DB4 sends it to the draft.
 - The dock still has the shapes on a database page (DB3).
 - The Layers panel shows a table's name without its schema: `auth.session` and `admin.session` both read "session" (DB4).

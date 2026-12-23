@@ -712,6 +712,9 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
         redraw: () => {
           renderer.requestFrame();
         },
+        setLevel: (to) => {
+          notebookActions.setSettings(page.id, { level: to });
+        },
       });
       renderer.drawTables(tables);
       tables.show(page);

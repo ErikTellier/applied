@@ -666,7 +666,13 @@ export class BlockLayer {
   }
 
   private free({ mesh, buffer, source }: Drawn): void {
+    // A mesh leaves its shader and its geometry: the shader lets the picture go before it is destroyed. The
+    // program and the corners, shared by all, stay
+    const shader = mesh?.shader;
+    const geometry = mesh?.geometry;
     mesh?.destroy();
+    shader?.destroy();
+    geometry?.destroy();
     buffer?.destroy();
     source?.destroy();
   }

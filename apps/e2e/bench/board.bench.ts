@@ -61,6 +61,7 @@ import {
   seedBoard,
   type Stand,
 } from '../servers.js';
+import { call } from '../support/agents.js';
 import { query } from '../support/board-view.js';
 import { readStats } from '../support/stats.js';
 import { BOARD_CENTRE, BOARD_SHRINK, quietPage, windowPosition } from './window.js';
@@ -6647,3 +6648,238 @@ test(
     }
   },
 );
+
+// The page of docs/specs/database-diagram.md's performance: its tables, their columns, how many of them
+// point at another, and the tables made in one call
+const DATABASE_TITLE = 'Bench: a database';
+const DATABASE_TABLES = 200;
+const DATABASE_COLUMNS = 15;
+const DATABASE_LINKS = 2;
+const DATABASE_BATCH = 50;
+const DATABASE_ACROSS = 20;
+// The zoom its rows are read at, some forty tables in view
+const DATABASE_SCALE = 0.56;
+
+// A page of tables tied together made on a stand by the agents' tools, as in use; `drop` puts the stand back
+async function makeDatabase(on: Stand): Promise<{ page: number; drop: () => Promise<void> }> {
+  const agents = async (mode: string): Promise<void> => {
+    await benchApi(on, 'PUT', '/v1/agents', { mode });
+  };
+  const ask = async (name: string, args: Record<string, unknown>) => {
+    const { error, value } = await call(name, args, on.apiUrl);
+
+    if (error) {
+      throw new Error(`${name}: ${JSON.stringify(value)}`);
+    }
+
+    return value;
+  };
+  await agents('write');
+  const page = Number(
+    (await ask('create_page', { title: DATABASE_TITLE, kind: 'database' }))['page'],
+  );
+  const drop = async (): Promise<void> => {
+    await fetch(`${on.apiUrl}/v1/pages/${String(page)}`, { method: 'DELETE' });
+    await agents('off');
+  };
+
+  try {
+    for (let first = 0; first < DATABASE_TABLES; first += DATABASE_BATCH) {
+      await ask('edit_database', {
+        page,
+        changes: Array.from({ length: DATABASE_BATCH }, (_, i) => {
+          const table = first + i;
+          return {
+            op: 'add_table',
+            name: `table_${String(table)}`,
+            purpose: 'What a table of the bench is for, on one line',
+            x: (table % DATABASE_ACROSS) * 320,
+            y: Math.floor(table / DATABASE_ACROSS) * 560,
+            columns: Array.from({ length: DATABASE_COLUMNS }, (_unused, column) =>
+              column === 0
+                ? { name: 'id', type: 'uuid', key: true }
+                : column <= DATABASE_LINKS && table > 0
+                  ? {
+                      name: `link_${String(column)}`,
+                      references: `table_${String(Math.floor((table * column) / (column + 1.5)))}`,
+                    }
+                  : { name: `column_${String(column)}`, type: 'varchar', empty: column % 3 === 0 },
+            ),
+          };
+        }),
+      });
+    }
+  } catch (error) {
+    await drop();
+    throw error;
+  }
+
+  return { page, drop };
+}
+
+/**
+ * databaseFrames
+ *
+ * Args:    page: a database page opened with ?stats, its tables in view
+ * Returns: the frames of PLAY_MS while the pointer sweeps the tables, what each is tied to lighting up, and
+ *          how many frames had one under it; those while a table is dragged round, its relations following
+ */
+async function databaseFrames(
+  page: Page,
+): Promise<{ hover: number[]; pointed: number; drag: number[]; moved: number }> {
+  return page.evaluate(async (duration) => {
+    interface Placed {
+      block: { x: number; y: number };
+      layout: { width: number };
+    }
+    const hooks = window as unknown as {
+      __database: () => {
+        model: { tables: Map<string, unknown> };
+        view: { pointed: unknown; placed: (key: string) => Placed | undefined };
+      };
+    };
+    const database = hooks.__database();
+    const canvas = document.querySelector('canvas');
+
+    if (!canvas) {
+      throw new Error('No canvas');
+    }
+
+    const rect = canvas.getBoundingClientRect();
+    const centre = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+    const pointer = (type: string, x: number, y: number, buttons = 0): void => {
+      canvas.dispatchEvent(
+        new PointerEvent(type, {
+          pointerId: 1,
+          button: 0,
+          buttons,
+          clientX: x,
+          clientY: y,
+          bubbles: true,
+        }),
+      );
+    };
+    const frames = (each: (frame: number) => void): Promise<number[]> =>
+      new Promise((resolve) => {
+        const recorded: number[] = [];
+        requestAnimationFrame((first) => {
+          let last = first;
+          let frame = 0;
+          const tick = (now: number): void => {
+            recorded.push(now - last);
+            last = now;
+            each(frame);
+            frame += 1;
+
+            if (now - first >= duration) {
+              resolve(recorded);
+            } else {
+              requestAnimationFrame(tick);
+            }
+          };
+          requestAnimationFrame(tick);
+        });
+      });
+    let pointed = 0;
+    const hover = await frames((frame) => {
+      pointer(
+        'pointermove',
+        centre.x + Math.cos(frame * 0.031) * rect.width * 0.4,
+        centre.y + Math.sin(frame * 0.047) * rect.height * 0.35,
+      );
+      pointed += database.view.pointed === undefined ? 0 : 1;
+    });
+
+    // The table nearest the centre, taken by its name
+    const stat = (name: string, attribute: string): number =>
+      Number(document.querySelector(`[data-stat="${name}"]`)?.getAttribute(attribute));
+    const scale = stat('scale', 'data-scale');
+    const [x, y] = [stat('center', 'data-x'), stat('center', 'data-y')];
+    const placed = [...database.model.tables.keys()].flatMap((key) => {
+      const one = database.view.placed(key);
+      const across = one ? one.block.x + one.layout.width / 2 - x : 0;
+      const down = one ? one.block.y + 10 - y : 0;
+      return one ? [{ key, across, down, far: Math.hypot(across, down) }] : [];
+    });
+    const [near] = placed.sort((a, b) => a.far - b.far);
+
+    if (!near) {
+      throw new Error('No table in view');
+    }
+
+    const before = database.view.placed(near.key)?.block.x ?? 0;
+    const from = { x: centre.x + near.across * scale, y: centre.y + near.down * scale };
+    pointer('pointermove', from.x, from.y);
+    pointer('pointerdown', from.x, from.y, 1);
+    let moved = 0;
+    const drag = await frames((frame) => {
+      const angle = frame * 0.05;
+      pointer(
+        'pointermove',
+        from.x + Math.sin(angle) * 100,
+        from.y + (1 - Math.cos(angle)) * 100,
+        1,
+      );
+      moved = Math.max(moved, Math.abs((database.view.placed(near.key)?.block.x ?? 0) - before));
+    });
+    pointer('pointermove', from.x, from.y, 1);
+    pointer('pointerup', from.x, from.y);
+
+    return { hover, pointed, drag, moved };
+  }, PLAY_MS);
+}
+
+test('database-diagram.md: a page of 200 tables opened, panned, pointed at and dragged', async ({
+  page,
+}, testInfo) => {
+  await ensureBoard(BENCH_10K, 10_000);
+  const { page: id, drop } = await makeDatabase(BENCH_10K);
+
+  try {
+    const opened: number[] = [];
+
+    for (let sample = 0; sample < SAMPLES; sample++) {
+      await page.goto('about:blank');
+      await page.goto(`${BENCH_10K.baseUrl}/?stats&page=${String(id)}`);
+      opened.push(await markTime(page, SQUARES_MARK));
+    }
+
+    await page.waitForFunction(() => {
+      const { __database } = window as unknown as {
+        __database?: () => { model: { tables: Map<string, unknown> } } | undefined;
+      };
+      return (__database?.()?.model.tables.size ?? 0) > 0;
+    });
+    record(
+      testInfo,
+      `database: ${String(DATABASE_TABLES)} tables of ${String(DATABASE_COLUMNS)} columns, opened`,
+      describeTimes(opened),
+      timesOf('database-open', opened),
+    );
+    const far = await play(page, 0);
+    // Close enough for the rows to be read
+    const fit = Number(await page.locator('[data-stat="scale"]').getAttribute('data-scale'));
+    const near = await play(
+      page,
+      Math.round(Math.log(fit / DATABASE_SCALE) / WHEEL_ZOOM_PER_PIXEL),
+    );
+    const measured = await databaseFrames(page);
+    const hover = summarize(measured.hover);
+    const drag = summarize(measured.drag);
+
+    for (const [key, what, frames] of [
+      ['database-pan-far', 'panned, whole in view', far],
+      ['database-pan', 'panned, the rows read', near],
+      ['database-hover', `pointed at, ${String(measured.pointed)} frames over one`, hover],
+      ['database-drag', 'a table dragged with its relations', drag],
+    ] as const) {
+      record(testInfo, `database: ${what}`, describeFrames(frames), framesOf(key, frames));
+      expectSmooth(frames);
+    }
+
+    expect.soft(measured.pointed).toBeGreaterThan(0);
+    expect.soft(measured.moved).toBeGreaterThan(0);
+  } finally {
+    await drop();
+  }
+});

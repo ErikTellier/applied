@@ -4,6 +4,7 @@
 // something is for (purpose-card.ts). board-database.ts holds one, and gives it each frame. What edits the
 // tables asks it what is under the pointer (`pointed`, partAtPoint()) and tells it the column selected
 // (selectColumn()).
+import type { Level } from '@applied/contracts/database';
 import type { ImageSource, Container as PixiContainer, GlProgram } from 'pixi.js';
 import { Container } from 'pixi.js';
 import type { BoardEditor } from '../board/board-editor.js';
@@ -28,6 +29,7 @@ import {
 } from './hover.js';
 import { HoverLayer, type Marked } from './hover-picture.js';
 import type { DatabaseModel } from './model.js';
+import { LevelSwitch } from './levels.js';
 import { cardOf, PurposeCard } from './purpose-card.js';
 import { detailAt } from './table-paint.js';
 
@@ -57,6 +59,9 @@ export interface ViewHost {
   model: () => DatabaseModel;
   stable: (key: string) => string;
   linked: () => ReadonlyMap<string, ReadonlySet<number>>;
+  /** The page's level of detail, and some tables' own, null for the page's. */
+  setLevel: (level: Level) => void;
+  setTablesLevel: (keys: readonly string[], level: Level | null) => void;
 }
 
 /**
@@ -72,6 +77,7 @@ export class DatabaseView {
   private readonly listeners = new Set<() => void>();
   private stage: DatabaseStage | undefined;
   private card: PurposeCard | undefined;
+  private levels: LevelSwitch | undefined;
   private readonly abort = new AbortController();
   // Where the pointer is on the canvas, in CSS pixels, undefined away from it; whether a button is held
   private pointer: { x: number; y: number } | undefined;
@@ -170,6 +176,14 @@ export class DatabaseView {
 
     if (canvas.parentElement) {
       this.card = new PurposeCard(canvas.parentElement);
+      this.levels = new LevelSwitch(canvas.parentElement, {
+        level: () => this.host.model().level,
+        setLevel: this.host.setLevel,
+        tables: () => this.tablesLevel(),
+        setTables: (level) => {
+          this.host.setTablesLevel(this.selectedTables(), level);
+        },
+      });
     }
 
     canvas.addEventListener(
@@ -297,6 +311,7 @@ export class DatabaseView {
     clearTimeout(this.lightTimer);
     clearTimeout(this.cardTimer);
     this.card?.destroy();
+    this.levels?.destroy();
     this.listeners.clear();
     this.blocks.destroy();
     this.marks.destroy();
@@ -379,6 +394,7 @@ export class DatabaseView {
   private refocus(): void {
     this.marksStale = true;
     const model = this.host.model();
+    this.levels?.update(model.tables.size + model.types.size > 0);
     const hovered = this.hoverTarget;
     const next =
       (hovered && focusOf([hovered], model, this.typeOf)) ??
@@ -391,6 +407,23 @@ export class DatabaseView {
     this.focus = next;
     this.host.editor.arrows.light(next?.relations);
     this.host.redraw();
+  }
+
+  private selectedTables(): string[] {
+    const { tables } = this.host.model();
+
+    return [...(this.stage?.selection.selected ?? [])]
+      .map((key) => this.host.stable(key))
+      .filter((key) => tables.has(key));
+  }
+
+  // The level the tables selected say, for the switch
+  private tablesLevel(): Level | null | 'mixed' | undefined {
+    const { tables } = this.host.model();
+    const said = new Set(this.selectedTables().map((key) => tables.get(key)?.def.level ?? null));
+    const [level] = said;
+
+    return said.size > 1 ? 'mixed' : level;
   }
 
   private selectedTargets(model: DatabaseModel): Target[] {

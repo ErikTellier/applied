@@ -21,7 +21,14 @@ import {
 } from '../../src/database/hover.js';
 import type { DatabaseModel } from '../../src/database/model.js';
 import { cardOf } from '../../src/database/purpose-card.js';
-import { detailAt, fitted, inkOn, nameLines } from '../../src/database/table-paint.js';
+import {
+  detailAt,
+  fitted,
+  inkOn,
+  nameLines,
+  paintBlock,
+  type Brush,
+} from '../../src/database/table-paint.js';
 
 const read = (definition: object): Definition => {
   const def = readDefinition(JSON.stringify(definition));
@@ -256,6 +263,48 @@ describe('cardOf', () => {
 describe('the painting', () => {
   it('draws less as the board is reduced', () => {
     expect([1, 0.56, 0.25, 0.16].map(detailAt)).toEqual(['full', 'full', 'bars', 'name']);
+  });
+
+  it('paints every state at every zoom, no radius under zero, which a canvas refuses', () => {
+    const calls: string[] = [];
+    const brush = new Proxy(
+      {},
+      {
+        get: (_, name) =>
+          name === 'measureText'
+            ? (text: string) => ({ width: text.length * 7 })
+            : (...given: unknown[]) => {
+                calls.push(String(name));
+                const radius = name === 'arc' ? given[2] : name === 'roundRect' ? given[4] : 0;
+                expect(Number(radius ?? 0)).toBeGreaterThanOrEqual(0);
+              },
+        set: () => true,
+      },
+    ) as Brush;
+    const blocks = [...model.tables.values(), ...model.types.values()].flatMap(({ def }) =>
+      (['inPlace', 'planned', 'remove'] as const).map((state) => ({ ...def, state })),
+    );
+
+    for (const def of blocks) {
+      for (const scale of [0.01, 0.04, 0.1, 0.2, 0.45, 1, 4]) {
+        for (const level of ['all', 'names'] as const) {
+          const layout =
+            def.kind === 'table' ? tableLayout(def, level, new Set()) : typeLayout(def, level);
+          const painted = {
+            def,
+            layout,
+            color: 0x2563eb,
+            dark: false,
+            linked: undefined,
+            colorOf: () => undefined,
+          };
+          paintBlock(brush, painted, scale, scale);
+        }
+      }
+    }
+
+    expect(calls).toContain('arc');
+    expect(calls).toContain('fillText');
   });
 
   it('writes in white on a colour, in dark on one too light for it', () => {

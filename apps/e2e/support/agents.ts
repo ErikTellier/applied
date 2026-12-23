@@ -13,8 +13,8 @@ interface Called {
 }
 
 // The Authorization header the agents' setup gives a client
-export async function authorization(): Promise<string> {
-  const state = (await (await fetch(`${E2E.apiUrl}/v1/agents`)).json()) as {
+export async function authorization(apiUrl = E2E.apiUrl): Promise<string> {
+  const state = (await (await fetch(`${apiUrl}/v1/agents`)).json()) as {
     setup: { config: string };
   };
   const server = (
@@ -26,11 +26,16 @@ export async function authorization(): Promise<string> {
   return server.headers.Authorization;
 }
 
-// One MCP tool called as a client would, with the token the agents' setup gives
-export async function call(name: string, args: Record<string, unknown>): Promise<Called> {
-  const response = await fetch(`${E2E.apiUrl}/mcp`, {
+// One MCP tool called as a client would, with the token the agents' setup gives; on another stand than
+// the tests' for the bench
+export async function call(
+  name: string,
+  args: Record<string, unknown>,
+  apiUrl = E2E.apiUrl,
+): Promise<Called> {
+  const response = await fetch(`${apiUrl}/mcp`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: await authorization() },
+    headers: { 'Content-Type': 'application/json', Authorization: await authorization(apiUrl) },
     body: JSON.stringify({
       jsonrpc: '2.0',
       id: 1,

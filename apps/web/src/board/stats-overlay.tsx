@@ -11,6 +11,7 @@ import { useEffect, useState, type ReactElement } from 'react';
 import type { BoardEditor } from './board-editor.js';
 import type { BoardEngine } from './board-engine.js';
 import type { Pencil } from './pencil.js';
+import type { BoardDatabase } from '../database/board-database.js';
 import type { Selection } from './selection.js';
 import { frameFigures, statSections, TimedRing, type StatSection } from './stats-figures.js';
 import { StatsPanel } from './stats-sections.js';
@@ -25,6 +26,8 @@ declare global {
     __pencil?: Pencil | undefined;
     /** The variables' and colours' actions, while the stats overlay shows (the bench drives them). */
     __variables?: VariableActions | undefined;
+    /** The tables of the page shown, once there, while the stats overlay shows. */
+    __database?: (() => BoardDatabase | undefined) | undefined;
   }
 }
 
@@ -116,12 +119,14 @@ export function StatsOverlay({ engine }: { engine: BoardEngine }): ReactElement 
     window.__selection = engine.selection;
     window.__pencil = engine.pencil;
     window.__variables = engine.variables;
+    window.__database = () => engine.database;
 
     return () => {
       window.__board = undefined;
       window.__selection = undefined;
       window.__pencil = undefined;
       window.__variables = undefined;
+      window.__database = undefined;
     };
   }, [engine]);
 

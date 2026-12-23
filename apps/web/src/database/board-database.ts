@@ -3,7 +3,8 @@
 // each one step of the board's own history. The board's engine makes one when this code arrives; what
 // points at the tables, edits them in place or lists them asks it and nothing else.
 import { insideAt } from '@applied/contracts/brick';
-import type { Level } from '@applied/contracts/database';
+import { drawnPair, type Level } from '@applied/contracts/database';
+import { middleOf, tableLayout } from '@applied/contracts/database-layout';
 import type { Container } from 'pixi.js';
 import { readPageDatabase, type PageMark } from '../api/database.js';
 import { arrowTarget } from '../board/arrows.js';
@@ -28,6 +29,8 @@ export interface DatabaseHost {
   ref: () => string;
   reach: (key: string, box: Rect) => Promise<boolean>;
   redraw: () => void;
+  /** Sets the page's level of detail, as one step. */
+  setLevel: (level: Level) => void;
 }
 
 /** The page shown, as the notebook has it. */
@@ -79,6 +82,20 @@ export class BoardDatabase {
       model: () => this.model,
       stable: (key) => this.store.stable(key),
       linked: () => this.linked(),
+      setLevel: host.setLevel,
+      setTablesLevel: (keys, level) => {
+        void this.edit((draft) => {
+          for (const key of keys) {
+            const def = this.model.tables.get(key)?.def;
+
+            if (def) {
+              draft.setTable(key, { ...def, level });
+            }
+          }
+
+          return true;
+        });
+      },
     });
   }
 
@@ -123,7 +140,28 @@ export class BoardDatabase {
       this.ready = this.read(id, reading.signal);
       this.tell();
     } else if (this.store.setLevel(level)) {
+      this.expectEnds();
       this.tell();
+    }
+  }
+
+  // The relations on the rows as they show at the level just set: the server's own ends, and the tables'
+  // new heights, come with its next bake
+  private expectEnds(): void {
+    const { level, tables, relations } = this.model;
+    const linked = this.linked();
+    const share = (key: string, column: number): number => {
+      const table = tables.get(key);
+
+      return table
+        ? middleOf(tableLayout(table.def, level, linked.get(key) ?? new Set()), column) /
+            table.height
+        : 0;
+    };
+
+    for (const { key, from, to, def } of relations.values()) {
+      const [pointing, pointed] = drawnPair(def);
+      this.host.editor.arrows.expect(key, share(from, pointing), share(to, pointed));
     }
   }
 

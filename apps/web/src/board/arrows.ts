@@ -662,6 +662,8 @@ export class ArrowStore {
   relationEdits = 0;
   // Those lit up, and those made fainter, while something of the database is pointed at or selected
   private readonly lights = new Map<number, number>();
+  // Where the ends of a relation are drawn on their sides, until those the server set are read (expect)
+  private readonly awaited = new Map<number, readonly [number, number]>();
   private away: ReadonlySet<number> = new Set();
   private selected = new Set<number>();
   // The instances no arrow uses
@@ -1102,6 +1104,24 @@ export class ArrowStore {
         this.lights.set(slot, flag);
         this.rewrite.add(slot);
       }
+    }
+  }
+
+  /**
+   * expect
+   *
+   * Args:    key: a relation's; start, end: where its ends are to be on their sides, as shares of its
+   *          blocks' heights as the board has them now (past 1 when a block is about to grow)
+   * Purpose: a database's tables show another level of detail at once, while the server's bake of it takes
+   *          seconds: the relations are drawn on the rows meanwhile. Drawn only: nothing is saved, and what
+   *          is read or edited of the relation next takes its place
+   */
+  expect(key: string, start: number, end: number): void {
+    const slot = this.slotOf(key);
+
+    if (slot !== undefined && this.states[slot] === HELD) {
+      this.awaited.set(slot, [start, end]);
+      this.stale.add(slot);
     }
   }
 
@@ -2693,7 +2713,7 @@ export class ArrowStore {
       this.bricks[at] ?? NaN,
       this.refBricks.get(at),
       this.sides[at] ?? 0,
-      this.ats[at] ?? 0,
+      this.awaited.get(slot)?.[end] ?? this.ats[at] ?? 0,
       this.places[slot * 4 + end * 2] ?? 0,
       this.places[slot * 4 + end * 2 + 1] ?? 0,
       out,
@@ -3114,6 +3134,7 @@ export class ArrowStore {
 
   // The slot no longer listed under the bricks its ends are anchored to
   private unanchor(slot: number): void {
+    this.awaited.delete(slot);
     if (this.states[slot] !== HELD) {
       return;
     }

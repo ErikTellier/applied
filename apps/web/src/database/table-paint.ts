@@ -572,7 +572,9 @@ class Pen {
     } else if (layout.height > layout.header.height) {
       // Under the header alone, which goes to the edge in its own colour
       const half = line / 2;
-      const [right, bottom, radius] = [layout.width - half, layout.height - half, RADIUS - half];
+      const [right, bottom] = [layout.width - half, layout.height - half];
+      // From afar a pixel is wider than the corner is round
+      const radius = Math.max(0, RADIUS - half);
       brush.strokeStyle = css(edge);
       brush.lineCap = 'butt';
       brush.beginPath();
