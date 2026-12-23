@@ -15,7 +15,7 @@
       "ignoreDependencies": ["oxlint", "oxlint-tsgolint"],
     },
     "apps/web": {
-      "entry": ["src/main.tsx", "test/**/*.{ts,tsx}"],
+      "entry": ["src/main.tsx", "src/session-window/main.tsx", "test/**/*.{ts,tsx}"],
       "project": ["src/**/*.{ts,tsx}", "test/**/*.{ts,tsx}"],
     },
     "apps/desktop": {

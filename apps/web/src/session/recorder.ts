@@ -7,7 +7,7 @@
 // routes.
 import type { BoardEngine } from '../board/board-engine.js';
 import { Actions, keyKind, type Cause, type Doing } from './actions.js';
-import { say, showDot } from './dot.js';
+import { elapsed, say, showDot } from './dot.js';
 import { Frames, lateAfter } from './frames.js';
 import { probe, REST, START } from './probe.js';
 import { Requests, traceparent, type Asked } from './requests.js';
@@ -237,6 +237,7 @@ class Recorder {
   private readonly observers: PerformanceObserver[] = [];
   private readonly timer: number;
   private readonly hideDot: () => void;
+  private readonly since: number;
 
   constructor(
     private readonly id: string,
@@ -271,7 +272,9 @@ class Recorder {
 
     this.raf = requestAnimationFrame(this.tick);
     this.timer = window.setInterval(this.everySecond, EVERY_MS);
-    this.hideDot = showDot(() => {
+    // With the page's opening in it, it began with the page
+    this.since = boot ? 0 : began;
+    this.hideDot = showDot(this.since, () => {
       this.stopAndSay();
     });
     window.__recorder = { id, stop: () => this.stop() };
@@ -280,9 +283,10 @@ class Recorder {
   }
 
   stopAndSay(): void {
+    const length = elapsed(performance.now() - this.since);
     this.stop().then(
-      ({ folder }) => {
-        say(`Recording kept in ${folder}`);
+      ({ id }) => {
+        sayKept(`Recorded, ${length}`, id);
       },
       () => {
         say(
@@ -974,6 +978,7 @@ class Recorder {
             : answer.stopped === 'size'
               ? 'The recording stopped by itself at 200 MB. It is kept.'
               : 'The recording was stopped. It is kept.',
+          true,
         );
         return;
       }
@@ -981,12 +986,17 @@ class Recorder {
   }
 
   // The server ended it: nothing more is kept, and it is said
-  private endedElsewhere(words: string): void {
+  private endedElsewhere(words: string, kept = false): void {
     this.waiting.length = 0;
 
     if (!this.over) {
       this.finish();
-      say(words);
+
+      if (kept) {
+        sayKept(words, this.id);
+      } else {
+        say(words);
+      }
     }
   }
 
@@ -1028,6 +1038,26 @@ class Recorder {
 
     this.clocked = true;
   }
+}
+
+// A recording that ended offered to be opened, with how many things were slow in it once a worker has read it: the
+// board's own thread does nothing for it
+function sayKept(words: string, id: string): void {
+  const tell = say(words, id, 'Looking for what was slow…');
+  import('../session-window/read.js')
+    .then(({ readBeside }) => readBeside({ what: 'count', id }))
+    .then(
+      ({ slow }) => {
+        tell(
+          slow === 0
+            ? 'Nothing was slow'
+            : `${String(slow)} ${slow === 1 ? 'thing was' : 'things were'} slow`,
+        );
+      },
+      () => {
+        tell('');
+      },
+    );
 }
 
 /** The name given to a script that is not one of the app's. */

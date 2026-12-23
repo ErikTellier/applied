@@ -146,6 +146,8 @@ pub fn site(app: Arc<App>, front: Option<&Path>, guard: Option<Guard>) -> Router
             // A file of assets/ missing is a 404, never the page in its place
             let files = Router::new()
                 .nest_service("/assets", ServeDir::new(folder.join("assets")))
+                // The Session window, a page of its own (docs/specs/session-recorder.md)
+                .route_service("/session", ServeFile::new(folder.join("session.html")))
                 .fallback_service(
                     ServeDir::new(folder).fallback(ServeFile::new(folder.join("index.html"))),
                 )

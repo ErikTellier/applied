@@ -17,7 +17,7 @@ use tower::ServiceExt;
 const TOKEN: &str = "0123456789abcdef";
 const HOST: &str = "127.0.0.1:5000";
 
-// A built front of two files, in a folder of its own, removed when dropped
+// A built front of three files, in a folder of its own, removed when dropped
 struct Front(PathBuf);
 
 impl Front {
@@ -25,6 +25,11 @@ impl Front {
         let folder = board.path.with_extension("front");
         std::fs::create_dir_all(folder.join("assets")).unwrap();
         std::fs::write(folder.join("index.html"), "<!doctype html><p>page</p>").unwrap();
+        std::fs::write(
+            folder.join("session.html"),
+            "<!doctype html><p>sessions</p>",
+        )
+        .unwrap();
         std::fs::write(folder.join("assets/index-abc.js"), "console.log(1)").unwrap();
 
         Self(folder)
@@ -77,6 +82,13 @@ fn serves_the_front_at_every_path_but_the_api() {
         let (status, _, body) = ask(&router, "/some/page", &[]).await;
         assert_eq!(status, StatusCode::OK);
         assert!(body.contains("page"));
+
+        // The Session window is a front of its own (docs/specs/session-recorder.md), under the same policy
+        let (status, headers, body) = ask(&router, "/session?recording=x", &[]).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(body.contains("sessions"));
+        assert_eq!(headers[header::CACHE_CONTROL], "no-cache");
+        assert!(headers.contains_key(header::CONTENT_SECURITY_POLICY));
 
         let (status, headers, _) = ask(&router, "/assets/index-abc.js", &[]).await;
         assert_eq!(status, StatusCode::OK);

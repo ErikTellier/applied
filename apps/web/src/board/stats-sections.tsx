@@ -4,7 +4,9 @@
 // with their `data-stat`, for the tests and the bench.
 import { memo, useEffect, useRef, useState, type ReactElement } from 'react';
 import { probe } from '../session/probe.js';
-import { RecordIcon } from '../ui/action-icons.js';
+import { SESSION_KEY, sessionCommand, toggleSession } from '../session/commands.js';
+import { openSessions } from '../session/open.js';
+import { RecordIcon, SessionsIcon } from '../ui/action-icons.js';
 import {
   OPEN_KEY,
   readOpen,
@@ -110,15 +112,22 @@ export function StatsPanel({ sections }: { sections: readonly StatSection[] }): 
           type="button"
           className="stats-record"
           aria-pressed={probe.lap !== undefined}
-          aria-label={probe.lap ? 'Stop recording this session' : 'Record this session'}
-          title={probe.lap ? 'Stop recording this session' : 'Record this session'}
-          onClick={() => {
-            void import('../session/recorder.js').then(({ toggleRecording }) => {
-              toggleRecording();
-            });
-          }}
+          aria-label={sessionCommand()}
+          title={`${sessionCommand()} (${SESSION_KEY})`}
+          onClick={toggleSession}
         >
           <RecordIcon />
+        </button>
+        <button
+          type="button"
+          className="stats-record"
+          aria-label="Recorded sessions"
+          title="Recorded sessions"
+          onClick={() => {
+            openSessions();
+          }}
+        >
+          <SessionsIcon />
         </button>
         <button
           type="button"

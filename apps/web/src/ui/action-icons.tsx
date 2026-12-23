@@ -11,6 +11,13 @@ export const RecordIcon = (): ReactElement => (
   </Icon>
 );
 
+// Lines after their dots: the sessions recorded
+export const SessionsIcon = (): ReactElement => (
+  <Icon>
+    <path d="M7.5 5.5h9M7.5 10h9M7.5 14.5h9M3.8 5.5h.01M3.8 10h.01M3.8 14.5h.01" />
+  </Icon>
+);
+
 export const SelectIcon = (): ReactElement => (
   <Icon>
     <path d="M5 3l11 6-5 1.5L8.5 16z" />

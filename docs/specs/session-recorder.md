@@ -243,7 +243,7 @@ recording starts), `crates/applied-server/src/trace.rs` (spans and marks), `sess
 **Two slownesses put in on purpose,** then taken out: 50 ms in the texts' layout is found in `texts` (47 to 51 ms) of each frame
 late under the move; 200 ms in the changes' write is found in its `db write` (261 ms, for about 65 without), three spans under the same move.
 
-**Not there yet:** the Session window and the export (S3, S4). A `find a value` is one `formulas calculate`, without its `lines`.
+**Known limit:** a `find a value` is one `formulas calculate`, without its `lines`.
 
 ## Open questions
 
@@ -309,3 +309,39 @@ the three open questions.
   frames is told in 0.6 s. The recorder's own session with 50 ms put in the texts and 250 ms in a write is told with both
   causes.
 - **Not yet:** tried with a real OpenTelemetry Collector.
+
+## As built: the Session window (S3, 2026-12-23)
+
+- **Where:** `apps/web/src/session-window/`, at `/session`, a page of its own (`session.html`) with its own build
+  (`vite.session.config.ts`): the board's first script holds nothing of it. What reads, ranks and says is
+  `session.*.ts`; the window draws it. A worker reads the files (`read.worker.ts`), another counts the slow things when a
+  recording stops. `lanes.ts` finds what a stretch holds by halves and by peaks kept ahead, never by going over the session.
+- **Opened from** the project's menu, the stats overlay, and what is said when a recording stops ("Recorded, 0:06. 4 things
+  were slow. Open"). In the desktop app it is a second window, one at most, closed with the project (`main.rs`).
+- **The command's key is Ctrl+Alt+S,** not the drawing's Ctrl+Alt+R, which shows the rulers. The command is in the menu in a
+  browser too, no longer in the desktop app alone.
+- **The red dot** is in the top bar, ringed, with the time elapsed; over the board where there is no bar.
+- **The server** gives a recording's four files, and nothing else of its folder, at `GET /v1/sessions/{id}/{file}`.
+- **What is shown is in the address** (recording, view, finding, the two compared): a reload gives it again.
+- **Differences from the drawing:**
+  - the list of recordings was not drawn: it opens under its button, each with a pin and a bin, the bin asking in its row as
+    a version's does;
+  - a number is the one the report gives, so that `--finding 3` is the 3 of the window. The group that holds the first is on top:
+    most often "Felt", but a save of a second can come before a stutter;
+  - the causes are said in the report's words, and what nothing explains has its own line;
+  - a cause that is a wait for the database shows the read or the write that held it;
+  - twelve lines of a thread are shown, the longest of each name; the others at a press;
+  - "Export" copies the whole report, or the command that exports: the window writes no file.
+- **Measured** on this PC, two other builds running, the server and the front as released:
+
+  | What                                                             | Asked      | Measured                                 |
+  | ---------------------------------------------------------------- | ---------- | ---------------------------------------- |
+  | An hour opened, cold: 215 000 frames at 60 Hz, 641 613 at 180 Hz | 2 s        | 0.87 to 0.89 s, 1.35 to 1.39 s (5 times) |
+  | Its timeline zoomed and dragged, at 60 Hz                        | each frame | none missed: 16.8 ms at worst            |
+  | The same with the screen's limit taken off                       | –          | 95 % of the frames under 0.3 ms          |
+  | The board's first script                                         | 442 KB     | 440.04 KB, for 440.00 before             |
+  | The least contrast of a text                                     | 4.5        | 5.3                                      |
+
+- **A slowness put in on purpose,** then taken out: 870 ms in the read of the board's description. The first finding is "The
+  board was slow to open, 1.33 s waiting for the database", unfolded to the `db wait` and to the `db read` of 873 ms that
+  held it.

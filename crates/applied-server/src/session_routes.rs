@@ -6,7 +6,8 @@
 // - POST /v1/sessions/{id}: what its page timed since the last time;
 // - POST /v1/sessions/{id}/stop: it ended, `{ id, folder }` once every file is written; the body may say
 //   `{ "stopped": "closed" }`, for a page that goes;
-// - PATCH /v1/sessions/{id}: `{ pinned }`; DELETE: gone.
+// - PATCH /v1/sessions/{id}: `{ pinned }`; DELETE: gone;
+// - GET /v1/sessions/{id}/{file}: one of its four files, as it is written, for the Session window.
 //
 // The layer names a request by its route, never its address: `/v1/search?q=…` is `GET /v1/search`. The route
 // is told to a page that asked with a `traceparent`, which names its own span the same.
@@ -18,9 +19,11 @@ use axum::body::{Bytes, HttpBody};
 use axum::extract::{MatchedPath, Path as UrlPath, Request, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::middleware::Next;
-use axum::response::Response;
+use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use serde_json::{Value, json};
+use tower::ServiceExt;
+use tower_http::services::ServeFile;
 
 use crate::http::{Answer, App, HttpError, blocking, json_body, json_response};
 use crate::sessions::{Appended, Sent, Stopped};
@@ -44,6 +47,7 @@ pub fn session_routes() -> Router<Arc<App>> {
         .route("/v1/sessions/clock", get(clock))
         .route("/v1/sessions/{id}", post(append).patch(pin).delete(delete))
         .route("/v1/sessions/{id}/stop", post(stop))
+        .route("/v1/sessions/{id}/{file}", get(file))
 }
 
 /// record
@@ -194,6 +198,27 @@ async fn list(State(app): State<Arc<App>>) -> Answer {
 
 async fn clock() -> Answer {
     ok(&json!({ "now": time() }))
+}
+
+// Sent as it is read: an hour's files are a hundred megabytes, never held whole here
+async fn file(
+    State(app): State<Arc<App>>,
+    UrlPath((id, name)): UrlPath<(String, String)>,
+    request: Request,
+) -> Answer {
+    let path = blocking(move || Ok(app.sessions.file(&id, &name)))
+        .await?
+        .ok_or_else(missing)?;
+    let mut response = match ServeFile::new(path).oneshot(request).await {
+        Ok(served) => served.into_response(),
+        Err(never) => match never {},
+    };
+    // One under way grows, and one deleted is gone
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+
+    Ok(response)
 }
 
 async fn append(State(app): State<Arc<App>>, UrlPath(id): UrlPath<String>, body: Bytes) -> Answer {

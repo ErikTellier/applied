@@ -387,6 +387,20 @@ impl Sessions {
         Ok(found)
     }
 
+    /// file
+    ///
+    /// Args:    id: a recording; name: one of its files
+    /// Returns: where it is; None for no such recording, or for any other name, which keeps a request inside
+    ///          the folder
+    pub fn file(&self, id: &str, name: &str) -> Option<PathBuf> {
+        self.read(id)?;
+
+        [DESCRIPTION, TRACES, METRICS, FRAMES]
+            .contains(&name)
+            .then(|| self.folder.join(id).join(name))
+            .filter(|path| path.is_file())
+    }
+
     /// pin
     ///
     /// Args:    id: a recording; pinned: whether it is kept whatever comes after it

@@ -3,13 +3,15 @@
 import { useState, type KeyboardEvent, type ReactElement } from 'react';
 import { MAX_TITLE_LENGTH } from '@applied/contracts/title';
 import type { AppUpdate, ProjectCommand, ProjectInfo } from '../../api/project.js';
-import { probe } from '../../session/probe.js';
+import { SESSION_KEY, sessionCommand, toggleSession } from '../../session/commands.js';
+import { openSessions } from '../../session/open.js';
 import {
   AgentsIcon,
   NewProjectIcon,
   OpenProjectIcon,
   RecordIcon,
   SaveCopyIcon,
+  SessionsIcon,
   UpdateIcon,
 } from '../action-icons.js';
 import { CheckIcon, Icon, RenameIcon } from '../icons.js';
@@ -194,23 +196,26 @@ function projectEntries({
         });
       },
     },
-  ];
-
-  // The app's own: in a browser, the stats overlay has it (docs/specs/session-recorder.md)
-  if (app) {
-    entries.push({
+    separator,
+    {
       kind: 'item',
-      label: probe.lap ? 'Stop recording this session' : 'Record this session',
+      label: sessionCommand(),
       icon: <RecordIcon />,
+      shortcut: SESSION_KEY,
+      keys: SESSION_KEY,
       onPick: () => {
-        run(() => {
-          void import('../../session/recorder.js').then(({ toggleRecording }) => {
-            toggleRecording();
-          });
-        });
+        run(toggleSession);
       },
-    });
-  }
+    },
+    {
+      kind: 'item',
+      label: 'Recorded sessions…',
+      icon: <SessionsIcon />,
+      onPick: () => {
+        run(openSessions);
+      },
+    },
+  ];
 
   // About: the desktop app's version, a check for updates, and the update once downloaded
   if (app?.version !== undefined) {

@@ -471,3 +471,34 @@ fn keeps_the_last_recordings_and_those_pinned() {
     expected.extend_from_slice(&ids[3..]);
     assert_eq!(kept, expected);
 }
+
+#[test]
+fn gives_a_recordings_files_and_nothing_else_of_the_folder() {
+    let (place, board) = Place::new("files");
+    serve(&board, async |app| {
+        let id = start(&app).await;
+        let folder = stop(&app, &id).await;
+        std::fs::write(folder.join("traces.jsonl"), "{\"resourceSpans\":[]}\n").unwrap();
+        std::fs::write(folder.join("frames.bin"), [0, 159, 146, 150]).unwrap();
+        // Beside the recordings, and not one of them
+        std::fs::write(place.folder.join("sessions").join("session.json"), "{}").unwrap();
+
+        let traces = get(&app, &format!("/v1/sessions/{id}/traces.jsonl"), &[]).await;
+        assert_eq!(traces.status, 200);
+        assert_eq!(traces.body, b"{\"resourceSpans\":[]}\n");
+        assert_eq!(traces.header("cache-control"), Some("no-store"));
+        let frames = get(&app, &format!("/v1/sessions/{id}/frames.bin"), &[]).await;
+        assert_eq!(frames.body, [0, 159, 146, 150]);
+        let session = get(&app, &format!("/v1/sessions/{id}/session.json"), &[]).await;
+        assert_eq!(session.json()["id"], id.as_str());
+
+        for wrong in [
+            format!("/v1/sessions/{id}/other.txt"),
+            format!("/v1/sessions/{id}/..%2Fsession.json"),
+            "/v1/sessions/..%2F..%2Fsessions/session.json".to_owned(),
+            "/v1/sessions/2020-01-01T00-00-00-000/session.json".to_owned(),
+        ] {
+            assert_eq!(get(&app, &wrong, &[]).await.status, 404, "{wrong}");
+        }
+    });
+}

@@ -4,7 +4,7 @@
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import react from '@vitejs/plugin-react';
-import { defaultClientConditions, defineConfig, loadEnv } from 'vite';
+import { defaultClientConditions, defineConfig, loadEnv, type Plugin } from 'vite';
 
 // The root of the repository, where .env lives
 const ROOT = fileURLToPath(new URL('../..', import.meta.url));
@@ -22,6 +22,18 @@ function commit(): string {
   }
 }
 
+// The Session window's page at its address, in development, as the server gives it once built
+// (docs/specs/session-recorder.md; vite.session.config.ts builds it)
+const sessionPage = (): Plugin => ({
+  name: 'applied-session-page',
+  configureServer(server) {
+    server.middlewares.use((request, _response, next) => {
+      request.url = request.url?.replace(/^\/session(?=\?|$)/u, '/session.html');
+      next();
+    });
+  },
+});
+
 export default defineConfig(({ mode }) => {
   // Every variable, not only VITE_*: the ports are read here, never sent to the front
   const env = loadEnv(mode, ROOT, '');
@@ -30,7 +42,7 @@ export default defineConfig(({ mode }) => {
 
   return {
     envDir: ROOT,
-    plugins: [react()],
+    plugins: [react(), sessionPage()],
     define: { __COMMIT__: JSON.stringify(commit()) },
     resolve: {
       alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) },

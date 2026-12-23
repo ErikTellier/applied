@@ -1,56 +1,128 @@
-/* The recorder's red dot and what it says (docs/specs/session-recorder.md): over the board, out of the way of
-   its tools; fetched with the recorder alone. */
+/* The recorder's red dot, its time, and what it says (docs/specs/session-recorder.md): fetched with the recorder alone.
+   The dot is ringed: it is known without its colour. */
 .session-dot {
-  position: fixed;
-  top: 10px;
-  left: 50%;
-  z-index: 40;
   display: flex;
+  flex: none;
   align-items: center;
-  justify-content: center;
-  width: 32px;
-  height: 32px;
-  margin: 0;
-  padding: 0;
-  border: 1px solid rgb(0 0 0 / 12%);
-  border-radius: 50%;
-  background: #fff;
-  box-shadow: 0 1px 4px rgb(0 0 0 / 18%);
-  transform: translateX(-50%);
+  gap: 7px;
+  height: 28px;
+  margin: 0 4px 0 0;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: #1d2128;
+  font: 600 13px/18px var(--font-ui, system-ui, sans-serif);
+  font-variant-numeric: tabular-nums;
   cursor: pointer;
 }
 
 .session-dot::before {
-  width: 12px;
-  height: 12px;
+  box-sizing: border-box;
+  width: 16px;
+  height: 16px;
+  border: 1.6px solid #c92a1e;
   border-radius: 50%;
-  background: #d92d20;
+  background: #c92a1e;
+  background-clip: content-box;
+  padding: 2.2px;
   content: '';
+}
+
+/* As wide for 9:59 as for 0:00, so that nothing beside it moves each second */
+.session-dot span {
+  min-width: 29px;
+  text-align: left;
 }
 
 /* What a press does: the dot is a square, as a stop button's */
 .session-dot:hover::before,
 .session-dot:focus-visible::before {
-  border-radius: 2px;
+  border-radius: 3px;
+}
+
+.session-dot:hover {
+  background: #f1f3f5;
 }
 
 .session-dot:focus-visible {
-  outline: 2px solid #d92d20;
-  outline-offset: 2px;
+  outline: 2px solid #2563eb;
+  outline-offset: 1px;
+}
+
+/* Without a top bar: over the board */
+.session-dot-alone {
+  position: fixed;
+  top: 10px;
+  right: 14px;
+  z-index: 40;
+  margin: 0;
+  border: 1px solid #d5d9df;
+  background: #fff;
 }
 
 .session-said {
   position: fixed;
-  top: 10px;
-  left: 50%;
+  right: 20px;
+  bottom: 20px;
   z-index: 40;
-  max-width: min(640px, calc(100vw - 32px));
-  margin: 0;
-  padding: 8px 14px;
-  border-radius: 8px;
-  background: #1f2329;
-  color: #fff;
-  font-size: 13px;
-  overflow-wrap: anywhere;
-  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  box-sizing: border-box;
+  min-width: 330px;
+  max-width: min(480px, calc(100vw - 32px));
+  min-height: 60px;
+  padding: 10px 14px;
+  border: 1px solid #d5d9df;
+  border-radius: 10px;
+  background: #fff;
+  box-shadow: 0 6px 24px rgb(29 33 40 / 16%);
+  color: #1d2128;
+  font: 13px/18px var(--font-ui, system-ui, sans-serif);
+}
+
+.session-said > div {
+  flex: 1;
+  min-width: 0;
+}
+
+.session-said strong {
+  display: block;
+  font-weight: 600;
+}
+
+.session-said div span {
+  color: #5b6270;
+  font-size: 12px;
+}
+
+.session-said button {
+  height: 28px;
+  padding: 0 12px;
+  border: 1px solid #d5d9df;
+  border-radius: 6px;
+  background: #fff;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.session-said button:hover {
+  background: #f1f3f5;
+}
+
+.session-said button:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: 1px;
+}
+
+.session-said .session-said-close {
+  width: 28px;
+  padding: 0;
+  border: 0;
+  color: #5b6270;
+  font-size: 18px;
+  font-weight: 400;
 }

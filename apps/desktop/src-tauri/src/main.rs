@@ -22,6 +22,9 @@
 // its signature checked against the key in tauri.conf.json, replaces the app and starts it again
 // on the same project (the last one opened). Nothing is installed unless asked.
 //
+// The Session window (docs/specs/session-recorder.md) is a second window, on `/session` of the same server: the
+// page opens it as a browser would (`window.open`), and the app gives it its frame. It goes with the project.
+//
 // Agents (docs/specs/mcp.md): the person lets MCP clients in from File › Agents, a choice kept in
 // %APPDATA%\applied\settings.json; while the app is open, %APPDATA%\applied\agents.json says where
 // the open project's server is, its agents' token and their mode, for `applied.exe mcp`, which an MCP client
@@ -46,7 +49,8 @@ use applied_server::project::{
     example_project, project_name, write_new_project,
 };
 use applied_server::site::{OPEN_PATH, Server, ServerOptions, new_token, start};
-use tauri::{AppHandle, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder};
+use tauri::webview::NewWindowResponse;
+use tauri::{AppHandle, Manager, RunEvent, Url, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 use tauri_plugin_updater::{Update, UpdaterExt};
 
@@ -55,6 +59,10 @@ const MAIN: &str = "main";
 
 /// The variable naming another file than the user's projects.
 const BOARD_VARIABLE: &str = "APPLIED_BOARD";
+
+/// The Session window's label, and its page.
+const SESSION: &str = "session";
+const SESSION_PATH: &str = "/session";
 
 /// The variable saying where the bench's window opens, "x,y"; read with BOARD_VARIABLE alone.
 const WINDOW_VARIABLE: &str = "APPLIED_WINDOW";
@@ -349,6 +357,8 @@ impl Projects {
             return Err("No update is ready to install.".into());
         };
 
+        close_session(&self.app);
+
         if let Some(window) = self.app.get_webview_window(MAIN) {
             window.navigate("about:blank".parse()?)?;
         }
@@ -438,6 +448,9 @@ impl Projects {
             open.file = path.to_path_buf();
             open.server.replace(server)
         };
+
+        // Its recordings are the server's that stops
+        close_session(&self.app);
 
         if let Some(window) = self.app.get_webview_window(MAIN) {
             window.navigate(url.parse()?)?;
@@ -580,7 +593,8 @@ fn run() -> Result<(), Failure> {
                     // The page's and the project's names, as the page names itself
                     .on_document_title_changed(|window, title| {
                         let _ = window.set_title(&title);
-                    });
+                    })
+                    .on_new_window(beside(app.handle().clone()));
 
             // The bench's window: where it was asked, the keyboard left to the app in use
             let asked = std::env::var(WINDOW_VARIABLE)
@@ -591,7 +605,14 @@ fn run() -> Result<(), Failure> {
                 window = window.position(x, y).focused(false);
             }
 
-            window.build()?;
+            let window = window.build()?;
+            let handle = app.handle().clone();
+            // The app ends with its board: the Session window alone would keep it, and its server, running
+            window.on_window_event(move |event| {
+                if matches!(event, WindowEvent::Destroyed) {
+                    close_session(&handle);
+                }
+            });
 
             Ok(())
         })
@@ -618,6 +639,73 @@ fn run() -> Result<(), Failure> {
     });
 
     Ok(())
+}
+
+// What a page asks to open in a window of its own: the Session window, shown and pointed at the recording asked
+// for, made the first time; the board, from the Session window ("Record this session"), in the window it
+// already has. Nothing else, nor any other server's.
+fn open_beside(app: &AppHandle, url: &Url) -> Result<(), Failure> {
+    let Some(main) = app.get_webview_window(MAIN) else {
+        return Ok(());
+    };
+
+    if main.url()?.origin() != url.origin() {
+        return Ok(());
+    }
+
+    if url.path() == "/" {
+        main.navigate(url.clone())?;
+        main.unminimize()?;
+        main.set_focus()?;
+        return Ok(());
+    }
+
+    if url.path() != SESSION_PATH {
+        return Ok(());
+    }
+
+    if let Some(window) = app.get_webview_window(SESSION) {
+        window.navigate(url.clone())?;
+        window.unminimize()?;
+        window.set_focus()?;
+        return Ok(());
+    }
+
+    WebviewWindowBuilder::new(app, SESSION, WebviewUrl::External(url.clone()))
+        .title("Sessions")
+        .inner_size(1280.0, 800.0)
+        .min_inner_size(900.0, 600.0)
+        .on_document_title_changed(|window, title| {
+            let _ = window.set_title(&title);
+        })
+        .on_new_window(beside(app.clone()))
+        .build()?;
+
+    Ok(())
+}
+
+// The answer to a page that opens a window: ours is made apart, once the page has its answer (a window cannot
+// be made inside this call on Windows)
+fn beside(
+    app: AppHandle,
+) -> impl Fn(Url, tauri::webview::NewWindowFeatures) -> NewWindowResponse<tauri::Wry> + Send + 'static
+{
+    move |url, _| {
+        let app = app.clone();
+        std::thread::spawn(move || {
+            if let Err(error) = open_beside(&app, &url) {
+                eprintln!("applied: the window could not be opened: {error}");
+            }
+        });
+
+        NewWindowResponse::Deny
+    }
+}
+
+fn close_session(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window(SESSION) {
+        let _ = window.close();
+    }
 }
 
 // "x,y" read as a place on the desktop
