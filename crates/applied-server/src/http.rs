@@ -43,12 +43,13 @@ use crate::readers::Readers;
 use crate::session_routes::{record, session_routes};
 use crate::sessions::{LIMITS, Sessions};
 use crate::store::{
-    Asset, AssetCache, KnownBoard, MAX_GROUP_BLOCK, ensure_board, read_board_since, reserve_groups,
+    Asset, AssetCache, KnownBoard, MAX_GROUP_BLOCK, ensure_board, read_board_with, reserve_groups,
     write_title,
 };
 use crate::thumbs::paint_sharp;
 use crate::trace::{reading, spawn_working, writing};
 use crate::variable_routes::CountedColours;
+use crate::variables::Drawn;
 use applied_contracts::brick::hex_of;
 
 /// The largest body a request may carry: a batch of strokes' points, base64, fits
@@ -101,6 +102,7 @@ struct KeptLines {
     versions: Vec<(usize, i64)>,
     digest: u64,
     engine: Arc<crate::lines::Engine>,
+    drawn: Arc<Drawn>,
 }
 
 // A board's version and last change, and counts by region as they were then
@@ -129,6 +131,17 @@ impl App {
         &self,
         connection: &Connection,
     ) -> Result<Arc<crate::lines::Engine>, DbError> {
+        Ok(self.lines(connection)?.0)
+    }
+
+    /// lines
+    ///
+    /// Args:    connection: one of the readers, in a transaction or not
+    /// Returns: as `engine`, with the plots drawn from it so far
+    pub(crate) fn lines(
+        &self,
+        connection: &Connection,
+    ) -> Result<(Arc<crate::lines::Engine>, Arc<Drawn>), DbError> {
         // Changed by every write of another connection; read first, so that a write while the lines
         // are read makes them read again
         let version: i64 = connection.query_row("PRAGMA data_version", [], |row| row.get(0))?;
@@ -138,7 +151,7 @@ impl App {
         if let Some(kept) = known.as_ref()
             && kept.versions.contains(&at)
         {
-            return Ok(kept.engine.clone());
+            return Ok((kept.engine.clone(), kept.drawn.clone()));
         }
 
         // One state of the file for both, the digest and the lines: the transaction it is in, or its own
@@ -150,32 +163,37 @@ impl App {
         {
             kept.versions.retain(|(reader, _)| *reader != at.0);
             kept.versions.push(at);
-            return Ok(kept.engine.clone());
+            return Ok((kept.engine.clone(), kept.drawn.clone()));
         }
 
         let engine = Arc::new(crate::lines::Engine::load(&reading)?);
+        let drawn = Arc::new(Drawn::default());
         *known = Some(KeptLines {
             versions: vec![at],
             digest,
             engine: engine.clone(),
+            drawn: drawn.clone(),
         });
 
-        Ok(engine)
+        Ok((engine, drawn))
     }
 
     /// keep_lines
     ///
-    /// Args:    digest: crate::lines::digest at the end of a write; engine: the lines calculated there
+    /// Args:    digest: crate::lines::digest at the end of a write; engine: the lines calculated there; drawn:
+    ///          the plots drawn from them
     /// Returns: once they are kept, for the next trial; right or not, its digest says it
     pub(crate) fn keep_lines(
         &self,
         digest: u64,
         engine: crate::lines::Engine,
+        drawn: Drawn,
     ) -> Result<(), DbError> {
         *lock(&self.lines)? = Some(KeptLines {
             versions: Vec::new(),
             digest,
             engine: Arc::new(engine),
+            drawn: Arc::new(drawn),
         });
         Ok(())
     }
@@ -657,7 +675,12 @@ async fn describe(State(app): State<Arc<App>>, headers: HeaderMap) -> Answer {
     let worker = app.clone();
     let described = blocking(move || {
         let known = lock(&worker.described)?.clone();
-        let read = read_board_since(&mut *reading(&worker.reader)?, known.as_ref())?;
+        let mut reader = reading(&worker.reader)?;
+        let read = read_board_with(&mut reader, known.as_ref(), |snapshot| {
+            let (engine, drawn) = worker.lines(snapshot)?;
+            crate::variables::lines_json_drawn(snapshot, &engine, &drawn)
+        })?;
+        drop(reader);
         lock(&worker.described)?.clone_from(&read);
         Ok(read)
     })
@@ -1336,7 +1359,74 @@ pub(crate) async fn not_found(method: Method, uri: Uri) -> HttpError {
 
 #[cfg(test)]
 mod tests {
-    use super::accepts_gzip;
+    use super::{App, accepts_gzip};
+    use rusqlite::Connection;
+    use serde_json::json;
+    use std::sync::Arc;
+
+    #[test]
+    fn keeps_the_lines_and_their_plots_from_one_reader_to_another() {
+        let path = std::env::temp_dir().join(format!("applied-lines-{}", std::process::id()));
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let app = App::open(&path).unwrap();
+            let write = |work: &dyn Fn(&Connection)| {
+                let mut writer = app.writer.lock().unwrap();
+                let transaction = writer.transaction().unwrap();
+                work(&transaction);
+                transaction.commit().unwrap();
+            };
+            let set = |lines: serde_json::Value| {
+                write(&|connection| {
+                    crate::variables::set_variables(connection, &json!({ "variables": lines }))
+                        .unwrap();
+                });
+            };
+            set(json!([
+                { "name": "a", "kind": "number", "value": 2 },
+                { "name": "curve", "kind": "number", "formula": "plot(a * x, x = 0..1)" },
+            ]));
+            let described = |connection: &Connection| {
+                let (engine, drawn) = app.lines(connection).unwrap();
+                let told = crate::variables::lines_json_drawn(connection, &engine, &drawn).unwrap();
+                assert_eq!(told, crate::variables::lines_json(connection).unwrap());
+                assert_eq!(drawn.count(), 1, "the plot alone is kept");
+                (engine, drawn, told)
+            };
+            // Two connections at once, so two of them
+            let (one, other) = (app.reader.take(), app.reader.take());
+            let first = described(&one);
+
+            // A write that leaves the lines alone: nothing is calculated nor drawn again, in a transaction or not
+            write(&|connection| {
+                connection
+                    .execute("UPDATE board SET title = 'Renamed'", [])
+                    .unwrap();
+            });
+            let snapshot = other.unchecked_transaction().unwrap();
+
+            for again in [described(&one), described(&snapshot)] {
+                assert!(Arc::ptr_eq(&again.0, &first.0) && Arc::ptr_eq(&again.1, &first.1));
+            }
+
+            // One that changes them: a connection still on the state of before is told that state
+            set(json!([{ "id": first.2["variables"][0]["id"], "value": 3 }]));
+            let now = described(&one);
+            assert_ne!(now.2["variables"], first.2["variables"]);
+            assert_eq!(described(&snapshot).2, first.2);
+            assert_eq!(described(&one).2, now.2);
+        });
+        drop(runtime);
+
+        for end in ["", "-wal", "-shm"] {
+            let mut file = path.clone().into_os_string();
+            file.push(end);
+            let _ = std::fs::remove_file(file);
+        }
+    }
 
     #[test]
     fn reads_accept_encoding_as_the_nestjs_api_did() {

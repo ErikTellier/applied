@@ -99,8 +99,9 @@ async fn write<T: Send + 'static>(
 // The lines as a write leaves them, at its end, for its answer: they are kept for the trials that follow
 fn answer_lines(app: &App, connection: &Connection) -> Result<(Value, Lines), DbError> {
     let engine = crate::lines::Engine::load(connection)?;
-    let mut lines = crate::variables::lines_json_with(connection, &engine)?;
-    app.keep_lines(crate::lines::digest(connection)?, engine)?;
+    let drawn = crate::variables::Drawn::default();
+    let mut lines = crate::variables::lines_json_drawn(connection, &engine, &drawn)?;
+    app.keep_lines(crate::lines::digest(connection)?, engine, drawn)?;
     let variables = Lines::of(&lines["variables"].take())?;
 
     Ok((lines, variables))
@@ -134,7 +135,8 @@ fn known_list(body: &Value) -> Option<String> {
 async fn variables_get(State(app): State<Arc<App>>) -> Answer {
     let found = blocking(move || {
         let connection = reading(&app.reader)?;
-        let mut lines = crate::variables::lines_json_with(&connection, &*app.engine(&connection)?)?;
+        let (engine, drawn) = app.lines(&connection)?;
+        let mut lines = crate::variables::lines_json_drawn(&connection, &engine, &drawn)?;
         let links: serde_json::Map<String, Value> = link_counts(&connection)?
             .into_iter()
             .map(|(id, count)| (id.to_string(), json!(count)))

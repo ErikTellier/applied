@@ -346,10 +346,15 @@ impl Variable {
     ///          its `result` (crate::lines::Engine::outcome_json) and its `input`, what its cell of
     ///          "Value or formula" shows to be changed: "10 nF", "= (Vs - Vf) / If", "#FF6B3D"
     pub fn json_with(&self, engine: &crate::lines::Engine) -> Value {
+        self.json_drawn(engine, &Drawn::default())
+    }
+
+    // As json_with, the plots taken from those drawn already
+    fn json_drawn(&self, engine: &crate::lines::Engine, drawn: &Drawn) -> Value {
         let mut value = self.json();
 
         if self.kind == KIND_NUMBER || self.kind == KIND_TEST {
-            value["result"] = engine.result(self.id);
+            value["result"] = drawn.result(engine, self.id);
         }
 
         // The lines its formula reads, for the inspector's "Depends on" and "Used by"
@@ -596,6 +601,46 @@ pub fn lines_json(connection: &Connection) -> Result<Value, DbError> {
     lines_json_with(connection, &crate::lines::Engine::load(connection)?)
 }
 
+/// Drawn
+///
+/// Usage:  the plots of an engine as they are sent, by their line, kept beside it and never with another:
+///         a result is worked out from the engine alone, so it holds as long as the engine does.
+/// Purpose: a surface's points are calculated as its result is written, 10 to 30 ms each: a project with six
+///          of them took 100 ms at every description, whatever had changed. The other results take a few
+///          microseconds, and are not kept: a project may have 10 000
+#[derive(Default)]
+pub struct Drawn(std::sync::Mutex<HashMap<i64, Value>>);
+
+impl Drawn {
+    /// How many plots are kept.
+    #[cfg(test)]
+    pub(crate) fn count(&self) -> usize {
+        self.0.lock().map_or(0, |plots| plots.len())
+    }
+
+    // A line's result, as Engine::result gives it. The lock is held while a plot is drawn: another asking
+    // for the same list waits for it rather than draw it too
+    fn result(&self, engine: &crate::lines::Engine, id: i64) -> Value {
+        let mut plots = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+
+        if let Some(plot) = plots.get(&id) {
+            return plot.clone();
+        }
+
+        let result = engine.result(id);
+
+        // What a plot shows is said by its view, which no other result has
+        if result.get("view").is_some() {
+            plots.insert(id, result.clone());
+        }
+
+        result
+    }
+}
+
 /// lines_json_with
 ///
 /// Args:    connection; engine: the project's lines as they are in it
@@ -604,9 +649,22 @@ pub fn lines_json_with(
     connection: &Connection,
     engine: &crate::lines::Engine,
 ) -> Result<Value, DbError> {
+    lines_json_drawn(connection, engine, &Drawn::default())
+}
+
+/// lines_json_drawn
+///
+/// Args:    connection; engine: the project's lines as they are in it; drawn: that engine's plots, those met
+///          for the first time added to them
+/// Returns: as lines_json
+pub fn lines_json_drawn(
+    connection: &Connection,
+    engine: &crate::lines::Engine,
+    drawn: &Drawn,
+) -> Result<Value, DbError> {
     let mut variables: Vec<Value> = read_variables(connection)?
         .iter()
-        .map(|variable| variable.json_with(engine))
+        .map(|variable| variable.json_drawn(engine, drawn))
         .collect();
     crate::blocks::add_places(connection, &mut variables)?;
     crate::calculations::add_parts(connection, &mut variables)?;
