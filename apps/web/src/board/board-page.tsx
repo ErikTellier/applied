@@ -114,9 +114,11 @@ const layers = loadedOnce(() =>
 const ContextMenu = lazy(() =>
   import('../ui/shell/context-menu.js').then((module) => ({ default: module.ContextMenu })),
 );
-// Play's bar, fetched as the board is shown, outside the first script, to be there when Play starts
-const PlayBar = lazy(() =>
-  import('../ui/shell/play-bar.js').then((module) => ({ default: module.PlayBar })),
+// Play's bar, fetched as the board is shown, outside the first script, to be there when Play starts. Not by
+// React.lazy: React spaces out what it reveals, and this one, which shows nothing yet, would hold back
+// the inspector, whose arrival moves the board's middle
+const playBar = loadedOnce(() =>
+  import('../ui/shell/play-bar.js').then((module) => module.PlayBar),
 );
 // Where the inspector's being shown is remembered
 const INSPECTOR_KEY = 'applied.inspector';
@@ -1201,11 +1203,7 @@ function Shell({
             {/* A page of the lists over the board: its card's tile where it would land */}
             {cardDrop && <cardDropTile.Slot drop={cardDrop} />}
             {/* Play's bar (docs/specs/variables-and-prefabs.md, item 34) */}
-            {engine && (
-              <Suspense fallback={null}>
-                <PlayBar play={engine.play} />
-              </Suspense>
-            )}
+            {engine && <playBar.Slot play={engine.play} />}
             {/* The blocks that calculate (docs/specs/formulas.md, step 3): none over a
                 variables page, whose engine sleeps, so that no loop follows the board's view there */}
             {engine && (

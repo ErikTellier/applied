@@ -241,4 +241,7 @@ Traps met:
 - The Layers panel's rename is refused for a table, whose name is in its definition: DB3 or DB4 sends it to the draft.
 - The dock still has the shapes on a database page (DB3).
 - The Layers panel shows a table's name without its schema: `auth.session` and `admin.session` both read "session" (DB4).
+- React spaces out what `React.lazy` reveals: one more lazy piece shown with the board held back the inspector, moved
+  the board's middle under the hand, and failed tests that have nothing to do with it. Fetch what comes with the board
+  by `loadedOnce` (`ui/loaded.ts`), as Play's bar is.
 - Under a hidden pane, or a pane driven by an agent, Ctrl+V may reach no paste event: check a paste end to end.
