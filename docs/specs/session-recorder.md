@@ -297,9 +297,15 @@ the three open questions.
   OTLP's JSON. `frames.bin` becomes, a point a second, `applied.frame.worst` (the longest frame and the most each part
   took), `applied.frame.time` (the same added up, whose rate says how busy the page is), `applied.frame.count` and
   `applied.frame.late`. With `--to http://localhost:4318`, the same is sent, a megabyte a request.
-- **Measured:** the journey played three times, then three times again on the same code: "nothing changed", over 156
-  figures, of which the middle one would have been told from 36 % on. So on a real board the comparison is prudent: a small
-  gain is best looked for on the operation it is about, or with the worst point's own figure. An hour at 180 Hz with 4 000
-  drags and 4 000 late frames is told in 0.6 s. The recorder's own session with 50 ms put in the texts and 250 ms in a write is told with both
+- **Warmed first:** each board is opened once, and every page of the first, before anything is recorded. Without it the
+  first play paid alone for the browser's start: opened in 2.0 to 2.1 s against 0.5 to 0.8 s for the others, and 41 late
+  frames against 18 to 29. With it, 0.7 to 0.8 s.
+- **One play alone:** `pnpm session report <recording>` tells the whole run of a play; `--alone` that play only, as the
+  Session window shows it, so that a finding has the same number in both.
+- **Measured:** the journey played three times, then three times again on the same code, twice over: "nothing changed" both
+  times, over 156 and 178 figures. How much is seen depends on what else the PC does: the middle figure would have been
+  told from 36 % on when it was calm, from 148 % when another build slowed the disk's writes from 62 to 163 ms for half of the
+  plays. The report says it each time: when it is large, play again. An hour at 180 Hz with 4 000 drags and 4 000 late
+  frames is told in 0.6 s. The recorder's own session with 50 ms put in the texts and 250 ms in a write is told with both
   causes.
 - **Not yet:** tried with a real OpenTelemetry Collector.

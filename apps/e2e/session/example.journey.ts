@@ -30,6 +30,8 @@ const REST_MS = 500;
 // Once the last step is done: its save sent, its bake begun (a second after it) and recorded
 const SETTLE_MS = 2_500;
 
+const WARMING_TIMEOUT_MS = 120_000;
+
 // Which run this is, given by scripts/session.mjs, and where it reads what was recorded
 const RUN = process.env['SESSION_RUN'] ?? 'by-hand';
 const RESULTS = fileURLToPath(new URL('../test-results/session-recordings/', import.meta.url));
@@ -43,13 +45,33 @@ interface Point {
   y: number;
 }
 
+// The first play would pay alone for the browser's start, its shaders and its code not yet compiled (an opening of
+// 2 s against 0.5 s, twice the late frames), and three plays that far apart hide a real change. So each board is
+// opened once before, and every page of the first, without a recording
+test.beforeAll(async ({ browser }) => {
+  test.setTimeout(WARMING_TIMEOUT_MS);
+  const context = await browser.newContext();
+  const page = await quietPage(browser, context);
+
+  for (const [i, { baseUrl, apiUrl }] of JOURNEY_STANDS.entries()) {
+    await page.goto(baseUrl);
+    await expect(page.locator('canvas').first()).toBeVisible();
+    await expect(pageRows(page).first()).toBeVisible();
+    await page.waitForTimeout(LOOK_MS);
+
+    for (const title of i === 0 ? await titlesOf(apiUrl) : []) {
+      await open(page, title);
+    }
+  }
+
+  await context.close();
+});
+
 for (const [i, stand] of JOURNEY_STANDS.entries()) {
   const play = i + 1;
 
   test(`play ${String(play)}`, async ({ page }) => {
-    const answer = await fetch(`${stand.apiUrl}/v1/board`);
-    const { notebook } = (await answer.json()) as { notebook: { pages: { title: string }[] } };
-    const pages = notebook.pages.map(({ title }) => title);
+    const pages = await titlesOf(stand.apiUrl);
 
     await page.goto(`${stand.baseUrl}/?record&journey=example&play=${String(play)}&run=${RUN}`);
     await page.waitForFunction(() => (window as unknown as Recorder).__recorder !== undefined);
@@ -70,6 +92,12 @@ for (const [i, stand] of JOURNEY_STANDS.entries()) {
     mkdirSync(RESULTS, { recursive: true });
     writeFileSync(`${RESULTS}${RUN}-${String(play)}.json`, JSON.stringify(kept));
   });
+}
+
+async function titlesOf(apiUrl: string): Promise<string[]> {
+  const answer = await fetch(`${apiUrl}/v1/board`);
+  const { notebook } = (await answer.json()) as { notebook: { pages: { title: string }[] } };
+  return notebook.pages.map(({ title }) => title);
 }
 
 async function open(page: Page, title: string): Promise<void> {
@@ -162,11 +190,13 @@ async function writing(page: Page): Promise<void> {
   await box(page, surface, 340, 260);
   await page.keyboard.press('=');
   await expect(formula).toBeFocused();
-  await page.keyboard.type('= plot3d(sin(x) cos(y), x = -3..3, y = -3..3)', { delay: 30 });
+  await page.keyboard.type(' plot3d(sin(x) cos(y), x = -3..3, y = -3..3)', { delay: 30 });
   await expect(page.getByRole('img', { name: 'Its surface' })).toBeVisible();
   await page.keyboard.press('Enter');
   await page.keyboard.press('Escape');
-  await page.waitForTimeout(REST_MS);
+  // Until its save is answered, a double click opens the formula again and not the surface
+  await expect(page.getByText('Saved', { exact: true })).toBeVisible();
+  await page.waitForTimeout(REST_MS * 2);
   await page.mouse.dblclick(surface.x, surface.y + 20);
   await expect(page.getByRole('application', { name: /^Surface:/u })).toBeFocused();
   await drag(page, surface, { x: surface.x + 120, y: surface.y - 30 }, 1_500);

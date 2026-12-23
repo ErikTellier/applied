@@ -2,7 +2,7 @@
 // developer and for a coding agent.
 //
 //   pnpm session [--against <recording>]            plays the journey three times, then its report
-//   pnpm session report <recording> [--against <other>] [--finding <n>] [--operation <name>] [--json]
+//   pnpm session report <recording> [--alone] [--against <other>] [--finding <n>] [--operation <name>] [--json]
 //   pnpm session export <recording> [--to <address>] the recording for OpenTelemetry, written beside it, or
 //                                                    sent to a collector: nothing is sent without an address
 //
@@ -139,16 +139,18 @@ function runOf(folder) {
 /**
  * sayReport
  *
- * Args:    plays, against: recordings; asked: { finding, operation, json, name (of the recording, for the
+ * Args:    plays, against: recordings; asked: { finding, operation, json, alone, name (of the recording, for the
  *          commands it gives) }
  * Returns: the report, in Markdown or in JSON
  */
-export function sayReport(plays, against, { finding, operation, json, name }) {
+export function sayReport(plays, against, { finding, operation, json, alone, name }) {
   const report = reportOf(plays, against);
+  // The numbers of its findings are only right for the same plays
+  const command = `pnpm session report ${name}${alone ? ' --alone' : ''}`;
 
   return json
     ? JSON.stringify(report, null, 2)
-    : reportMarkdown(report, { finding, operation, command: `pnpm session report ${name}` });
+    : reportMarkdown(report, { finding, operation, command });
 }
 
 /**
@@ -310,7 +312,7 @@ function shell(command, cwd, env = {}) {
 
 const OPTIONS = {
   play: ['against'],
-  report: ['against', 'finding', 'operation', 'json'],
+  report: ['alone', 'against', 'finding', 'operation', 'json'],
   export: ['to'],
 };
 
@@ -333,8 +335,8 @@ export function readArguments(args) {
       read.recording = word;
     } else if (option === undefined || !OPTIONS[task].includes(option)) {
       throw new Refused(`"${word}" is not known here. ${USAGE}`);
-    } else if (option === 'json') {
-      read.json = true;
+    } else if (option === 'json' || option === 'alone') {
+      read[option] = true;
     } else {
       const value = rest.shift();
 
@@ -354,7 +356,7 @@ export function readArguments(args) {
 }
 
 const USAGE =
-  'Usage: pnpm session [--against <recording>] | report <recording> [--against <other>] [--finding <n>] ' +
+  'Usage: pnpm session [--against <recording>] | report <recording> [--alone] [--against <other>] [--finding <n>] ' +
   '[--operation <name>] [--json] | export <recording> [--to <address>]; a recording is its folder, its id, ' +
   'or "last"';
 
@@ -370,7 +372,9 @@ async function main(args) {
 
   const folder = asked.task === 'play' ? await playJourney() : findRecording(asked.recording);
   const name = asked.task === 'play' ? basename(folder) : asked.recording;
-  console.log(sayReport(playsOf(folder), against, { ...asked, name }));
+  console.log(
+    sayReport(asked.alone ? [openRecording(folder)] : playsOf(folder), against, { ...asked, name }),
+  );
 
   if (asked.task === 'play') {
     console.log(`Kept: ${folder}\nTo compare with it later: pnpm session --against ${name}`);

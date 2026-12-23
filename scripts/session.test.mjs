@@ -80,6 +80,12 @@ test('the command prints the report, a finding, and the same as data', () => {
   assert.deepEqual(Object.keys(data).slice(0, 4), ['session', 'recordings', 'figures', 'findings']);
 });
 
+test('one play of a run is told alone when asked, as the window shows it', () => {
+  const { stdout } = said('report', plays[0], '--alone');
+  assert.match(stdout, /1 play\(s\)/);
+  assert.match(stdout, /--alone --finding <number>/);
+});
+
 test('the same recording against itself says that nothing changed', () => {
   assert.match(
     said('report', plays[0], '--against', plays[1]).stdout,
