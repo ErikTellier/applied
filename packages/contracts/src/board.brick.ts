@@ -254,7 +254,7 @@ export const MAX_DEFINITION_LENGTH = 100_000;
  * definitionKind
  *
  * Args:    definition: a brick's or an arrow's definition, '' for none
- * Returns: its kind ('table', 'enum', 'group' or 'relation'), '' for none
+ * Returns: its kind ('table', 'enum', 'type', 'group' or 'relation'), '' for none
  * Purpose: read from its first characters, always written the same, so that the first script checks a
  *          change without the code that reads a definition whole (board.database.ts)
  */

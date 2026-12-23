@@ -1,7 +1,12 @@
 // A page's database changed through a draft (src/database/draft.ts), and copies made to land on it
 // (copies.ts), without a board: the bricks and the arrows they call for.
 import type { BrickFields } from '@applied/contracts/change';
-import { readDefinition, writeDefinition, type TableDef } from '@applied/contracts/database';
+import {
+  fullName,
+  readDefinition,
+  writeDefinition,
+  type TableDef,
+} from '@applied/contracts/database';
 import { isArrowEdit, type EditChange } from '../../src/board/board-editor.js';
 import type { PageArrow } from '../../src/board/arrows.js';
 import { landedCopies, type Made } from '../../src/database/copies.js';
@@ -13,13 +18,14 @@ import {
   deleteColumn,
   moveColumn,
   newEnum,
+  newNamedType,
   newTable,
 } from '../../src/database/table-edits.js';
 
 const EMPTY: DatabaseModel = {
   level: 'all',
   tables: new Map(),
-  enums: new Map(),
+  types: new Map(),
   groups: new Map(),
   relations: new Map(),
 };
@@ -62,6 +68,7 @@ function shop(locked = false): DatabaseModel {
             fromEnd: 'many',
             toEnd: 'one',
             onDelete: '',
+            unenforced: false,
             purpose: '',
             state: 'inPlace',
           },
@@ -188,12 +195,74 @@ describe('DatabaseDraft', () => {
     const list = newEnum('state');
     const model = shop();
     const draft = new DatabaseDraft(
-      { ...model, enums: new Map([['#3', { ...block('#3', newTable('x'), 0), def: list }]]) },
+      { ...model, types: new Map([['#3', { ...block('#3', newTable('x'), 0), def: list }]]) },
       ref,
     );
     draft.setTable('#2', changeColumn(tableOf(model, '#2'), 2, { type: 'State' }));
-    draft.setEnum('#3', { ...list, name: 'order_state' });
+    draft.setType('#3', { ...list, name: 'order_state' });
     expect(draft.table('#2')?.columns[1]?.type).toBe('order_state');
+  });
+});
+
+describe('schemas, named types and ties nothing guarantees', () => {
+  const inSchema = <D extends { schema: string }>(def: D, schema: string): D => ({
+    ...def,
+    schema,
+  });
+
+  it('has columns and types follow a named type, its schema said when it has to be', () => {
+    const draft = new DatabaseDraft(EMPTY, ref);
+    const mail = draft.addType({ ...newNamedType('mail'), type: 'text' }, { x: 0, y: 0 });
+    const work = draft.addType({ ...newNamedType('work_mail'), type: 'mail' }, { x: 0, y: 200 });
+    draft.addType(inSchema(newEnum('address'), 'geo'), { x: 0, y: 400 });
+    const users = draft.addTable(
+      addColumn(newTable('users'), { name: 'mail', type: 'MAIL' })?.table ?? newTable('users'),
+      { x: 400, y: 0 },
+    );
+    const typeNow = (): string | undefined => draft.table(users)?.columns[1]?.type;
+
+    draft.setType(mail, { ...newNamedType('address'), type: 'text' });
+    expect(typeNow()).toBe('address');
+    expect(draft.typeOf(work)).toMatchObject({ type: 'address' });
+    // Two schemas have an address now: the bare word no longer says which
+    draft.setType(mail, inSchema({ ...newNamedType('address'), type: 'text' }, 'web'));
+    expect(typeNow()).toBe('web.address');
+    expect(draft.typeNames('geo')).toEqual(['address']);
+    expect(draft.typeNames()).toEqual(['work_mail']);
+  });
+
+  it('draws a tie nothing guarantees with dots, and never with an onDelete', () => {
+    const draft = new DatabaseDraft(EMPTY, ref);
+    const a = draft.addTable(newTable('a'), { x: 0, y: 0 });
+    const b = draft.addTable(inSchema(newTable('b'), 'other'), { x: 400, y: 0 });
+    const given = { unenforced: true, onDelete: 'cascade' } as const;
+    const link = draft.relate({ table: a }, { table: b }, given) ?? '';
+    expect(draft.relations.get(link)?.def.onDelete).toBe('');
+    draft.setRelation(link, { onDelete: 'cascade' });
+    expect(draft.relations.get(link)?.def.onDelete).toBe('');
+    expect(arrowOf(draft.changes()?.[2])).toMatchObject({ dashed: true, dotted: true });
+  });
+
+  it('keeps the name of a copy whose schema has no other of it', () => {
+    const model = shop();
+    const brick = (schema: string): BrickFields =>
+      ({
+        x: 0,
+        y: 0,
+        definition: writeDefinition(inSchema(newTable('orders'), schema)),
+      }) as BrickFields;
+    const landed = landedCopies(
+      [
+        { op: 'create', ref: 'a', brick: brick('old') },
+        { op: 'create', ref: 'b', brick: brick('') },
+      ],
+      model,
+    );
+    const names = landed.map((change) => {
+      const def = 'brick' in change ? readDefinition(change.brick.definition ?? '') : null;
+      return def?.kind === 'table' ? fullName(def) : '';
+    });
+    expect(names).toEqual(['old.orders', 'orders_2']);
   });
 });
 
@@ -231,7 +300,7 @@ describe('landedCopies', () => {
     ];
     const landed = landedCopies(given, {
       ...model,
-      enums: new Map([['#3', { ...block('#3', newTable('x'), 0), def: newEnum('state') }]]),
+      types: new Map([['#3', { ...block('#3', newTable('x'), 0), def: newEnum('state') }]]),
     });
     const defs = landed.map((change) =>
       'brick' in change ? readDefinition(change.brick.definition ?? '') : null,

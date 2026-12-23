@@ -11,11 +11,13 @@ import {
   drawnPair,
   holdsOnce,
   linkingColumn,
+  renamedWord,
   writeDefinition,
   type ColumnDef,
   type ColumnPair,
-  type EnumDef,
+  type TypeDef,
   type GroupDef,
+  type Named,
   type RelationDef,
   type TableDef,
 } from '@applied/contracts/database';
@@ -63,7 +65,7 @@ const drafted = <D>(blocks: ReadonlyMap<string, Block<D>>): Map<string, Drafted<
  * Returns: the brick that is one, on top of the board: all it says is in its definition
  */
 function blockBrick(
-  def: TableDef | EnumDef,
+  def: TableDef | TypeDef,
   at: { x: number; y: number; width: number; height: number },
   color: number,
 ): BrickFields {
@@ -95,12 +97,12 @@ function blockBrick(
  * DatabaseDraft
  *
  * Usage:  `new DatabaseDraft(model, ref)`, any number of its edits, then changes(). What an edit is
- *         given is read from the draft itself (table(), enumOf(), relations), so that several in a row
+ *         given is read from the draft itself (table(), typeOf(), relations), so that several in a row
  *         see each other.
  */
 export class DatabaseDraft {
   private readonly tables: Map<string, Drafted<TableDef>>;
-  private readonly enums: Map<string, Drafted<EnumDef>>;
+  private readonly types: Map<string, Drafted<TypeDef>>;
   private readonly groups: Map<string, Drafted<GroupDef>>;
   // What the page's relations were, and are; a relation left out is deleted
   private readonly links: Map<string, Relation>;
@@ -117,7 +119,7 @@ export class DatabaseDraft {
     private readonly ref: () => string,
   ) {
     this.tables = drafted(model.tables);
-    this.enums = drafted(model.enums);
+    this.types = drafted(model.types);
     this.groups = drafted(model.groups);
     this.links = new Map(model.relations);
   }
@@ -127,9 +129,9 @@ export class DatabaseDraft {
     return this.tables.get(key)?.now.def;
   }
 
-  /** An enum's, the same way. */
-  enumOf(key: string): EnumDef | undefined {
-    return this.enums.get(key)?.now.def;
+  /** An enum's or a named type's, the same way. */
+  typeOf(key: string): TypeDef | undefined {
+    return this.types.get(key)?.now.def;
   }
 
   /** The relations as the draft has them now, by key. */
@@ -137,17 +139,18 @@ export class DatabaseDraft {
     return this.links;
   }
 
-  /** The names of the page's tables, and of its enums, for a new one's to be free (freeName). */
-  get tableNames(): string[] {
-    return [...this.tables.values()].map(({ now }) => now.def.name);
+  /** The names of the page's tables in a schema, and of its enums and named types together (a column's
+   * type is one word for both), for a new one's to be free (freeName). */
+  tableNames(schema = ''): string[] {
+    return namesIn(this.tables, schema);
   }
 
-  get enumNames(): string[] {
-    return [...this.enums.values()].map(({ now }) => now.def.name);
+  typeNames(schema = ''): string[] {
+    return namesIn(this.types, schema);
   }
 
   /**
-   * addTable, addEnum
+   * addTable, addType
    *
    * Args:    def: what it is; at: its top left corner; color: its header's
    * Returns: its key, the reference it is made by
@@ -156,8 +159,8 @@ export class DatabaseDraft {
     return this.add(this.tables, def, at, color);
   }
 
-  addEnum(def: EnumDef, at: Point, color = ENUM_COLOR): string {
-    return this.add(this.enums, def, at, color);
+  addType(def: TypeDef, at: Point, color = ENUM_COLOR): string {
+    return this.add(this.types, def, at, color);
   }
 
   /**
@@ -185,29 +188,40 @@ export class DatabaseDraft {
   }
 
   /**
-   * setEnum
+   * setType
    *
-   * Args:    key: an enum's; def: what it becomes
-   * Purpose: the columns of its type follow it when its name changes
+   * Args:    key: an enum's or a named type's; def: what it becomes
+   * Purpose: the columns, and the named types, of its type follow it when its name or its schema changes
    */
-  setEnum(key: string, def: EnumDef): void {
-    const was = this.enumOf(key)?.name;
-    this.set(this.enums, key, { def });
+  setType(key: string, def: TypeDef): void {
+    const at = [...this.types.keys()].indexOf(key);
+    const before = this.called();
+    this.set(this.types, key, { def });
+    const after = this.called();
+    const was = before[at];
 
-    if (was === undefined || was === def.name) {
+    if (!was || (was.name === def.name && was.schema === def.schema)) {
       return;
     }
 
+    const renamed = <T extends { type: string }>(typed: T): T => {
+      const type = renamedWord(typed.type, at, before, after);
+      return type === null || type === typed.type ? typed : { ...typed, type };
+    };
+
     for (const [table, { now }] of this.tables) {
-      if (now.def.columns.some(({ type }) => sameName(type, was))) {
-        this.set(this.tables, table, {
-          def: {
-            ...now.def,
-            columns: now.def.columns.map((column) =>
-              sameName(column.type, was) ? { ...column, type: def.name } : column,
-            ),
-          },
-        });
+      const columns = now.def.columns.map(renamed);
+
+      if (columns.some((column, i) => column !== now.def.columns[i])) {
+        this.set(this.tables, table, { def: { ...now.def, columns } });
+      }
+    }
+
+    for (const [type, { now }] of this.types) {
+      const next = now.def.kind === 'type' ? renamed(now.def) : now.def;
+
+      if (next !== now.def) {
+        this.set(this.types, type, { def: next });
       }
     }
   }
@@ -220,13 +234,13 @@ export class DatabaseDraft {
   /** A block's place or colour changed. */
   place(key: string, to: Partial<Pick<Block<unknown>, 'x' | 'y' | 'color'>>): void {
     this.set(this.tables, key, to);
-    this.set(this.enums, key, to);
+    this.set(this.types, key, to);
   }
 
   /** A table or an enum deleted, with the relations of a table; the columns typed with an enum keep the
    * word. */
   remove(key: string): void {
-    if (this.tables.delete(key) || this.enums.delete(key)) {
+    if (this.tables.delete(key) || this.types.delete(key)) {
       this.deleted.add(key);
 
       for (const [link, { from, to }] of [...this.links]) {
@@ -348,9 +362,11 @@ export class DatabaseDraft {
         fromEnd: once ? 'one' : 'many',
         toEnd: 'one',
         onDelete: '',
+        unenforced: false,
         purpose: '',
         state: 'inPlace',
         ...given,
+        ...(given.unenforced === true ? { onDelete: '' } : {}),
         pairs,
       },
     });
@@ -358,12 +374,14 @@ export class DatabaseDraft {
     return made;
   }
 
-  /** What a relation says changed: its pairs of columns, its counts, what a deletion does, its purpose, its state. */
+  /** What a relation says changed: its pairs of columns, its counts, what a deletion does, its purpose, its state; one that
+   * is not enforced has no onDelete. */
   setRelation(key: string, fields: Partial<Omit<RelationDef, 'kind'>>): void {
     const link = this.links.get(key);
 
     if (link) {
-      this.links.set(key, { ...link, def: { ...link.def, ...fields } });
+      const def = { ...link.def, ...fields };
+      this.links.set(key, { ...link, def: def.unenforced ? { ...def, onDelete: '' } : def });
     }
   }
 
@@ -403,7 +421,7 @@ export class DatabaseDraft {
       }
     }
 
-    for (const [key, { was, now }] of [...this.tables, ...this.enums, ...this.groups]) {
+    for (const [key, { was, now }] of [...this.tables, ...this.types, ...this.groups]) {
       const { def } = now;
       const size = def.kind === 'group' ? now : sizeOf(def, level, linked.get(key));
       const at = { x: now.x, y: now.y, width: size.width, height: size.height };
@@ -492,7 +510,7 @@ export class DatabaseDraft {
     }
 
     for (const key of this.deleted) {
-      const was = this.model.tables.get(key) ?? this.model.enums.get(key);
+      const was = this.model.tables.get(key) ?? this.model.types.get(key);
 
       if (was?.locked === true) {
         return undefined;
@@ -506,7 +524,12 @@ export class DatabaseDraft {
     return [...before, ...blocks, ...arrows];
   }
 
-  private add<D extends TableDef | EnumDef>(
+  // What the enums and the named types are called, in the order of their map
+  private called(): Named[] {
+    return [...this.types.values()].map(({ now }) => now.def);
+  }
+
+  private add<D extends TableDef | TypeDef>(
     blocks: Map<string, Drafted<D>>,
     def: D,
     { x, y }: Point,
@@ -532,6 +555,14 @@ export class DatabaseDraft {
   }
 }
 
+const namesIn = (
+  blocks: ReadonlyMap<string, Drafted<TableDef | TypeDef>>,
+  schema: string,
+): string[] =>
+  [...blocks.values()]
+    .filter(({ now }) => sameName(now.def.schema, schema))
+    .map(({ now }) => now.def.name);
+
 const arrowUpdate = (id: string, fields: Partial<PageArrow>): EditChange => ({
   op: 'update',
   kind: 'arrow',
@@ -541,8 +572,8 @@ const arrowUpdate = (id: string, fields: Partial<PageArrow>): EditChange => ({
 
 // What a block's brick changes in, `at` where it is and the size it takes
 function brickDifference(
-  was: Block<TableDef | EnumDef | GroupDef>,
-  now: Block<TableDef | EnumDef | GroupDef>,
+  was: Block<TableDef | TypeDef | GroupDef>,
+  now: Block<TableDef | TypeDef | GroupDef>,
   at: { x: number; y: number; width: number; height: number },
 ): Partial<BrickFields> {
   const fields: Partial<BrickFields> = {};

@@ -10,6 +10,7 @@ import {
   newEnum,
   newTable,
   setIndex,
+  setRule,
   setValues,
 } from '../../src/database/table-edits.js';
 
@@ -56,12 +57,25 @@ describe('table edits', () => {
       name: '',
       unique: false,
       columns: [2],
+      condition: 'total > 0',
     });
     expect(table.indexes).toHaveLength(1);
-    expect(setIndex(table, 1, { name: '', unique: false, columns: [9] })).toBe(table);
+    expect(setIndex(table, 1, { name: '', unique: false, columns: [9], condition: '' })).toBe(
+      table,
+    );
     expect(setIndex(table, 0, null).indexes).toEqual([]);
     expect(deleteColumn(table, 2).indexes).toEqual([]);
     expect(readDefinition(writeDefinition(table))).toEqual(table);
+  });
+
+  it('sets, changes and deletes a rule, never one that says nothing', () => {
+    const rule = { name: 'in_order', check: 'ends_at > starts_at', purpose: '' };
+    const table = setRule(newTable('visits'), 0, rule);
+    expect(setRule(table, 1, { ...rule, check: ' ' })).toBe(table);
+    const two = setRule(table, 1, { ...rule, name: '' });
+    expect(two.rules).toHaveLength(2);
+    expect(readDefinition(writeDefinition(two))).toEqual(two);
+    expect(setRule(two, 0, null).rules).toEqual([{ ...rule, name: '' }]);
   });
 
   it('keeps what a value means as the list is written again', () => {

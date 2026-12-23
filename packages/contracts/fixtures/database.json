@@ -5,6 +5,7 @@
         "text": "{\"kind\":\"table\",\"name\":\"customers\",\"purpose\":\"Whoever ordered once: \\\"guests\\\" too.\\nNever deleted.\",\"next\":9,\"columns\":[{\"id\":1,\"name\":\"id\",\"type\":\"bigint\",\"key\":true,\"increment\":true},{\"id\":2,\"name\":\"email\",\"type\":\"varchar\",\"size\":\"320\",\"unique\":true,\"purpose\":\"Where invoices go\"},{\"id\":7,\"name\":\"referred_by\",\"type\":\"bigint\",\"empty\":true},{\"id\":4,\"name\":\"nickname\",\"type\":\"text\",\"empty\":true,\"unique\":true,\"state\":\"remove\"}]}",
         "read": {
           "kind": "table",
+          "schema": "",
           "name": "customers",
           "purpose": "Whoever ordered once: \"guests\" too.\nNever deleted.",
           "state": "inPlace",
@@ -68,14 +69,16 @@
               "state": "remove"
             }
           ],
-          "indexes": []
+          "indexes": [],
+          "rules": []
         },
         "valid": true
       },
       {
-        "text": "{\"kind\":\"table\",\"name\":\"orders\",\"state\":\"planned\",\"level\":\"keys\",\"next\":5,\"columns\":[{\"id\":1,\"name\":\"id\",\"type\":\"bigint\",\"key\":true},{\"id\":2,\"name\":\"customer_id\",\"type\":\"bigint\"},{\"id\":3,\"name\":\"total\",\"type\":\"numeric\",\"size\":\"12,2\",\"default\":\"0\",\"check\":\"total >= 0\"},{\"id\":4,\"name\":\"état\",\"type\":\"order_status\",\"state\":\"planned\"}],\"indexes\":[{\"columns\":[2,3]},{\"name\":\"orders_once\",\"unique\":true,\"columns\":[4]}]}",
+        "text": "{\"kind\":\"table\",\"name\":\"orders\",\"state\":\"planned\",\"level\":\"keys\",\"next\":5,\"columns\":[{\"id\":1,\"name\":\"id\",\"type\":\"bigint\",\"key\":true},{\"id\":2,\"name\":\"customer_id\",\"type\":\"bigint\"},{\"id\":3,\"name\":\"total\",\"type\":\"numeric\",\"size\":\"12,2\",\"default\":\"0\",\"check\":\"total >= 0\"},{\"id\":4,\"name\":\"état\",\"type\":\"order_status\",\"state\":\"planned\"}],\"indexes\":[{\"columns\":[2,3]},{\"name\":\"orders_once\",\"unique\":true,\"columns\":[4],\"condition\":\"état <> 'closed'\"}],\"rules\":[{\"check\":\"total >= 0\"},{\"name\":\"paid_once\",\"check\":\"paid = 0 or\\ntotal > 0\",\"purpose\":\"A free order\\nis never paid\"}]}",
         "read": {
           "kind": "table",
+          "schema": "",
           "name": "orders",
           "purpose": "",
           "state": "planned",
@@ -143,12 +146,26 @@
             {
               "name": "",
               "unique": false,
-              "columns": [2, 3]
+              "columns": [2, 3],
+              "condition": ""
             },
             {
               "name": "orders_once",
               "unique": true,
-              "columns": [4]
+              "columns": [4],
+              "condition": "état <> 'closed'"
+            }
+          ],
+          "rules": [
+            {
+              "name": "",
+              "check": "total >= 0",
+              "purpose": ""
+            },
+            {
+              "name": "paid_once",
+              "check": "paid = 0 or\ntotal > 0",
+              "purpose": "A free order\nis never paid"
             }
           ]
         },
@@ -158,6 +175,7 @@
         "text": "{\"kind\":\"table\",\"name\":\"a_table_whose_name_is_longer_than_any_other_name_that_a_person_would_write\",\"next\":2,\"columns\":[{\"id\":1,\"name\":\"顧客番号\",\"type\":\"timestamp with time zone and a very long word that goes on\",\"size\":\"6\",\"empty\":true}]}",
         "read": {
           "kind": "table",
+          "schema": "",
           "name": "a_table_whose_name_is_longer_than_any_other_name_that_a_person_would_write",
           "purpose": "",
           "state": "inPlace",
@@ -179,7 +197,8 @@
               "state": "inPlace"
             }
           ],
-          "indexes": []
+          "indexes": [],
+          "rules": []
         },
         "valid": true
       },
@@ -187,13 +206,15 @@
         "text": "{\"kind\":\"table\",\"name\":\"t\",\"next\":1,\"columns\":[]}",
         "read": {
           "kind": "table",
+          "schema": "",
           "name": "t",
           "purpose": "",
           "state": "inPlace",
           "level": null,
           "next": 1,
           "columns": [],
-          "indexes": []
+          "indexes": [],
+          "rules": []
         },
         "valid": true
       },
@@ -201,6 +222,7 @@
         "text": "{\"kind\":\"enum\",\"name\":\"order_status\",\"purpose\":\"Where an order stands\",\"values\":[{\"name\":\"paid\"},{\"name\":\"shipped\",\"purpose\":\"It left the warehouse\"}]}",
         "read": {
           "kind": "enum",
+          "schema": "",
           "name": "order_status",
           "purpose": "Where an order stands",
           "state": "inPlace",
@@ -221,6 +243,7 @@
         "text": "{\"kind\":\"enum\",\"name\":\"none\",\"state\":\"remove\",\"values\":[]}",
         "read": {
           "kind": "enum",
+          "schema": "",
           "name": "none",
           "purpose": "",
           "state": "remove",
@@ -254,6 +277,117 @@
           "fromEnd": "many",
           "toEnd": "one",
           "onDelete": "cascade",
+          "unenforced": false,
+          "purpose": "",
+          "state": "inPlace"
+        },
+        "valid": true
+      },
+      {
+        "text": "{\"kind\":\"relation\",\"pairs\":[[2,1]],\"fromEnd\":\"many\",\"toEnd\":\"one\",\"unenforced\":true,\"state\":\"planned\"}",
+        "read": {
+          "kind": "relation",
+          "pairs": [[2, 1]],
+          "fromEnd": "many",
+          "toEnd": "one",
+          "onDelete": "",
+          "unenforced": true,
+          "purpose": "",
+          "state": "planned"
+        },
+        "valid": true
+      },
+      {
+        "text": "{\"kind\":\"table\",\"schema\":\"auth\",\"name\":\"session\",\"next\":2,\"columns\":[{\"id\":1,\"name\":\"id\",\"type\":\"uuid\",\"key\":true}]}",
+        "read": {
+          "kind": "table",
+          "schema": "auth",
+          "name": "session",
+          "purpose": "",
+          "state": "inPlace",
+          "level": null,
+          "next": 2,
+          "columns": [
+            {
+              "id": 1,
+              "name": "id",
+              "type": "uuid",
+              "size": "",
+              "key": true,
+              "empty": false,
+              "unique": false,
+              "increment": false,
+              "default": "",
+              "check": "",
+              "purpose": "",
+              "state": "inPlace"
+            }
+          ],
+          "indexes": [],
+          "rules": []
+        },
+        "valid": true
+      },
+      {
+        "text": "{\"kind\":\"table\",\"schema\":\"a_schema_of_a_name_that_no_header_would_ever_show_whole\",\"name\":\"a_name_that_is_long_enough_to_be_the_widest_part\",\"state\":\"planned\",\"next\":1,\"columns\":[]}",
+        "read": {
+          "kind": "table",
+          "schema": "a_schema_of_a_name_that_no_header_would_ever_show_whole",
+          "name": "a_name_that_is_long_enough_to_be_the_widest_part",
+          "purpose": "",
+          "state": "planned",
+          "level": null,
+          "next": 1,
+          "columns": [],
+          "indexes": [],
+          "rules": []
+        },
+        "valid": true
+      },
+      {
+        "text": "{\"kind\":\"enum\",\"schema\":\"shop\",\"name\":\"order_status\",\"purpose\":\"Where an order stands\",\"values\":[{\"name\":\"paid\"},{\"name\":\"shipped\",\"purpose\":\"It left the warehouse\"}]}",
+        "read": {
+          "kind": "enum",
+          "schema": "shop",
+          "name": "order_status",
+          "purpose": "Where an order stands",
+          "state": "inPlace",
+          "values": [
+            {
+              "name": "paid",
+              "purpose": ""
+            },
+            {
+              "name": "shipped",
+              "purpose": "It left the warehouse"
+            }
+          ]
+        },
+        "valid": true
+      },
+      {
+        "text": "{\"kind\":\"type\",\"schema\":\"shop\",\"name\":\"amount\",\"purpose\":\"Money, never negative\",\"state\":\"planned\",\"type\":\"numeric\",\"size\":\"12,2\",\"check\":\"value >= 0\\nand value < 1000000000 and value is a very long rule that goes on\"}",
+        "read": {
+          "kind": "type",
+          "schema": "shop",
+          "name": "amount",
+          "type": "numeric",
+          "size": "12,2",
+          "check": "value >= 0\nand value < 1000000000 and value is a very long rule that goes on",
+          "purpose": "Money, never negative",
+          "state": "planned"
+        },
+        "valid": true
+      },
+      {
+        "text": "{\"kind\":\"type\",\"name\":\"amount\"}",
+        "read": {
+          "kind": "type",
+          "schema": "",
+          "name": "amount",
+          "type": "",
+          "size": "",
+          "check": "",
           "purpose": "",
           "state": "inPlace"
         },
@@ -267,6 +401,7 @@
           "fromEnd": "one",
           "toEnd": "one",
           "onDelete": "",
+          "unenforced": false,
           "purpose": "Who placed it",
           "state": "remove"
         },
@@ -283,6 +418,7 @@
           "fromEnd": "many",
           "toEnd": "one",
           "onDelete": "cascade",
+          "unenforced": false,
           "purpose": "",
           "state": "inPlace"
         },
@@ -329,6 +465,7 @@
           "fromEnd": "many",
           "toEnd": "one",
           "onDelete": "cascade",
+          "unenforced": false,
           "purpose": "",
           "state": "inPlace"
         },
@@ -358,13 +495,15 @@
         "text": "{\"kind\":\"table\",\"name\":\"a\",\"next\":1}",
         "read": {
           "kind": "table",
+          "schema": "",
           "name": "a",
           "purpose": "",
           "state": "inPlace",
           "level": null,
           "next": 1,
           "columns": [],
-          "indexes": []
+          "indexes": [],
+          "rules": []
         },
         "valid": false
       },
@@ -372,13 +511,15 @@
         "text": "{\"kind\":\"table\",\"name\":\"a\",\"purpose\":\"\",\"next\":1,\"columns\":[]}",
         "read": {
           "kind": "table",
+          "schema": "",
           "name": "a",
           "purpose": "",
           "state": "inPlace",
           "level": null,
           "next": 1,
           "columns": [],
-          "indexes": []
+          "indexes": [],
+          "rules": []
         },
         "valid": false
       },
@@ -386,13 +527,15 @@
         "text": "{\"kind\":\"table\",\"next\":1,\"name\":\"a\",\"columns\":[]}",
         "read": {
           "kind": "table",
+          "schema": "",
           "name": "a",
           "purpose": "",
           "state": "inPlace",
           "level": null,
           "next": 1,
           "columns": [],
-          "indexes": []
+          "indexes": [],
+          "rules": []
         },
         "valid": false
       },
@@ -400,13 +543,15 @@
         "text": "{\"kind\":\"table\",\"name\":\"a\",\"next\":1,\"columns\":[],\"colour\":2}",
         "read": {
           "kind": "table",
+          "schema": "",
           "name": "a",
           "purpose": "",
           "state": "inPlace",
           "level": null,
           "next": 1,
           "columns": [],
-          "indexes": []
+          "indexes": [],
+          "rules": []
         },
         "valid": false
       },
@@ -459,13 +604,15 @@
         "text": "{\"kind\":\"table\",\"name\":\"a\",\"state\":\"inPlace\",\"next\":1,\"columns\":[]}",
         "read": {
           "kind": "table",
+          "schema": "",
           "name": "a",
           "purpose": "",
           "state": "inPlace",
           "level": null,
           "next": 1,
           "columns": [],
-          "indexes": []
+          "indexes": [],
+          "rules": []
         },
         "valid": false
       },
@@ -477,6 +624,132 @@
       {
         "text": "{\"kind\":\"enum\",\"name\":\"a\",\"values\":[\"b\"]}",
         "read": null,
+        "valid": false
+      },
+      {
+        "text": "{\"kind\":\"table\",\"name\":\"a\",\"schema\":\"b\",\"next\":1,\"columns\":[]}",
+        "read": {
+          "kind": "table",
+          "schema": "b",
+          "name": "a",
+          "purpose": "",
+          "state": "inPlace",
+          "level": null,
+          "next": 1,
+          "columns": [],
+          "indexes": [],
+          "rules": []
+        },
+        "valid": false
+      },
+      {
+        "text": "{\"kind\":\"table\",\"schema\":\"\",\"name\":\"a\",\"next\":1,\"columns\":[]}",
+        "read": {
+          "kind": "table",
+          "schema": "",
+          "name": "a",
+          "purpose": "",
+          "state": "inPlace",
+          "level": null,
+          "next": 1,
+          "columns": [],
+          "indexes": [],
+          "rules": []
+        },
+        "valid": false
+      },
+      {
+        "text": "{\"kind\":\"table\",\"schema\":2,\"name\":\"a\",\"next\":1,\"columns\":[]}",
+        "read": null,
+        "valid": false
+      },
+      {
+        "text": "{\"kind\":\"table\",\"schema\":\"a\\nb\",\"name\":\"a\",\"next\":1,\"columns\":[]}",
+        "read": null,
+        "valid": false
+      },
+      {
+        "text": "{\"kind\":\"table\",\"name\":\"a\",\"next\":1,\"columns\":[],\"rules\":[]}",
+        "read": {
+          "kind": "table",
+          "schema": "",
+          "name": "a",
+          "purpose": "",
+          "state": "inPlace",
+          "level": null,
+          "next": 1,
+          "columns": [],
+          "indexes": [],
+          "rules": []
+        },
+        "valid": false
+      },
+      {
+        "text": "{\"kind\":\"table\",\"name\":\"a\",\"next\":1,\"columns\":[],\"rules\":[{\"name\":\"b\"}]}",
+        "read": null,
+        "valid": false
+      },
+      {
+        "text": "{\"kind\":\"table\",\"name\":\"a\",\"next\":1,\"columns\":[],\"rules\":[{\"check\":\"\"}]}",
+        "read": null,
+        "valid": false
+      },
+      {
+        "text": "{\"kind\":\"table\",\"name\":\"a\",\"next\":1,\"columns\":[],\"rules\":[\"b > 0\"]}",
+        "read": null,
+        "valid": false
+      },
+      {
+        "text": "{\"kind\":\"table\",\"name\":\"a\",\"next\":1,\"columns\":[],\"rules\":[{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"}]}",
+        "read": null,
+        "valid": false
+      },
+      {
+        "text": "{\"kind\":\"table\",\"name\":\"a\",\"next\":3,\"columns\":[{\"id\":2,\"name\":\"b\"}],\"indexes\":[{\"columns\":[2],\"condition\":3}]}",
+        "read": null,
+        "valid": false
+      },
+      {
+        "text": "{\"kind\":\"type\",\"name\":\"\"}",
+        "read": null,
+        "valid": false
+      },
+      {
+        "text": "{\"kind\":\"type\",\"name\":\"a\",\"values\":[]}",
+        "read": {
+          "kind": "type",
+          "schema": "",
+          "name": "a",
+          "type": "",
+          "size": "",
+          "check": "",
+          "purpose": "",
+          "state": "inPlace"
+        },
+        "valid": false
+      },
+      {
+        "text": "{\"kind\":\"type\",\"name\":\"a\",\"check\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"}",
+        "read": null,
+        "valid": false
+      },
+      {
+        "text": "{\"kind\":\"relation\",\"pairs\":[[1,2]],\"fromEnd\":\"many\",\"toEnd\":\"one\",\"onDelete\":\"cascade\",\"unenforced\":true}",
+        "read": null,
+        "valid": false
+      },
+      {
+        "text": "{\"kind\":\"relation\",\"pairs\":[[1,2]],\"fromEnd\":\"many\",\"toEnd\":\"one\",\"unenforced\":false}",
+        "read": {
+          "kind": "relation",
+          "pairs": [[1, 2]],
+          "fromEnd": "many",
+          "toEnd": "one",
+          "onDelete": "",
+          "unenforced": false,
+          "purpose": "",
+          "state": "inPlace"
+        },
         "valid": false
       },
       {
@@ -560,6 +833,7 @@
             "width": 15,
             "height": 15
           },
+          "schema": null,
           "name": {
             "x": 33,
             "y": 0,
@@ -884,6 +1158,7 @@
             "width": 15,
             "height": 15
           },
+          "schema": null,
           "name": {
             "x": 33,
             "y": 0,
@@ -1109,6 +1384,7 @@
             "width": 15,
             "height": 15
           },
+          "schema": null,
           "name": {
             "x": 33,
             "y": 0,
@@ -1197,7 +1473,7 @@
         ]
       },
       {
-        "definition": "{\"kind\":\"table\",\"name\":\"orders\",\"state\":\"planned\",\"level\":\"keys\",\"next\":5,\"columns\":[{\"id\":1,\"name\":\"id\",\"type\":\"bigint\",\"key\":true},{\"id\":2,\"name\":\"customer_id\",\"type\":\"bigint\"},{\"id\":3,\"name\":\"total\",\"type\":\"numeric\",\"size\":\"12,2\",\"default\":\"0\",\"check\":\"total >= 0\"},{\"id\":4,\"name\":\"état\",\"type\":\"order_status\",\"state\":\"planned\"}],\"indexes\":[{\"columns\":[2,3]},{\"name\":\"orders_once\",\"unique\":true,\"columns\":[4]}]}",
+        "definition": "{\"kind\":\"table\",\"name\":\"orders\",\"state\":\"planned\",\"level\":\"keys\",\"next\":5,\"columns\":[{\"id\":1,\"name\":\"id\",\"type\":\"bigint\",\"key\":true},{\"id\":2,\"name\":\"customer_id\",\"type\":\"bigint\"},{\"id\":3,\"name\":\"total\",\"type\":\"numeric\",\"size\":\"12,2\",\"default\":\"0\",\"check\":\"total >= 0\"},{\"id\":4,\"name\":\"état\",\"type\":\"order_status\",\"state\":\"planned\"}],\"indexes\":[{\"columns\":[2,3]},{\"name\":\"orders_once\",\"unique\":true,\"columns\":[4],\"condition\":\"état <> 'closed'\"}],\"rules\":[{\"check\":\"total >= 0\"},{\"name\":\"paid_once\",\"check\":\"paid = 0 or\\ntotal > 0\",\"purpose\":\"A free order\\nis never paid\"}]}",
         "level": "all",
         "linked": [],
         "layout": {
@@ -1215,6 +1491,7 @@
             "width": 15,
             "height": 15
           },
+          "schema": null,
           "name": {
             "x": 33,
             "y": 0,
@@ -1367,7 +1644,7 @@
         ]
       },
       {
-        "definition": "{\"kind\":\"table\",\"name\":\"orders\",\"state\":\"planned\",\"level\":\"keys\",\"next\":5,\"columns\":[{\"id\":1,\"name\":\"id\",\"type\":\"bigint\",\"key\":true},{\"id\":2,\"name\":\"customer_id\",\"type\":\"bigint\"},{\"id\":3,\"name\":\"total\",\"type\":\"numeric\",\"size\":\"12,2\",\"default\":\"0\",\"check\":\"total >= 0\"},{\"id\":4,\"name\":\"état\",\"type\":\"order_status\",\"state\":\"planned\"}],\"indexes\":[{\"columns\":[2,3]},{\"name\":\"orders_once\",\"unique\":true,\"columns\":[4]}]}",
+        "definition": "{\"kind\":\"table\",\"name\":\"orders\",\"state\":\"planned\",\"level\":\"keys\",\"next\":5,\"columns\":[{\"id\":1,\"name\":\"id\",\"type\":\"bigint\",\"key\":true},{\"id\":2,\"name\":\"customer_id\",\"type\":\"bigint\"},{\"id\":3,\"name\":\"total\",\"type\":\"numeric\",\"size\":\"12,2\",\"default\":\"0\",\"check\":\"total >= 0\"},{\"id\":4,\"name\":\"état\",\"type\":\"order_status\",\"state\":\"planned\"}],\"indexes\":[{\"columns\":[2,3]},{\"name\":\"orders_once\",\"unique\":true,\"columns\":[4],\"condition\":\"état <> 'closed'\"}],\"rules\":[{\"check\":\"total >= 0\"},{\"name\":\"paid_once\",\"check\":\"paid = 0 or\\ntotal > 0\",\"purpose\":\"A free order\\nis never paid\"}]}",
         "level": "all",
         "linked": [2],
         "layout": {
@@ -1385,6 +1662,7 @@
             "width": 15,
             "height": 15
           },
+          "schema": null,
           "name": {
             "x": 33,
             "y": 0,
@@ -1610,6 +1888,7 @@
             "width": 15,
             "height": 15
           },
+          "schema": null,
           "name": {
             "x": 33,
             "y": 0,
@@ -1790,6 +2069,7 @@
             "width": 15,
             "height": 15
           },
+          "schema": null,
           "name": {
             "x": 33,
             "y": 0,
@@ -1905,6 +2185,7 @@
             "width": 15,
             "height": 15
           },
+          "schema": null,
           "name": {
             "x": 33,
             "y": 0,
@@ -1993,7 +2274,305 @@
         ]
       },
       {
-        "definition": "{\"kind\":\"table\",\"name\":\"orders\",\"state\":\"planned\",\"next\":5,\"columns\":[{\"id\":1,\"name\":\"id\",\"type\":\"bigint\",\"key\":true},{\"id\":2,\"name\":\"customer_id\",\"type\":\"bigint\"},{\"id\":3,\"name\":\"total\",\"type\":\"numeric\",\"size\":\"12,2\",\"default\":\"0\",\"check\":\"total >= 0\"},{\"id\":4,\"name\":\"état\",\"type\":\"order_status\",\"state\":\"planned\"}],\"indexes\":[{\"columns\":[2,3]},{\"name\":\"orders_once\",\"unique\":true,\"columns\":[4]}]}",
+        "definition": "{\"kind\":\"table\",\"schema\":\"auth\",\"name\":\"session\",\"next\":2,\"columns\":[{\"id\":1,\"name\":\"id\",\"type\":\"uuid\",\"key\":true}]}",
+        "level": "all",
+        "linked": [],
+        "layout": {
+          "width": 236,
+          "height": 88,
+          "header": {
+            "x": 0,
+            "y": 0,
+            "width": 236,
+            "height": 34
+          },
+          "icon": {
+            "x": 10,
+            "y": 9.5,
+            "width": 15,
+            "height": 15
+          },
+          "schema": {
+            "x": 33,
+            "y": 0,
+            "width": 26,
+            "height": 34
+          },
+          "name": {
+            "x": 61,
+            "y": 0,
+            "width": 165,
+            "height": 34
+          },
+          "planned": null,
+          "purpose": {
+            "x": 10,
+            "y": 34,
+            "width": 216,
+            "height": 26
+          },
+          "rows": [
+            {
+              "column": 1,
+              "box": {
+                "x": 0,
+                "y": 60,
+                "width": 236,
+                "height": 28
+              },
+              "icon": {
+                "x": 10,
+                "y": 67,
+                "width": 14,
+                "height": 14
+              },
+              "name": {
+                "x": 32,
+                "y": 60,
+                "width": 153,
+                "height": 28
+              },
+              "type": {
+                "x": 201,
+                "y": 60,
+                "width": 25,
+                "height": 28
+              },
+              "empty": null,
+              "unique": null,
+              "handles": {
+                "left": {
+                  "x": -6,
+                  "y": 68,
+                  "width": 12,
+                  "height": 12
+                },
+                "right": {
+                  "x": 230,
+                  "y": 68,
+                  "width": 12,
+                  "height": 12
+                }
+              }
+            }
+          ],
+          "more": null,
+          "hidden": 0,
+          "handles": {
+            "left": {
+              "x": -6,
+              "y": 11,
+              "width": 12,
+              "height": 12
+            },
+            "right": {
+              "x": 230,
+              "y": 11,
+              "width": 12,
+              "height": 12
+            }
+          },
+          "add": {
+            "x": 108,
+            "y": 78,
+            "width": 20,
+            "height": 20
+          }
+        },
+        "parts": [
+          {
+            "x": 0,
+            "y": 2,
+            "shown": {
+              "part": "header"
+            },
+            "hidden": {
+              "part": "header"
+            }
+          },
+          {
+            "x": 40,
+            "y": 10,
+            "shown": {
+              "part": "header"
+            },
+            "hidden": {
+              "part": "header"
+            }
+          },
+          {
+            "x": 20,
+            "y": 40,
+            "shown": {
+              "part": "purpose"
+            },
+            "hidden": {
+              "part": "purpose"
+            }
+          },
+          {
+            "x": 30,
+            "y": 80,
+            "shown": {
+              "part": "row",
+              "column": 1
+            },
+            "hidden": {
+              "part": "row",
+              "column": 1
+            }
+          },
+          {
+            "x": 222,
+            "y": 66,
+            "shown": {
+              "part": "type",
+              "column": 1
+            },
+            "hidden": {
+              "part": "type",
+              "column": 1
+            }
+          },
+          {
+            "x": 239,
+            "y": 74,
+            "shown": {
+              "part": "handle",
+              "column": 1,
+              "side": "right"
+            },
+            "hidden": null
+          },
+          {
+            "x": 118,
+            "y": 92,
+            "shown": {
+              "part": "add"
+            },
+            "hidden": null
+          }
+        ]
+      },
+      {
+        "definition": "{\"kind\":\"table\",\"schema\":\"a_schema_of_a_name_that_no_header_would_ever_show_whole\",\"name\":\"a_name_that_is_long_enough_to_be_the_widest_part\",\"state\":\"planned\",\"next\":1,\"columns\":[]}",
+        "level": "names",
+        "linked": [],
+        "layout": {
+          "width": 520,
+          "height": 34,
+          "header": {
+            "x": 0,
+            "y": 0,
+            "width": 520,
+            "height": 34
+          },
+          "icon": {
+            "x": 10,
+            "y": 9.5,
+            "width": 15,
+            "height": 15
+          },
+          "schema": {
+            "x": 33,
+            "y": 0,
+            "width": 160,
+            "height": 34
+          },
+          "name": {
+            "x": 195,
+            "y": 0,
+            "width": 251,
+            "height": 34
+          },
+          "planned": {
+            "x": 454,
+            "y": 9,
+            "width": 56,
+            "height": 16
+          },
+          "purpose": null,
+          "rows": [],
+          "more": null,
+          "hidden": 0,
+          "handles": {
+            "left": {
+              "x": -6,
+              "y": 11,
+              "width": 12,
+              "height": 12
+            },
+            "right": {
+              "x": 514,
+              "y": 11,
+              "width": 12,
+              "height": 12
+            }
+          },
+          "add": {
+            "x": 250,
+            "y": 24,
+            "width": 20,
+            "height": 20
+          }
+        },
+        "parts": [
+          {
+            "x": 0,
+            "y": 2,
+            "shown": {
+              "part": "header"
+            },
+            "hidden": {
+              "part": "header"
+            }
+          },
+          {
+            "x": 40,
+            "y": 10,
+            "shown": {
+              "part": "header"
+            },
+            "hidden": {
+              "part": "header"
+            }
+          },
+          {
+            "x": 20,
+            "y": 40,
+            "shown": null,
+            "hidden": null
+          },
+          {
+            "x": 30,
+            "y": 80,
+            "shown": null,
+            "hidden": null
+          },
+          {
+            "x": 506,
+            "y": 66,
+            "shown": null,
+            "hidden": null
+          },
+          {
+            "x": 523,
+            "y": 74,
+            "shown": null,
+            "hidden": null
+          },
+          {
+            "x": 260,
+            "y": 38,
+            "shown": {
+              "part": "add"
+            },
+            "hidden": null
+          }
+        ]
+      },
+      {
+        "definition": "{\"kind\":\"table\",\"name\":\"orders\",\"state\":\"planned\",\"next\":5,\"columns\":[{\"id\":1,\"name\":\"id\",\"type\":\"bigint\",\"key\":true},{\"id\":2,\"name\":\"customer_id\",\"type\":\"bigint\"},{\"id\":3,\"name\":\"total\",\"type\":\"numeric\",\"size\":\"12,2\",\"default\":\"0\",\"check\":\"total >= 0\"},{\"id\":4,\"name\":\"état\",\"type\":\"order_status\",\"state\":\"planned\"}],\"indexes\":[{\"columns\":[2,3]},{\"name\":\"orders_once\",\"unique\":true,\"columns\":[4],\"condition\":\"état <> 'closed'\"}],\"rules\":[{\"check\":\"total >= 0\"},{\"name\":\"paid_once\",\"check\":\"paid = 0 or\\ntotal > 0\",\"purpose\":\"A free order\\nis never paid\"}]}",
         "level": "all",
         "linked": [2],
         "layout": {
@@ -2011,6 +2590,7 @@
             "width": 15,
             "height": 15
           },
+          "schema": null,
           "name": {
             "x": 33,
             "y": 0,
@@ -2302,7 +2882,7 @@
         ]
       },
       {
-        "definition": "{\"kind\":\"table\",\"name\":\"orders\",\"state\":\"planned\",\"level\":\"names\",\"next\":5,\"columns\":[{\"id\":1,\"name\":\"id\",\"type\":\"bigint\",\"key\":true},{\"id\":2,\"name\":\"customer_id\",\"type\":\"bigint\"},{\"id\":3,\"name\":\"total\",\"type\":\"numeric\",\"size\":\"12,2\",\"default\":\"0\",\"check\":\"total >= 0\"},{\"id\":4,\"name\":\"état\",\"type\":\"order_status\",\"state\":\"planned\"}],\"indexes\":[{\"columns\":[2,3]},{\"name\":\"orders_once\",\"unique\":true,\"columns\":[4]}]}",
+        "definition": "{\"kind\":\"table\",\"name\":\"orders\",\"state\":\"planned\",\"level\":\"names\",\"next\":5,\"columns\":[{\"id\":1,\"name\":\"id\",\"type\":\"bigint\",\"key\":true},{\"id\":2,\"name\":\"customer_id\",\"type\":\"bigint\"},{\"id\":3,\"name\":\"total\",\"type\":\"numeric\",\"size\":\"12,2\",\"default\":\"0\",\"check\":\"total >= 0\"},{\"id\":4,\"name\":\"état\",\"type\":\"order_status\",\"state\":\"planned\"}],\"indexes\":[{\"columns\":[2,3]},{\"name\":\"orders_once\",\"unique\":true,\"columns\":[4],\"condition\":\"état <> 'closed'\"}],\"rules\":[{\"check\":\"total >= 0\"},{\"name\":\"paid_once\",\"check\":\"paid = 0 or\\ntotal > 0\",\"purpose\":\"A free order\\nis never paid\"}]}",
         "level": "all",
         "linked": [2],
         "layout": {
@@ -2320,6 +2900,7 @@
             "width": 15,
             "height": 15
           },
+          "schema": null,
           "name": {
             "x": 33,
             "y": 0,
@@ -2413,7 +2994,7 @@
         ]
       }
     ],
-    "enums": [
+    "types": [
       {
         "definition": "{\"kind\":\"enum\",\"name\":\"order_status\",\"purpose\":\"Where an order stands\",\"values\":[{\"name\":\"paid\"},{\"name\":\"shipped\",\"purpose\":\"It left the warehouse\"}]}",
         "level": "all",
@@ -2432,13 +3013,14 @@
             "width": 15,
             "height": 15
           },
+          "schema": null,
           "name": {
             "x": 33,
             "y": 0,
             "width": 147,
             "height": 32
           },
-          "values": [
+          "rows": [
             {
               "x": 0,
               "y": 32,
@@ -2472,13 +3054,14 @@
             "width": 15,
             "height": 15
           },
+          "schema": null,
           "name": {
             "x": 33,
             "y": 0,
             "width": 147,
             "height": 32
           },
-          "values": []
+          "rows": []
         }
       },
       {
@@ -2499,21 +3082,559 @@
             "width": 15,
             "height": 15
           },
+          "schema": null,
           "name": {
             "x": 33,
             "y": 0,
             "width": 147,
             "height": 32
           },
-          "values": []
+          "rows": []
         }
+      },
+      {
+        "definition": "{\"kind\":\"type\",\"schema\":\"shop\",\"name\":\"amount\",\"purpose\":\"Money, never negative\",\"state\":\"planned\",\"type\":\"numeric\",\"size\":\"12,2\",\"check\":\"value >= 0\\nand value < 1000000000 and value is a very long rule that goes on\"}",
+        "level": "all",
+        "layout": {
+          "width": 190,
+          "height": 84,
+          "header": {
+            "x": 0,
+            "y": 0,
+            "width": 190,
+            "height": 32
+          },
+          "icon": {
+            "x": 10,
+            "y": 8.5,
+            "width": 15,
+            "height": 15
+          },
+          "schema": {
+            "x": 33,
+            "y": 0,
+            "width": 29,
+            "height": 32
+          },
+          "name": {
+            "x": 64,
+            "y": 0,
+            "width": 116,
+            "height": 32
+          },
+          "rows": [
+            {
+              "x": 0,
+              "y": 32,
+              "width": 190,
+              "height": 26
+            },
+            {
+              "x": 0,
+              "y": 58,
+              "width": 190,
+              "height": 26
+            }
+          ]
+        }
+      },
+      {
+        "definition": "{\"kind\":\"type\",\"schema\":\"shop\",\"name\":\"amount\",\"purpose\":\"Money, never negative\",\"state\":\"planned\",\"type\":\"numeric\",\"size\":\"12,2\",\"check\":\"value >= 0\\nand value < 1000000000 and value is a very long rule that goes on\"}",
+        "level": "keys",
+        "layout": {
+          "width": 190,
+          "height": 32,
+          "header": {
+            "x": 0,
+            "y": 0,
+            "width": 190,
+            "height": 32
+          },
+          "icon": {
+            "x": 10,
+            "y": 8.5,
+            "width": 15,
+            "height": 15
+          },
+          "schema": {
+            "x": 33,
+            "y": 0,
+            "width": 29,
+            "height": 32
+          },
+          "name": {
+            "x": 64,
+            "y": 0,
+            "width": 116,
+            "height": 32
+          },
+          "rows": []
+        }
+      },
+      {
+        "definition": "{\"kind\":\"type\",\"schema\":\"shop\",\"name\":\"amount\",\"purpose\":\"Money, never negative\",\"state\":\"planned\",\"type\":\"numeric\",\"size\":\"12,2\",\"check\":\"value >= 0\\nand value < 1000000000 and value is a very long rule that goes on\"}",
+        "level": "names",
+        "layout": {
+          "width": 190,
+          "height": 32,
+          "header": {
+            "x": 0,
+            "y": 0,
+            "width": 190,
+            "height": 32
+          },
+          "icon": {
+            "x": 10,
+            "y": 8.5,
+            "width": 15,
+            "height": 15
+          },
+          "schema": {
+            "x": 33,
+            "y": 0,
+            "width": 29,
+            "height": 32
+          },
+          "name": {
+            "x": 64,
+            "y": 0,
+            "width": 116,
+            "height": 32
+          },
+          "rows": []
+        }
+      },
+      {
+        "definition": "{\"kind\":\"type\",\"schema\":\"shop\",\"name\":\"amount\",\"purpose\":\"Money, never negative\",\"state\":\"planned\",\"type\":\"numeric\",\"size\":\"12,2\"}",
+        "level": "all",
+        "layout": {
+          "width": 190,
+          "height": 58,
+          "header": {
+            "x": 0,
+            "y": 0,
+            "width": 190,
+            "height": 32
+          },
+          "icon": {
+            "x": 10,
+            "y": 8.5,
+            "width": 15,
+            "height": 15
+          },
+          "schema": {
+            "x": 33,
+            "y": 0,
+            "width": 29,
+            "height": 32
+          },
+          "name": {
+            "x": 64,
+            "y": 0,
+            "width": 116,
+            "height": 32
+          },
+          "rows": [
+            {
+              "x": 0,
+              "y": 32,
+              "width": 190,
+              "height": 26
+            }
+          ]
+        }
+      },
+      {
+        "definition": "{\"kind\":\"type\",\"schema\":\"shop\",\"name\":\"amount\",\"purpose\":\"Money, never negative\",\"state\":\"planned\",\"type\":\"numeric\",\"size\":\"12,2\"}",
+        "level": "keys",
+        "layout": {
+          "width": 190,
+          "height": 32,
+          "header": {
+            "x": 0,
+            "y": 0,
+            "width": 190,
+            "height": 32
+          },
+          "icon": {
+            "x": 10,
+            "y": 8.5,
+            "width": 15,
+            "height": 15
+          },
+          "schema": {
+            "x": 33,
+            "y": 0,
+            "width": 29,
+            "height": 32
+          },
+          "name": {
+            "x": 64,
+            "y": 0,
+            "width": 116,
+            "height": 32
+          },
+          "rows": []
+        }
+      },
+      {
+        "definition": "{\"kind\":\"type\",\"schema\":\"shop\",\"name\":\"amount\",\"purpose\":\"Money, never negative\",\"state\":\"planned\",\"type\":\"numeric\",\"size\":\"12,2\"}",
+        "level": "names",
+        "layout": {
+          "width": 190,
+          "height": 32,
+          "header": {
+            "x": 0,
+            "y": 0,
+            "width": 190,
+            "height": 32
+          },
+          "icon": {
+            "x": 10,
+            "y": 8.5,
+            "width": 15,
+            "height": 15
+          },
+          "schema": {
+            "x": 33,
+            "y": 0,
+            "width": 29,
+            "height": 32
+          },
+          "name": {
+            "x": 64,
+            "y": 0,
+            "width": 116,
+            "height": 32
+          },
+          "rows": []
+        }
+      }
+    ],
+    "names": [
+      {
+        "word": "state",
+        "at": -1
+      },
+      {
+        "word": " Shop.STATE ",
+        "at": 0
+      },
+      {
+        "word": "auth.state",
+        "at": 1
+      },
+      {
+        "word": "kind",
+        "at": 2
+      },
+      {
+        "word": "x.kind",
+        "at": -1
+      },
+      {
+        "word": "state.x",
+        "at": -1
+      },
+      {
+        "word": "none",
+        "at": -1
+      }
+    ],
+    "renames": [
+      {
+        "word": "kind",
+        "at": 2,
+        "before": [
+          {
+            "schema": "shop",
+            "name": "state"
+          },
+          {
+            "schema": "auth",
+            "name": "state"
+          },
+          {
+            "schema": "auth",
+            "name": "kind"
+          },
+          {
+            "schema": "",
+            "name": "word"
+          }
+        ],
+        "after": [
+          {
+            "schema": "shop",
+            "name": "state"
+          },
+          {
+            "schema": "auth",
+            "name": "state"
+          },
+          {
+            "schema": "auth",
+            "name": "sort"
+          },
+          {
+            "schema": "",
+            "name": "word"
+          }
+        ],
+        "now": "sort"
+      },
+      {
+        "word": "auth.kind",
+        "at": 2,
+        "before": [
+          {
+            "schema": "shop",
+            "name": "state"
+          },
+          {
+            "schema": "auth",
+            "name": "state"
+          },
+          {
+            "schema": "auth",
+            "name": "kind"
+          },
+          {
+            "schema": "",
+            "name": "word"
+          }
+        ],
+        "after": [
+          {
+            "schema": "shop",
+            "name": "state"
+          },
+          {
+            "schema": "auth",
+            "name": "state"
+          },
+          {
+            "schema": "auth",
+            "name": "sort"
+          },
+          {
+            "schema": "",
+            "name": "word"
+          }
+        ],
+        "now": "auth.sort"
+      },
+      {
+        "word": "auth.kind",
+        "at": 2,
+        "before": [
+          {
+            "schema": "shop",
+            "name": "state"
+          },
+          {
+            "schema": "auth",
+            "name": "state"
+          },
+          {
+            "schema": "auth",
+            "name": "kind"
+          },
+          {
+            "schema": "",
+            "name": "word"
+          }
+        ],
+        "after": [
+          {
+            "schema": "shop",
+            "name": "state"
+          },
+          {
+            "schema": "auth",
+            "name": "state"
+          },
+          {
+            "schema": "",
+            "name": "sort"
+          },
+          {
+            "schema": "",
+            "name": "word"
+          }
+        ],
+        "now": "sort"
+      },
+      {
+        "word": "kind",
+        "at": 2,
+        "before": [
+          {
+            "schema": "shop",
+            "name": "state"
+          },
+          {
+            "schema": "auth",
+            "name": "state"
+          },
+          {
+            "schema": "auth",
+            "name": "kind"
+          },
+          {
+            "schema": "",
+            "name": "word"
+          }
+        ],
+        "after": [
+          {
+            "schema": "shop",
+            "name": "state"
+          },
+          {
+            "schema": "auth",
+            "name": "state"
+          },
+          {
+            "schema": "auth",
+            "name": "word"
+          },
+          {
+            "schema": "",
+            "name": "word"
+          }
+        ],
+        "now": "auth.word"
+      },
+      {
+        "word": "shop.state",
+        "at": 0,
+        "before": [
+          {
+            "schema": "shop",
+            "name": "state"
+          },
+          {
+            "schema": "auth",
+            "name": "state"
+          },
+          {
+            "schema": "auth",
+            "name": "kind"
+          },
+          {
+            "schema": "",
+            "name": "word"
+          }
+        ],
+        "after": [
+          {
+            "schema": "store",
+            "name": "state"
+          },
+          {
+            "schema": "auth",
+            "name": "state"
+          },
+          {
+            "schema": "auth",
+            "name": "kind"
+          },
+          {
+            "schema": "",
+            "name": "word"
+          }
+        ],
+        "now": "store.state"
+      },
+      {
+        "word": "text",
+        "at": 0,
+        "before": [
+          {
+            "schema": "shop",
+            "name": "state"
+          },
+          {
+            "schema": "auth",
+            "name": "state"
+          },
+          {
+            "schema": "auth",
+            "name": "kind"
+          },
+          {
+            "schema": "",
+            "name": "word"
+          }
+        ],
+        "after": [
+          {
+            "schema": "",
+            "name": "state"
+          },
+          {
+            "schema": "auth",
+            "name": "state"
+          },
+          {
+            "schema": "auth",
+            "name": "kind"
+          },
+          {
+            "schema": "",
+            "name": "word"
+          }
+        ],
+        "now": null
+      },
+      {
+        "word": "word",
+        "at": 3,
+        "before": [
+          {
+            "schema": "shop",
+            "name": "state"
+          },
+          {
+            "schema": "auth",
+            "name": "state"
+          },
+          {
+            "schema": "auth",
+            "name": "kind"
+          },
+          {
+            "schema": "",
+            "name": "word"
+          }
+        ],
+        "after": [
+          {
+            "schema": "shop",
+            "name": "state"
+          },
+          {
+            "schema": "auth",
+            "name": "state"
+          },
+          {
+            "schema": "auth",
+            "name": "kind"
+          },
+          {
+            "schema": "",
+            "name": "letters"
+          }
+        ],
+        "now": "letters"
       }
     ],
     "ends": [
       {
         "name": "to the right",
         "from": {
-          "definition": "{\"kind\":\"table\",\"name\":\"orders\",\"state\":\"planned\",\"level\":\"keys\",\"next\":5,\"columns\":[{\"id\":1,\"name\":\"id\",\"type\":\"bigint\",\"key\":true},{\"id\":2,\"name\":\"customer_id\",\"type\":\"bigint\"},{\"id\":3,\"name\":\"total\",\"type\":\"numeric\",\"size\":\"12,2\",\"default\":\"0\",\"check\":\"total >= 0\"},{\"id\":4,\"name\":\"état\",\"type\":\"order_status\",\"state\":\"planned\"}],\"indexes\":[{\"columns\":[2,3]},{\"name\":\"orders_once\",\"unique\":true,\"columns\":[4]}]}",
+          "definition": "{\"kind\":\"table\",\"name\":\"orders\",\"state\":\"planned\",\"level\":\"keys\",\"next\":5,\"columns\":[{\"id\":1,\"name\":\"id\",\"type\":\"bigint\",\"key\":true},{\"id\":2,\"name\":\"customer_id\",\"type\":\"bigint\"},{\"id\":3,\"name\":\"total\",\"type\":\"numeric\",\"size\":\"12,2\",\"default\":\"0\",\"check\":\"total >= 0\"},{\"id\":4,\"name\":\"état\",\"type\":\"order_status\",\"state\":\"planned\"}],\"indexes\":[{\"columns\":[2,3]},{\"name\":\"orders_once\",\"unique\":true,\"columns\":[4],\"condition\":\"état <> 'closed'\"}],\"rules\":[{\"check\":\"total >= 0\"},{\"name\":\"paid_once\",\"check\":\"paid = 0 or\\ntotal > 0\",\"purpose\":\"A free order\\nis never paid\"}]}",
           "level": "all",
           "x": 0,
           "y": 0,
@@ -2544,7 +3665,7 @@
       {
         "name": "to the left",
         "from": {
-          "definition": "{\"kind\":\"table\",\"name\":\"orders\",\"state\":\"planned\",\"level\":\"keys\",\"next\":5,\"columns\":[{\"id\":1,\"name\":\"id\",\"type\":\"bigint\",\"key\":true},{\"id\":2,\"name\":\"customer_id\",\"type\":\"bigint\"},{\"id\":3,\"name\":\"total\",\"type\":\"numeric\",\"size\":\"12,2\",\"default\":\"0\",\"check\":\"total >= 0\"},{\"id\":4,\"name\":\"état\",\"type\":\"order_status\",\"state\":\"planned\"}],\"indexes\":[{\"columns\":[2,3]},{\"name\":\"orders_once\",\"unique\":true,\"columns\":[4]}]}",
+          "definition": "{\"kind\":\"table\",\"name\":\"orders\",\"state\":\"planned\",\"level\":\"keys\",\"next\":5,\"columns\":[{\"id\":1,\"name\":\"id\",\"type\":\"bigint\",\"key\":true},{\"id\":2,\"name\":\"customer_id\",\"type\":\"bigint\"},{\"id\":3,\"name\":\"total\",\"type\":\"numeric\",\"size\":\"12,2\",\"default\":\"0\",\"check\":\"total >= 0\"},{\"id\":4,\"name\":\"état\",\"type\":\"order_status\",\"state\":\"planned\"}],\"indexes\":[{\"columns\":[2,3]},{\"name\":\"orders_once\",\"unique\":true,\"columns\":[4],\"condition\":\"état <> 'closed'\"}],\"rules\":[{\"check\":\"total >= 0\"},{\"name\":\"paid_once\",\"check\":\"paid = 0 or\\ntotal > 0\",\"purpose\":\"A free order\\nis never paid\"}]}",
           "level": "all",
           "x": 900.5,
           "y": 0,
@@ -2575,7 +3696,7 @@
       {
         "name": "one above the other",
         "from": {
-          "definition": "{\"kind\":\"table\",\"name\":\"orders\",\"state\":\"planned\",\"level\":\"keys\",\"next\":5,\"columns\":[{\"id\":1,\"name\":\"id\",\"type\":\"bigint\",\"key\":true},{\"id\":2,\"name\":\"customer_id\",\"type\":\"bigint\"},{\"id\":3,\"name\":\"total\",\"type\":\"numeric\",\"size\":\"12,2\",\"default\":\"0\",\"check\":\"total >= 0\"},{\"id\":4,\"name\":\"état\",\"type\":\"order_status\",\"state\":\"planned\"}],\"indexes\":[{\"columns\":[2,3]},{\"name\":\"orders_once\",\"unique\":true,\"columns\":[4]}]}",
+          "definition": "{\"kind\":\"table\",\"name\":\"orders\",\"state\":\"planned\",\"level\":\"keys\",\"next\":5,\"columns\":[{\"id\":1,\"name\":\"id\",\"type\":\"bigint\",\"key\":true},{\"id\":2,\"name\":\"customer_id\",\"type\":\"bigint\"},{\"id\":3,\"name\":\"total\",\"type\":\"numeric\",\"size\":\"12,2\",\"default\":\"0\",\"check\":\"total >= 0\"},{\"id\":4,\"name\":\"état\",\"type\":\"order_status\",\"state\":\"planned\"}],\"indexes\":[{\"columns\":[2,3]},{\"name\":\"orders_once\",\"unique\":true,\"columns\":[4],\"condition\":\"état <> 'closed'\"}],\"rules\":[{\"check\":\"total >= 0\"},{\"name\":\"paid_once\",\"check\":\"paid = 0 or\\ntotal > 0\",\"purpose\":\"A free order\\nis never paid\"}]}",
           "level": "all",
           "x": 100,
           "y": 0,
@@ -2637,7 +3758,7 @@
       {
         "name": "a folded one",
         "from": {
-          "definition": "{\"kind\":\"table\",\"name\":\"orders\",\"state\":\"planned\",\"level\":\"keys\",\"next\":5,\"columns\":[{\"id\":1,\"name\":\"id\",\"type\":\"bigint\",\"key\":true},{\"id\":2,\"name\":\"customer_id\",\"type\":\"bigint\"},{\"id\":3,\"name\":\"total\",\"type\":\"numeric\",\"size\":\"12,2\",\"default\":\"0\",\"check\":\"total >= 0\"},{\"id\":4,\"name\":\"état\",\"type\":\"order_status\",\"state\":\"planned\"}],\"indexes\":[{\"columns\":[2,3]},{\"name\":\"orders_once\",\"unique\":true,\"columns\":[4]}]}",
+          "definition": "{\"kind\":\"table\",\"name\":\"orders\",\"state\":\"planned\",\"level\":\"keys\",\"next\":5,\"columns\":[{\"id\":1,\"name\":\"id\",\"type\":\"bigint\",\"key\":true},{\"id\":2,\"name\":\"customer_id\",\"type\":\"bigint\"},{\"id\":3,\"name\":\"total\",\"type\":\"numeric\",\"size\":\"12,2\",\"default\":\"0\",\"check\":\"total >= 0\"},{\"id\":4,\"name\":\"état\",\"type\":\"order_status\",\"state\":\"planned\"}],\"indexes\":[{\"columns\":[2,3]},{\"name\":\"orders_once\",\"unique\":true,\"columns\":[4],\"condition\":\"état <> 'closed'\"}],\"rules\":[{\"check\":\"total >= 0\"},{\"name\":\"paid_once\",\"check\":\"paid = 0 or\\ntotal > 0\",\"purpose\":\"A free order\\nis never paid\"}]}",
           "level": "names",
           "x": 0,
           "y": 0,
@@ -2709,6 +3830,10 @@
         "pair": [2, 1]
       },
       {
+        "definition": "{\"kind\":\"relation\",\"pairs\":[[2,1]],\"fromEnd\":\"many\",\"toEnd\":\"one\",\"unenforced\":true,\"state\":\"planned\"}",
+        "pair": [2, 1]
+      },
+      {
         "definition": "{\"kind\":\"relation\",\"pairs\":[[2,1]],\"fromEnd\":\"one\",\"toEnd\":\"one\",\"purpose\":\"Who placed it\",\"state\":\"remove\"}",
         "pair": [2, 1]
       },
@@ -2728,7 +3853,7 @@
         "once": false
       },
       {
-        "definition": "{\"kind\":\"table\",\"name\":\"orders\",\"state\":\"planned\",\"level\":\"keys\",\"next\":5,\"columns\":[{\"id\":1,\"name\":\"id\",\"type\":\"bigint\",\"key\":true},{\"id\":2,\"name\":\"customer_id\",\"type\":\"bigint\"},{\"id\":3,\"name\":\"total\",\"type\":\"numeric\",\"size\":\"12,2\",\"default\":\"0\",\"check\":\"total >= 0\"},{\"id\":4,\"name\":\"état\",\"type\":\"order_status\",\"state\":\"planned\"}],\"indexes\":[{\"columns\":[2,3]},{\"name\":\"orders_once\",\"unique\":true,\"columns\":[4]}]}",
+        "definition": "{\"kind\":\"table\",\"name\":\"orders\",\"state\":\"planned\",\"level\":\"keys\",\"next\":5,\"columns\":[{\"id\":1,\"name\":\"id\",\"type\":\"bigint\",\"key\":true},{\"id\":2,\"name\":\"customer_id\",\"type\":\"bigint\"},{\"id\":3,\"name\":\"total\",\"type\":\"numeric\",\"size\":\"12,2\",\"default\":\"0\",\"check\":\"total >= 0\"},{\"id\":4,\"name\":\"état\",\"type\":\"order_status\",\"state\":\"planned\"}],\"indexes\":[{\"columns\":[2,3]},{\"name\":\"orders_once\",\"unique\":true,\"columns\":[4],\"condition\":\"état <> 'closed'\"}],\"rules\":[{\"check\":\"total >= 0\"},{\"name\":\"paid_once\",\"check\":\"paid = 0 or\\ntotal > 0\",\"purpose\":\"A free order\\nis never paid\"}]}",
         "columns": [1],
         "once": true
       },
@@ -2738,7 +3863,7 @@
         "once": false
       },
       {
-        "definition": "{\"kind\":\"table\",\"name\":\"orders\",\"state\":\"planned\",\"level\":\"keys\",\"next\":5,\"columns\":[{\"id\":1,\"name\":\"id\",\"type\":\"bigint\",\"key\":true},{\"id\":2,\"name\":\"customer_id\",\"type\":\"bigint\"},{\"id\":3,\"name\":\"total\",\"type\":\"numeric\",\"size\":\"12,2\",\"default\":\"0\",\"check\":\"total >= 0\"},{\"id\":4,\"name\":\"état\",\"type\":\"order_status\",\"state\":\"planned\"}],\"indexes\":[{\"columns\":[2,3]},{\"name\":\"orders_once\",\"unique\":true,\"columns\":[4]}]}",
+        "definition": "{\"kind\":\"table\",\"name\":\"orders\",\"state\":\"planned\",\"level\":\"keys\",\"next\":5,\"columns\":[{\"id\":1,\"name\":\"id\",\"type\":\"bigint\",\"key\":true},{\"id\":2,\"name\":\"customer_id\",\"type\":\"bigint\"},{\"id\":3,\"name\":\"total\",\"type\":\"numeric\",\"size\":\"12,2\",\"default\":\"0\",\"check\":\"total >= 0\"},{\"id\":4,\"name\":\"état\",\"type\":\"order_status\",\"state\":\"planned\"}],\"indexes\":[{\"columns\":[2,3]},{\"name\":\"orders_once\",\"unique\":true,\"columns\":[4],\"condition\":\"état <> 'closed'\"}],\"rules\":[{\"check\":\"total >= 0\"},{\"name\":\"paid_once\",\"check\":\"paid = 0 or\\ntotal > 0\",\"purpose\":\"A free order\\nis never paid\"}]}",
         "columns": [2],
         "once": false
       },
@@ -2748,7 +3873,7 @@
         "once": false
       },
       {
-        "definition": "{\"kind\":\"table\",\"name\":\"orders\",\"state\":\"planned\",\"level\":\"keys\",\"next\":5,\"columns\":[{\"id\":1,\"name\":\"id\",\"type\":\"bigint\",\"key\":true},{\"id\":2,\"name\":\"customer_id\",\"type\":\"bigint\"},{\"id\":3,\"name\":\"total\",\"type\":\"numeric\",\"size\":\"12,2\",\"default\":\"0\",\"check\":\"total >= 0\"},{\"id\":4,\"name\":\"état\",\"type\":\"order_status\",\"state\":\"planned\"}],\"indexes\":[{\"columns\":[2,3]},{\"name\":\"orders_once\",\"unique\":true,\"columns\":[4]}]}",
+        "definition": "{\"kind\":\"table\",\"name\":\"orders\",\"state\":\"planned\",\"level\":\"keys\",\"next\":5,\"columns\":[{\"id\":1,\"name\":\"id\",\"type\":\"bigint\",\"key\":true},{\"id\":2,\"name\":\"customer_id\",\"type\":\"bigint\"},{\"id\":3,\"name\":\"total\",\"type\":\"numeric\",\"size\":\"12,2\",\"default\":\"0\",\"check\":\"total >= 0\"},{\"id\":4,\"name\":\"état\",\"type\":\"order_status\",\"state\":\"planned\"}],\"indexes\":[{\"columns\":[2,3]},{\"name\":\"orders_once\",\"unique\":true,\"columns\":[4],\"condition\":\"état <> 'closed'\"}],\"rules\":[{\"check\":\"total >= 0\"},{\"name\":\"paid_once\",\"check\":\"paid = 0 or\\ntotal > 0\",\"purpose\":\"A free order\\nis never paid\"}]}",
         "columns": [3],
         "once": false
       },
@@ -2758,7 +3883,7 @@
         "once": true
       },
       {
-        "definition": "{\"kind\":\"table\",\"name\":\"orders\",\"state\":\"planned\",\"level\":\"keys\",\"next\":5,\"columns\":[{\"id\":1,\"name\":\"id\",\"type\":\"bigint\",\"key\":true},{\"id\":2,\"name\":\"customer_id\",\"type\":\"bigint\"},{\"id\":3,\"name\":\"total\",\"type\":\"numeric\",\"size\":\"12,2\",\"default\":\"0\",\"check\":\"total >= 0\"},{\"id\":4,\"name\":\"état\",\"type\":\"order_status\",\"state\":\"planned\"}],\"indexes\":[{\"columns\":[2,3]},{\"name\":\"orders_once\",\"unique\":true,\"columns\":[4]}]}",
+        "definition": "{\"kind\":\"table\",\"name\":\"orders\",\"state\":\"planned\",\"level\":\"keys\",\"next\":5,\"columns\":[{\"id\":1,\"name\":\"id\",\"type\":\"bigint\",\"key\":true},{\"id\":2,\"name\":\"customer_id\",\"type\":\"bigint\"},{\"id\":3,\"name\":\"total\",\"type\":\"numeric\",\"size\":\"12,2\",\"default\":\"0\",\"check\":\"total >= 0\"},{\"id\":4,\"name\":\"état\",\"type\":\"order_status\",\"state\":\"planned\"}],\"indexes\":[{\"columns\":[2,3]},{\"name\":\"orders_once\",\"unique\":true,\"columns\":[4],\"condition\":\"état <> 'closed'\"}],\"rules\":[{\"check\":\"total >= 0\"},{\"name\":\"paid_once\",\"check\":\"paid = 0 or\\ntotal > 0\",\"purpose\":\"A free order\\nis never paid\"}]}",
         "columns": [5],
         "once": false
       },
@@ -2768,7 +3893,7 @@
         "once": true
       },
       {
-        "definition": "{\"kind\":\"table\",\"name\":\"orders\",\"state\":\"planned\",\"level\":\"keys\",\"next\":5,\"columns\":[{\"id\":1,\"name\":\"id\",\"type\":\"bigint\",\"key\":true},{\"id\":2,\"name\":\"customer_id\",\"type\":\"bigint\"},{\"id\":3,\"name\":\"total\",\"type\":\"numeric\",\"size\":\"12,2\",\"default\":\"0\",\"check\":\"total >= 0\"},{\"id\":4,\"name\":\"état\",\"type\":\"order_status\",\"state\":\"planned\"}],\"indexes\":[{\"columns\":[2,3]},{\"name\":\"orders_once\",\"unique\":true,\"columns\":[4]}]}",
+        "definition": "{\"kind\":\"table\",\"name\":\"orders\",\"state\":\"planned\",\"level\":\"keys\",\"next\":5,\"columns\":[{\"id\":1,\"name\":\"id\",\"type\":\"bigint\",\"key\":true},{\"id\":2,\"name\":\"customer_id\",\"type\":\"bigint\"},{\"id\":3,\"name\":\"total\",\"type\":\"numeric\",\"size\":\"12,2\",\"default\":\"0\",\"check\":\"total >= 0\"},{\"id\":4,\"name\":\"état\",\"type\":\"order_status\",\"state\":\"planned\"}],\"indexes\":[{\"columns\":[2,3]},{\"name\":\"orders_once\",\"unique\":true,\"columns\":[4],\"condition\":\"état <> 'closed'\"}],\"rules\":[{\"check\":\"total >= 0\"},{\"name\":\"paid_once\",\"check\":\"paid = 0 or\\ntotal > 0\",\"purpose\":\"A free order\\nis never paid\"}]}",
         "columns": [1, 2],
         "once": true
       },
@@ -2778,7 +3903,7 @@
         "once": false
       },
       {
-        "definition": "{\"kind\":\"table\",\"name\":\"orders\",\"state\":\"planned\",\"level\":\"keys\",\"next\":5,\"columns\":[{\"id\":1,\"name\":\"id\",\"type\":\"bigint\",\"key\":true},{\"id\":2,\"name\":\"customer_id\",\"type\":\"bigint\"},{\"id\":3,\"name\":\"total\",\"type\":\"numeric\",\"size\":\"12,2\",\"default\":\"0\",\"check\":\"total >= 0\"},{\"id\":4,\"name\":\"état\",\"type\":\"order_status\",\"state\":\"planned\"}],\"indexes\":[{\"columns\":[2,3]},{\"name\":\"orders_once\",\"unique\":true,\"columns\":[4]}]}",
+        "definition": "{\"kind\":\"table\",\"name\":\"orders\",\"state\":\"planned\",\"level\":\"keys\",\"next\":5,\"columns\":[{\"id\":1,\"name\":\"id\",\"type\":\"bigint\",\"key\":true},{\"id\":2,\"name\":\"customer_id\",\"type\":\"bigint\"},{\"id\":3,\"name\":\"total\",\"type\":\"numeric\",\"size\":\"12,2\",\"default\":\"0\",\"check\":\"total >= 0\"},{\"id\":4,\"name\":\"état\",\"type\":\"order_status\",\"state\":\"planned\"}],\"indexes\":[{\"columns\":[2,3]},{\"name\":\"orders_once\",\"unique\":true,\"columns\":[4],\"condition\":\"état <> 'closed'\"}],\"rules\":[{\"check\":\"total >= 0\"},{\"name\":\"paid_once\",\"check\":\"paid = 0 or\\ntotal > 0\",\"purpose\":\"A free order\\nis never paid\"}]}",
         "columns": [2, 3],
         "once": false
       },
@@ -2788,7 +3913,7 @@
         "once": true
       },
       {
-        "definition": "{\"kind\":\"table\",\"name\":\"orders\",\"state\":\"planned\",\"level\":\"keys\",\"next\":5,\"columns\":[{\"id\":1,\"name\":\"id\",\"type\":\"bigint\",\"key\":true},{\"id\":2,\"name\":\"customer_id\",\"type\":\"bigint\"},{\"id\":3,\"name\":\"total\",\"type\":\"numeric\",\"size\":\"12,2\",\"default\":\"0\",\"check\":\"total >= 0\"},{\"id\":4,\"name\":\"état\",\"type\":\"order_status\",\"state\":\"planned\"}],\"indexes\":[{\"columns\":[2,3]},{\"name\":\"orders_once\",\"unique\":true,\"columns\":[4]}]}",
+        "definition": "{\"kind\":\"table\",\"name\":\"orders\",\"state\":\"planned\",\"level\":\"keys\",\"next\":5,\"columns\":[{\"id\":1,\"name\":\"id\",\"type\":\"bigint\",\"key\":true},{\"id\":2,\"name\":\"customer_id\",\"type\":\"bigint\"},{\"id\":3,\"name\":\"total\",\"type\":\"numeric\",\"size\":\"12,2\",\"default\":\"0\",\"check\":\"total >= 0\"},{\"id\":4,\"name\":\"état\",\"type\":\"order_status\",\"state\":\"planned\"}],\"indexes\":[{\"columns\":[2,3]},{\"name\":\"orders_once\",\"unique\":true,\"columns\":[4],\"condition\":\"état <> 'closed'\"}],\"rules\":[{\"check\":\"total >= 0\"},{\"name\":\"paid_once\",\"check\":\"paid = 0 or\\ntotal > 0\",\"purpose\":\"A free order\\nis never paid\"}]}",
         "columns": [3, 4],
         "once": true
       },
@@ -2798,7 +3923,7 @@
         "once": true
       },
       {
-        "definition": "{\"kind\":\"table\",\"name\":\"orders\",\"state\":\"planned\",\"level\":\"keys\",\"next\":5,\"columns\":[{\"id\":1,\"name\":\"id\",\"type\":\"bigint\",\"key\":true},{\"id\":2,\"name\":\"customer_id\",\"type\":\"bigint\"},{\"id\":3,\"name\":\"total\",\"type\":\"numeric\",\"size\":\"12,2\",\"default\":\"0\",\"check\":\"total >= 0\"},{\"id\":4,\"name\":\"état\",\"type\":\"order_status\",\"state\":\"planned\"}],\"indexes\":[{\"columns\":[2,3]},{\"name\":\"orders_once\",\"unique\":true,\"columns\":[4]}]}",
+        "definition": "{\"kind\":\"table\",\"name\":\"orders\",\"state\":\"planned\",\"level\":\"keys\",\"next\":5,\"columns\":[{\"id\":1,\"name\":\"id\",\"type\":\"bigint\",\"key\":true},{\"id\":2,\"name\":\"customer_id\",\"type\":\"bigint\"},{\"id\":3,\"name\":\"total\",\"type\":\"numeric\",\"size\":\"12,2\",\"default\":\"0\",\"check\":\"total >= 0\"},{\"id\":4,\"name\":\"état\",\"type\":\"order_status\",\"state\":\"planned\"}],\"indexes\":[{\"columns\":[2,3]},{\"name\":\"orders_once\",\"unique\":true,\"columns\":[4],\"condition\":\"état <> 'closed'\"}],\"rules\":[{\"check\":\"total >= 0\"},{\"name\":\"paid_once\",\"check\":\"paid = 0 or\\ntotal > 0\",\"purpose\":\"A free order\\nis never paid\"}]}",
         "columns": [2, 3, 4],
         "once": true
       },
@@ -2808,7 +3933,7 @@
         "once": false
       },
       {
-        "definition": "{\"kind\":\"table\",\"name\":\"orders\",\"state\":\"planned\",\"level\":\"keys\",\"next\":5,\"columns\":[{\"id\":1,\"name\":\"id\",\"type\":\"bigint\",\"key\":true},{\"id\":2,\"name\":\"customer_id\",\"type\":\"bigint\"},{\"id\":3,\"name\":\"total\",\"type\":\"numeric\",\"size\":\"12,2\",\"default\":\"0\",\"check\":\"total >= 0\"},{\"id\":4,\"name\":\"état\",\"type\":\"order_status\",\"state\":\"planned\"}],\"indexes\":[{\"columns\":[2,3]},{\"name\":\"orders_once\",\"unique\":true,\"columns\":[4]}]}",
+        "definition": "{\"kind\":\"table\",\"name\":\"orders\",\"state\":\"planned\",\"level\":\"keys\",\"next\":5,\"columns\":[{\"id\":1,\"name\":\"id\",\"type\":\"bigint\",\"key\":true},{\"id\":2,\"name\":\"customer_id\",\"type\":\"bigint\"},{\"id\":3,\"name\":\"total\",\"type\":\"numeric\",\"size\":\"12,2\",\"default\":\"0\",\"check\":\"total >= 0\"},{\"id\":4,\"name\":\"état\",\"type\":\"order_status\",\"state\":\"planned\"}],\"indexes\":[{\"columns\":[2,3]},{\"name\":\"orders_once\",\"unique\":true,\"columns\":[4],\"condition\":\"état <> 'closed'\"}],\"rules\":[{\"check\":\"total >= 0\"},{\"name\":\"paid_once\",\"check\":\"paid = 0 or\\ntotal > 0\",\"purpose\":\"A free order\\nis never paid\"}]}",
         "columns": [],
         "once": false
       }

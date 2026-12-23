@@ -2,8 +2,21 @@
 // changes none (docs/specs/database-diagram.md). They know nothing of the board: what they do to the
 // sizes, the relations and the other tables is a draft's (draft.ts), which takes what they give. A
 // column's number is given once and never again, so what holds on to it survives every one of them.
-import type { ColumnDef, EnumDef, IndexDef, TableDef } from '@applied/contracts/database';
-import { MAX_COLUMNS, MAX_INDEXES, MAX_LINE, MAX_VALUES } from '@applied/contracts/database';
+import type {
+  ColumnDef,
+  EnumDef,
+  IndexDef,
+  NamedTypeDef,
+  RuleDef,
+  TableDef,
+} from '@applied/contracts/database';
+import {
+  MAX_COLUMNS,
+  MAX_INDEXES,
+  MAX_LINE,
+  MAX_RULES,
+  MAX_VALUES,
+} from '@applied/contracts/database';
 
 /** A column as it is made: a name alone. */
 const PLAIN_COLUMN: ColumnDef = {
@@ -49,14 +62,16 @@ export function freeName(name: string, taken: Iterable<string>): string {
 }
 
 /**
- * newTable, newEnum
+ * newTable, newEnum, newNamedType
  *
- * Args:    name; taken: the names of those of its kind the page has
- * Returns: a table with its primary key, `id`, as nearly every table has; an enum without values
+ * Args:    name; taken: the names a new one may not have (a draft's tableNames, typeNames)
+ * Returns: a table with its primary key, `id`, as nearly every table has; an enum without values; a
+ *          named type made of nothing yet; each without a schema
  */
 export function newTable(name: string, taken: Iterable<string> = []): TableDef {
   return {
     kind: 'table',
+    schema: '',
     name: freeName(name, taken),
     purpose: '',
     state: 'inPlace',
@@ -64,11 +79,32 @@ export function newTable(name: string, taken: Iterable<string> = []): TableDef {
     next: 2,
     columns: [{ ...PLAIN_COLUMN, id: 1, name: 'id', type: 'bigint', key: true, increment: true }],
     indexes: [],
+    rules: [],
   };
 }
 
 export function newEnum(name: string, taken: Iterable<string> = []): EnumDef {
-  return { kind: 'enum', name: freeName(name, taken), purpose: '', state: 'inPlace', values: [] };
+  return {
+    kind: 'enum',
+    schema: '',
+    name: freeName(name, taken),
+    purpose: '',
+    state: 'inPlace',
+    values: [],
+  };
+}
+
+export function newNamedType(name: string, taken: Iterable<string> = []): NamedTypeDef {
+  return {
+    kind: 'type',
+    schema: '',
+    name: freeName(name, taken),
+    type: '',
+    size: '',
+    check: '',
+    purpose: '',
+    state: 'inPlace',
+  };
 }
 
 /**
@@ -179,6 +215,24 @@ export function setIndex(table: TableDef, at: number, index: IndexDef | null): T
   indexes.splice(at, 1, ...(index ? [index] : []));
 
   return { ...table, indexes };
+}
+
+/**
+ * setRule
+ *
+ * Args:    table; at: the place of the rule among the table's, its length for a new one; rule: what it
+ *          is, null to delete it
+ * Returns: the table with it; the same one for a rule that says nothing, or one too many
+ */
+export function setRule(table: TableDef, at: number, rule: RuleDef | null): TableDef {
+  if (rule && (rule.check.trim() === '' || at >= MAX_RULES)) {
+    return table;
+  }
+
+  const rules = [...table.rules];
+  rules.splice(at, 1, ...(rule ? [rule] : []));
+
+  return { ...table, rules };
 }
 
 /**

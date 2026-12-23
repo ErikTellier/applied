@@ -316,8 +316,8 @@ export class BoardDatabase {
       }
 
       const key = String(change.id);
-      const { tables, enums, groups } = this.model;
-      const block = tables.get(key) ?? enums.get(key) ?? groups.get(key);
+      const { tables, types, groups } = this.model;
+      const block = tables.get(key) ?? types.get(key) ?? groups.get(key);
 
       if (block && this.host.editor.fieldsOf(key) === undefined) {
         const { x, y, width, height } = block;

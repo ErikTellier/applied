@@ -310,7 +310,7 @@ fn drawn(connection: &Connection) -> [i64; 2] {
 
 // The boxes of what a page's reading gives, by name
 fn boxes(read: &Value) -> Vec<(String, [f64; 4])> {
-    ["tables", "enums"]
+    ["tables", "enums", "types"]
         .iter()
         .flat_map(|what| read[*what].as_array().expect("a list"))
         .map(|item| {
@@ -520,6 +520,153 @@ fn relates_by_several_columns_whatever_the_names() {
                 "{relation}"
             );
         }
+    });
+}
+
+#[test]
+fn keeps_schemas_rules_conditions_types_and_ties_nothing_guarantees() {
+    let board = TempBoard::new();
+
+    serve(&board, async |app| {
+        let page = database_page(&app).await;
+        let edit = |changes: Value| {
+            let arguments = json!({ "page": page, "changes": changes });
+            let app = &app;
+            async move { call(app, "edit_database", arguments).await }
+        };
+        let read = async || ok(&app, "read_database", json!({ "page": page })).await;
+        let id = json!({ "name": "id", "type": "uuid", "key": true });
+        let answer = edit(json!([
+            { "op": "add_type", "schema": "web", "name": "mail", "base": "varchar(120)", "check": "value like '%@%'", "purpose": "An address one can write to" },
+            { "op": "add_enum", "schema": "web", "name": "state", "values": ["on"] },
+            { "op": "add_enum", "schema": "back", "name": "state", "values": ["off"] },
+            { "op": "add_table", "schema": "web", "name": "visit", "purpose": "One stay", "columns": [
+                id, { "name": "mail", "type": "mail" }, { "name": "state", "type": "web.state" }, { "name": "left_at", "type": "date", "empty": true },
+              ],
+              "indexes": [{ "name": "open", "unique": true, "columns": ["mail"], "condition": "left_at is null" }],
+              "rules": [{ "name": "in_order", "check": "left_at > came_at", "purpose": "Nobody leaves first" }, { "check": "mail <> ''" }] },
+            { "op": "add_table", "schema": "back", "name": "visit", "purpose": "One stay, told", "columns": [
+                id, { "name": "visit_id", "references": "web.visit", "enforced": false }, { "name": "mail", "type": "varchar" },
+              ] },
+            { "op": "relate", "from": "back.visit.mail", "to": "web.visit.mail", "enforced": false },
+        ]))
+        .await
+        .expect("made");
+        assert_eq!(
+            answer["added"],
+            json!({ "enums": 2, "relations": 2, "tables": 2, "types": 1 })
+        );
+        // Two of one name in two schemas are no slip, nor a named type pointing at what it is made of
+        assert_eq!(answer["marks"], json!([]));
+
+        let made = read().await;
+        let kept = |value: &Value, names: &[&str]| -> Value {
+            names.iter().map(|name| value[*name].clone()).collect()
+        };
+        assert_eq!(
+            kept(
+                &made["types"][0],
+                &["schema", "name", "base", "size", "check"]
+            ),
+            json!(["web", "mail", "varchar", "120", "value like '%@%'"])
+        );
+        let visit = &made["tables"][0];
+        assert_eq!(kept(visit, &["schema", "name"]), json!(["web", "visit"]));
+        assert_eq!(visit["indexes"][0]["condition"], json!("left_at is null"));
+        assert_eq!(
+            visit["rules"],
+            json!([
+                { "name": "in_order", "check": "left_at > came_at", "purpose": "Nobody leaves first" },
+                { "check": "mail <> ''" },
+            ])
+        );
+        assert_eq!(
+            made["relations"][1],
+            json!({ "from": "back.visit.visit_id", "to": "web.visit.id", "ends": "many to one", "enforced": false })
+        );
+        assert_apart(&made);
+        let connection = board.connect();
+        let dotted: i64 = connection
+            .query_row("SELECT count(*) FROM arrow WHERE dashed = 2", [], |row| {
+                row.get(0)
+            })
+            .expect("counted");
+        assert_eq!(dotted, 2);
+
+        for (refused, why) in [
+            (
+                json!({ "op": "update_table", "table": "visit", "purpose": "?" }),
+                "say its schema",
+            ),
+            (
+                json!({ "op": "add_table", "schema": "WEB", "name": "Visit" }),
+                "already",
+            ),
+            (
+                json!({ "op": "update_table", "table": "back.visit", "schema": "web" }),
+                "already",
+            ),
+            (
+                json!({ "op": "add_enum", "schema": "web", "name": "mail" }),
+                "named type web.mail already",
+            ),
+            (
+                json!({ "op": "update_type", "type": "web.state", "base": "text" }),
+                "no named type",
+            ),
+            (
+                json!({ "op": "update_table", "table": "back.visit", "rules": [{ "name": "a" }] }),
+                "its check",
+            ),
+            (
+                json!({ "op": "update_relation", "from": "back.visit.mail", "to": "web.visit.mail", "onDelete": "cascade" }),
+                "not enforced",
+            ),
+            (
+                json!({ "op": "add_column", "table": "back.visit", "name": "b", "references": "web.visit", "enforced": false, "onDelete": "cascade" }),
+                "not enforced",
+            ),
+        ] {
+            let error = edit(json!([refused])).await.expect_err("refused");
+            assert!(error.contains(why), "{error}");
+        }
+
+        // The columns follow a type called otherwise, each as it said it
+        edit(json!([
+            { "op": "update_type", "type": "mail", "name": "address" },
+            { "op": "update_enum", "enum": "web.state", "schema": "site" },
+            { "op": "update_relation", "from": "back.visit.mail", "to": "web.visit", "enforced": true, "onDelete": "cascade" },
+        ]))
+        .await
+        .expect("renamed");
+        let now = read().await;
+        let types: Vec<&Value> = now["tables"][0]["columns"]
+            .as_array()
+            .expect("columns")
+            .iter()
+            .map(|column| &column["type"])
+            .collect();
+        assert_eq!(
+            types,
+            [
+                &json!("uuid"),
+                &json!("address"),
+                &json!("site.state"),
+                &json!("date")
+            ]
+        );
+        assert_eq!(
+            kept(&now["relations"][0], &["enforced", "onDelete"]),
+            json!([null, "cascade"])
+        );
+        undo(&app).await;
+        assert_eq!(read().await, made);
+        edit(json!([{ "op": "delete_type", "type": "mail" }]))
+            .await
+            .expect("deleted");
+        assert_eq!(read().await["types"], json!([]));
+        undo(&app).await;
+        assert_eq!(read().await["types"], made["types"]);
     });
 }
 

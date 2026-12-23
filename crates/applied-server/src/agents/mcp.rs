@@ -72,7 +72,10 @@ Databases: the tables of a system are drawn on a page of kind database, with edi
 draw_diagram: read_database first when the page exists, and change what is there. Say what each table is for in its \
 \"purpose\", and each column whose name does not tell: why it is there, which rule it keeps, in a sentence the person would \
 write. Take it from what you have read (the code, its comments, the person); when nothing says it, leave the purpose out and tell the \
-person which ones you do not know: never invent one. Mark \"state\": \"planned\" what does not exist yet, and \"remove\" what is to go.\n\
+person which ones you do not know: never invent one. Mark \"state\": \"planned\" what does not exist yet, and \"remove\" what is to go. \
+A table's \"schema\" is a field of its own, never a prefix of its name. A check, a rule and an index's condition are copied as the \
+database has them. Mark \"enforced\": false only a tie that you know has no foreign key, as between two databases, because the \
+code or the person says that one column holds the other's values: never from the names alone without telling the person that it is a guess.\n\
 Before a large change (several screens or pages redrawn, a page replaced whole, many objects deleted), call save_version with a \
 name saying what comes next, so the person can go back to the project as it was.";
 
@@ -145,7 +148,7 @@ pub const TOOLS: [Tool; 21] = [
     Tool {
         name: "read_database",
         title: "Read a database page",
-        description: "A database page as it stands: its tables with their columns, indexes, places and what each is for, its enums, its groups, its relations (\"orders.customer_id\" to \"customers.id\"; between several columns, the two tables and the \"pairs\"), and its marks, what is surely a slip. What has its usual value is left out: a table without a state is in place, a column without empty may not be empty. Read it before changing it.",
+        description: "A database page as it stands: its tables with their columns, indexes, rules, places and what each is for, its enums, its named types, its groups, its relations (\"orders.customer_id\" to \"customers.id\"; between several columns, the two tables and the \"pairs\"), and its marks, what is surely a slip. What has its usual value is left out: a table without a state is in place, a column without empty may not be empty, a relation without enforced is a foreign key. Read it before changing it.",
         writes: false,
         schema: || {
             json!({
@@ -223,7 +226,7 @@ pub const TOOLS: [Tool; 21] = [
     Tool {
         name: "edit_database",
         title: "Change a database page",
-        description: "Changes a database page, in one step the person can undo: tables, columns, enums, groups and relations, each by its name. applied sizes and places them, so give no place unless the person asks. Give a whole database in one call. Changes are made in order; a column's \"references\" may name a table added later in the call. A column may not be empty unless it says \"empty\": true. Example: [{\"op\": \"add_table\", \"name\": \"customers\", \"purpose\": \"Who buys, one row per account\", \"columns\": [{\"name\": \"id\", \"type\": \"bigint\", \"key\": true, \"increment\": true}, {\"name\": \"email\", \"type\": \"varchar(120)\", \"unique\": true, \"purpose\": \"Signs in with it\"}]}, {\"op\": \"add_table\", \"name\": \"orders\", \"columns\": [{\"name\": \"id\", \"type\": \"bigint\", \"key\": true}, {\"name\": \"customer_id\", \"references\": \"customers\", \"onDelete\": \"restrict\"}]}]. The answer gives the page's marks: put right those that are slips of yours.",
+        description: "Changes a database page, in one step the person can undo: tables, columns, enums, named types, groups and relations, each by its name (\"schema.name\" when two schemas have it). applied sizes and places them, so give no place unless the person asks. Give a whole database in one call. Changes are made in order; a column's \"references\" may name a table added later in the call. A column may not be empty unless it says \"empty\": true. Example: [{\"op\": \"add_table\", \"name\": \"customers\", \"purpose\": \"Who buys, one row per account\", \"columns\": [{\"name\": \"id\", \"type\": \"bigint\", \"key\": true, \"increment\": true}, {\"name\": \"email\", \"type\": \"varchar(120)\", \"unique\": true, \"purpose\": \"Signs in with it\"}]}, {\"op\": \"add_table\", \"name\": \"orders\", \"columns\": [{\"name\": \"id\", \"type\": \"bigint\", \"key\": true}, {\"name\": \"customer_id\", \"references\": \"customers\", \"onDelete\": \"restrict\"}]}]. The answer gives the page's marks: put right those that are slips of yours.",
         writes: true,
         schema: edit_database_schema,
     },
@@ -989,7 +992,7 @@ fn edit_database_schema() -> Value {
     let on_delete = json!({ "type": "string", "enum": ["", "restrict", "cascade", "setNull", "setDefault"], "description": "What the deletion of the row pointed at does." });
     let column = json!({
         "name": { "type": "string", "maxLength": 200 },
-        "type": { "type": "string", "description": "A SQL type, with its length or precision if it has one (\"varchar(80)\", \"numeric(12,2)\"), an enum's name, or any other word." },
+        "type": { "type": "string", "description": "A SQL type, with its length or precision if it has one (\"varchar(80)\", \"numeric(12,2)\"), an enum's or a named type's name (\"schema.name\" when two schemas have it), or any other word. update_type, delete_type: the named type changed." },
         "size": { "type": "string", "description": "Its length or precision, when not given in type." },
         "key": { "type": "boolean", "description": "Of the primary key." },
         "empty": { "type": "boolean", "description": "May be empty (null). False by default." },
@@ -997,15 +1000,16 @@ fn edit_database_schema() -> Value {
         "increment": { "type": "boolean", "description": "Counts by itself." },
         "default": { "type": "string" },
         "check": { "type": "string" },
-        "purpose": purpose,
+        "purpose": purpose.clone(),
         "state": state,
         "references": { "type": "string", "description": "The table it points at, or its column: \"customers\" (its primary key), \"customers.id\". It takes that column's type when it has none." },
         "onDelete": on_delete,
+        "enforced": { "type": "boolean", "description": "With references, or a relation's. false: the two columns are tied by meaning and no foreign key guarantees it (between two databases, or a key left out on purpose); it then has no onDelete. True by default. Never false on a guess without telling the person." },
     });
     let mut change = json!({
         "op": { "type": "string", "enum": [
             "add_table", "update_table", "delete_table", "add_column", "update_column", "delete_column",
-            "add_enum", "update_enum", "delete_enum", "add_group", "update_group", "delete_group",
+            "add_enum", "update_enum", "delete_enum", "add_type", "update_type", "delete_type", "add_group", "update_group", "delete_group",
             "relate", "update_relation", "unrelate",
         ] },
         "table": { "type": ["string", "integer"], "description": "The table changed, or whose column is: its name, or its id when two have the same." },
@@ -1020,10 +1024,23 @@ fn edit_database_schema() -> Value {
                 "name": { "type": "string" },
                 "unique": { "type": "boolean" },
                 "columns": { "type": "array", "items": { "type": "string" } },
+                "condition": { "type": "string", "maxLength": 1000, "description": "Which rows it holds, when not all, as written: \"revoked_at is null\"." },
             },
             "required": ["columns"],
             "additionalProperties": false,
         } },
+        "rules": { "type": "array", "description": "add_table, update_table: all the rules over the whole table, replacing those it has; one of a single column is that column's check.", "items": {
+            "type": "object",
+            "properties": {
+                "name": { "type": "string", "description": "Left out when it has none." },
+                "check": { "type": "string", "maxLength": 1000, "description": "What every row keeps, as written: \"ends_at > starts_at\"." },
+                "purpose": purpose.clone(),
+            },
+            "required": ["check"],
+            "additionalProperties": false,
+        } },
+        "schema": { "type": "string", "maxLength": 200, "description": "A table's, an enum's or a named type's schema; \"\" for none." },
+        "base": { "type": "string", "description": "add_type, update_type: the type a named type is made of, with its length: \"varchar(120)\". Its rule is its check." },
         "color": { "type": "string", "description": "A table's header or a group's tint: ink, grey, blue, green, amber, orange, red, violet, or a hex." },
         "group": { "type": "string", "description": "add_table, update_table: the group it is in, \"\" for none. update_group, delete_group: the group." },
         "tables": { "type": "array", "items": { "type": "string" }, "description": "add_group, update_group: the tables it holds, all of them." },

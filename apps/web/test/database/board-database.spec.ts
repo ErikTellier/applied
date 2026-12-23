@@ -13,7 +13,7 @@ const read = (tables: object[] = []) => ({
   seq: 0,
   level: 'all',
   tables,
-  enums: [],
+  types: [],
   groups: [],
   relations: [],
   marks: [],

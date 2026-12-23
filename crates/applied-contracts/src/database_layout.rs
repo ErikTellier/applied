@@ -9,7 +9,7 @@
 // to the unit, whatever font a computer draws with.
 
 use crate::arrow::{SIDE_E, SIDE_W};
-use crate::database::{Column, Enumeration, Level, State, Table};
+use crate::database::{Column, Level, State, Table, TypeDef, TypeWhat};
 
 /// The parts' heights, the least and the most width, in board units, from the approved drawing.
 pub const HEADER: u32 = 34;
@@ -33,6 +33,10 @@ const PILL: u32 = 16;
 const PILL_GAP: u32 = 4;
 const PILL_PAD: u32 = 6;
 const MAX_TYPE: u32 = 240;
+// The schema before a name: its letters' size, the most room it takes, and that after it
+const SCHEMA_SIZE: u32 = 11;
+const MAX_SCHEMA: u32 = 160;
+const SCHEMA_GAP: u32 = 2;
 
 // What a letter past the tables takes, in thousandths of the size: one of an alphabet, one of the
 // scripts written in squares
@@ -94,13 +98,13 @@ pub fn text_width(text: &str, size: u32, bold: bool) -> u32 {
 
 /// type_label
 ///
-/// Args:    column
-/// Returns: its type as its row says it, its length or precision in brackets
-pub fn type_label(column: &Column) -> String {
-    if column.size.is_empty() {
-        column.kind.clone()
+/// Args:    kind, size: a column's type, or a named type's, and its length or precision
+/// Returns: the type as its row says it, its length or precision in brackets
+pub fn type_label(kind: &str, size: &str) -> String {
+    if size.is_empty() {
+        kind.to_owned()
     } else {
-        format!("{}({})", column.kind, column.size)
+        format!("{kind}({size})")
     }
 }
 
@@ -149,7 +153,12 @@ pub fn table_size(table: &Table, level: Level, linked: &[u32]) -> TableSize {
     } else {
         0
     };
-    let header = PAD * 2 + HEADER_ICON + GAP + text_width(&table.name, 14, true) + pill;
+    let header = PAD * 2
+        + HEADER_ICON
+        + GAP
+        + schema_room(&table.schema)
+        + text_width(&table.name, 14, true)
+        + pill;
     let widest = shown
         .iter()
         .map(|column| {
@@ -160,7 +169,7 @@ pub fn table_size(table: &Table, level: Level, linked: &[u32]) -> TableSize {
                 + GAP
                 + text_width(&column.name, 13, column.key)
                 + APART
-                + text_width(&type_label(column), 12, false).min(MAX_TYPE)
+                + text_width(&type_label(&column.kind, &column.size), 12, false).min(MAX_TYPE)
                 + marks * (PILL_GAP + PILL)
         })
         .fold(header, u32::max);
@@ -179,26 +188,40 @@ pub fn table_size(table: &Table, level: Level, linked: &[u32]) -> TableSize {
     }
 }
 
-/// enum_size
+/// type_size
 ///
-/// Args:    list: an enum; level: its page's level of detail: its values are shown at "all" alone
+/// Args:    def: an enum or a named type; level: its page's level of detail: its rows are shown at "all"
+///          alone
 /// Returns: its block's width and height
-pub fn enum_size(list: &Enumeration, level: Level) -> (u32, u32) {
-    let values = if level == Level::All {
-        list.values.as_slice()
-    } else {
-        &[]
+pub fn type_size(def: &TypeDef, level: Level) -> (u32, u32) {
+    // An enum's values; a named type's own type, then the first line of the check it keeps
+    let rows: Vec<String> = match &def.what {
+        _ if level != Level::All => Vec::new(),
+        TypeWhat::Enum(values) => values.iter().map(|value| value.name.clone()).collect(),
+        TypeWhat::Named { kind, size, check } => std::iter::once(type_label(kind, size))
+            .chain((!check.is_empty()).then(|| check.split('\n').next().unwrap_or("").to_owned()))
+            .collect(),
     };
-    let header = PAD * 2 + HEADER_ICON + GAP + text_width(&list.name, 13, true);
-    let widest = values
+    let header =
+        PAD * 2 + HEADER_ICON + GAP + schema_room(&def.schema) + text_width(&def.name, 13, true);
+    let widest = rows
         .iter()
-        .map(|value| PAD * 2 + text_width(&value.name, 13, false))
+        .map(|row| PAD * 2 + text_width(row, 13, false))
         .fold(header, u32::max);
 
     (
         widest.clamp(ENUM_MIN_WIDTH, MAX_WIDTH),
-        ENUM_HEADER + values.len() as u32 * ENUM_ROW,
+        ENUM_HEADER + rows.len() as u32 * ENUM_ROW,
     )
+}
+
+// The room a schema takes before the name, in a smaller size, the space between them included
+fn schema_room(schema: &str) -> u32 {
+    if schema.is_empty() {
+        0
+    } else {
+        text_width(&format!("{schema}."), SCHEMA_SIZE, false).min(MAX_SCHEMA) + SCHEMA_GAP
+    }
 }
 
 /// Placed

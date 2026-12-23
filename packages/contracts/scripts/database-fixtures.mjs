@@ -2,17 +2,19 @@
 // definitions as they are read and written, those refused, its blocks' boxes and its relations' ends;
 // and its bricks and arrows for the chunk's, the snapshot's and the changes' own cases.
 import {
-  enumLayout,
   partAt,
   relationEnds,
   tableLayout,
   textWidth,
+  typeLayout,
 } from '../dist/board.database-layout.js';
 import {
   drawnPair,
   holdsOnce,
   linkingColumn,
+  namedAt,
   readDefinition,
+  renamedWord,
   sameType,
   writeDefinition,
 } from '../dist/board.database.js';
@@ -34,6 +36,7 @@ const column = (id, name, type, more = {}) => ({
 });
 const table = (name, columns, more = {}) => ({
   kind: 'table',
+  schema: '',
   name,
   purpose: '',
   state: 'inPlace',
@@ -41,6 +44,7 @@ const table = (name, columns, more = {}) => ({
   next: Math.max(0, ...columns.map(({ id }) => id)) + 1,
   columns,
   indexes: [],
+  rules: [],
   ...more,
 });
 
@@ -66,8 +70,16 @@ const orders = table(
     state: 'planned',
     level: 'keys',
     indexes: [
-      { name: '', unique: false, columns: [2, 3] },
-      { name: 'orders_once', unique: true, columns: [4] },
+      { name: '', unique: false, columns: [2, 3], condition: '' },
+      { name: 'orders_once', unique: true, columns: [4], condition: "état <> 'closed'" },
+    ],
+    rules: [
+      { name: '', check: 'total >= 0', purpose: '' },
+      {
+        name: 'paid_once',
+        check: 'paid = 0 or\ntotal > 0',
+        purpose: 'A free order\nis never paid',
+      },
     ],
   },
 );
@@ -80,6 +92,7 @@ const wide = table('a_table_whose_name_is_longer_than_any_other_name_that_a_pers
 const bare = table('t', []);
 const status = {
   kind: 'enum',
+  schema: '',
   name: 'order_status',
   purpose: 'Where an order stands',
   state: 'inPlace',
@@ -88,6 +101,22 @@ const status = {
     { name: 'shipped', purpose: 'It left the warehouse' },
   ],
 };
+const amount = {
+  kind: 'type',
+  schema: 'shop',
+  name: 'amount',
+  type: 'numeric',
+  size: '12,2',
+  check: 'value >= 0\nand value < 1000000000 and value is a very long rule that goes on',
+  purpose: 'Money, never negative',
+  state: 'planned',
+};
+// Names in schemas, one longer than its room
+const session = table('session', [column(1, 'id', 'uuid', { key: true })], { schema: 'auth' });
+const far = table('a_name_that_is_long_enough_to_be_the_widest_part', [], {
+  schema: 'a_schema_of_a_name_that_no_header_would_ever_show_whole',
+  state: 'planned',
+});
 const group = { kind: 'group', purpose: 'All that is sold', state: 'planned' };
 const relation = {
   kind: 'relation',
@@ -95,6 +124,7 @@ const relation = {
   fromEnd: 'many',
   toEnd: 'one',
   onDelete: 'cascade',
+  unenforced: false,
   purpose: '',
   state: 'inPlace',
 };
@@ -114,6 +144,12 @@ const definitions = [
   group,
   { kind: 'group', purpose: '', state: 'inPlace' },
   relation,
+  { ...relation, onDelete: '', unenforced: true, state: 'planned' },
+  session,
+  far,
+  { ...status, schema: 'shop' },
+  amount,
+  { ...amount, schema: '', size: '', check: '', type: '', purpose: '', state: 'inPlace' },
   { ...relation, fromEnd: 'one', onDelete: '', purpose: 'Who placed it', state: 'remove' },
   {
     ...relation,
@@ -147,6 +183,21 @@ const others = [
   '{"kind":"table","name":"a","state":"inPlace","next":1,"columns":[]}',
   '{"kind":"enum","name":"a","values":[{"name":""}]}',
   '{"kind":"enum","name":"a","values":["b"]}',
+  '{"kind":"table","name":"a","schema":"b","next":1,"columns":[]}',
+  '{"kind":"table","schema":"","name":"a","next":1,"columns":[]}',
+  '{"kind":"table","schema":2,"name":"a","next":1,"columns":[]}',
+  '{"kind":"table","schema":"a\\nb","name":"a","next":1,"columns":[]}',
+  '{"kind":"table","name":"a","next":1,"columns":[],"rules":[]}',
+  '{"kind":"table","name":"a","next":1,"columns":[],"rules":[{"name":"b"}]}',
+  '{"kind":"table","name":"a","next":1,"columns":[],"rules":[{"check":""}]}',
+  '{"kind":"table","name":"a","next":1,"columns":[],"rules":["b > 0"]}',
+  `{"kind":"table","name":"a","next":1,"columns":[],"rules":[${Array.from({ length: 101 }, () => '{"check":"b"}').join()}]}`,
+  '{"kind":"table","name":"a","next":3,"columns":[{"id":2,"name":"b"}],"indexes":[{"columns":[2],"condition":3}]}',
+  '{"kind":"type","name":""}',
+  '{"kind":"type","name":"a","values":[]}',
+  `{"kind":"type","name":"a","check":"${'b'.repeat(1001)}"}`,
+  '{"kind":"relation","pairs":[[1,2]],"fromEnd":"many","toEnd":"one","onDelete":"cascade","unenforced":true}',
+  '{"kind":"relation","pairs":[[1,2]],"fromEnd":"many","toEnd":"one","unenforced":false}',
   '{"kind":"relation","pairs":[[1,2]]}',
   '{"kind":"relation","fromEnd":"many","toEnd":"one"}',
   '{"kind":"relation","from":1,"to":2,"fromEnd":"many","toEnd":"one"}',
@@ -161,6 +212,13 @@ const others = [
   '{"kind":"relation","pairs":[[1,2]],"fromEnd":"many","toEnd":"one","onDelete":"drop"}',
 ];
 
+const NAMES = [
+  { schema: 'shop', name: 'state' },
+  { schema: 'auth', name: 'state' },
+  { schema: 'auth', name: 'kind' },
+  { schema: '', name: 'word' },
+];
+
 const layouts = [
   [customers, 'all', [1, 7]],
   [customers, 'keys', [1, 7]],
@@ -170,6 +228,8 @@ const layouts = [
   [wide, 'all', []],
   [bare, 'all', []],
   [bare, 'keys', []],
+  [session, 'all', []],
+  [far, 'names', []],
   [{ ...orders, level: null }, 'all', [2]],
   [{ ...orders, level: 'names' }, 'all', [2]],
 ].map(([definition, level, linked]) => {
@@ -242,11 +302,29 @@ export const DATABASE_CASES = [
       };
     }),
     layouts,
-    enums: ['all', 'keys', 'names'].map((level) => ({
-      definition: writeDefinition(status),
-      level,
-      layout: enumLayout(status, level),
-    })),
+    types: [status, amount, { ...amount, check: '' }].flatMap((def) =>
+      ['all', 'keys', 'names'].map((level) => ({
+        definition: writeDefinition(def),
+        level,
+        layout: typeLayout(def, level),
+      })),
+    ),
+    // Which of a page's a word names, and the word that names it once it is called otherwise
+    names: ['state', ' Shop.STATE ', 'auth.state', 'kind', 'x.kind', 'state.x', 'none'].map(
+      (word) => ({ word, at: namedAt(word, NAMES) }),
+    ),
+    renames: [
+      ['kind', 2, { schema: 'auth', name: 'sort' }],
+      ['auth.kind', 2, { schema: 'auth', name: 'sort' }],
+      ['auth.kind', 2, { schema: '', name: 'sort' }],
+      ['kind', 2, { schema: 'auth', name: 'word' }],
+      ['shop.state', 0, { schema: 'store', name: 'state' }],
+      ['text', 0, { schema: '', name: 'state' }],
+      ['word', 3, { schema: '', name: 'letters' }],
+    ].map(([word, at, to]) => {
+      const after = NAMES.map((one, i) => (i === at ? to : one));
+      return { word, at, before: NAMES, after, now: renamedWord(word, at, NAMES, after) };
+    }),
     ends,
     widths: ['', 'id', 'customer_id', 'Ünïcode', '顧客', 'Ω', '🙂'].map((text) => ({
       text,
@@ -292,4 +370,4 @@ export const DATABASE_CASES = [
 ];
 
 /** The definitions the other formats' cases carry. */
-export const [CUSTOMERS, ORDERS, , , STATUS, , GROUP, , RELATION] = definitions;
+export const [CUSTOMERS, ORDERS, , , STATUS, , GROUP, , RELATION, , , , , AMOUNT] = definitions;

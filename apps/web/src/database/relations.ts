@@ -1,5 +1,5 @@
 // A relation as the arrow it is drawn by (docs/specs/database-diagram.md): an elbow in grey, a mark at
-// each end for one or many, dashed when it is to come, each end in the middle of its column's row. The
+// each end for one or many, dashed when it is to come, dotted when nothing guarantees it, each end in the middle of its column's row. The
 // server makes the same for the agents (relation_fields, crates/applied-server/src/agents/database.rs).
 import {
   ARROW_TEXT_SIZE,
@@ -22,11 +22,13 @@ const headOf = (count: EndCount): number => (count === 'many' ? HEAD_MANY : HEAD
 /** What a relation says of its arrow, whatever its place: its marks, its dashes and its definition. */
 export function relationLook(
   def: RelationDef,
-): Pick<PageArrow, 'startHead' | 'endHead' | 'dashed'> & { definition: string } {
+): Pick<PageArrow, 'startHead' | 'endHead' | 'dashed' | 'dotted'> & { definition: string } {
   return {
     startHead: headOf(def.fromEnd),
     endHead: headOf(def.toEnd),
-    dashed: def.state === 'planned',
+    // A dotted line is a dashed one with dots (docs/specs/figma-like-pocs.md)
+    dashed: def.state === 'planned' || def.unenforced,
+    dotted: def.unenforced,
     definition: writeDefinition(def),
   };
 }

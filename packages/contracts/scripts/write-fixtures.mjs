@@ -67,6 +67,7 @@ import {
   GROUP,
   ORDERS,
   RELATION,
+  AMOUNT,
   STATUS,
 } from './database-fixtures.mjs';
 import { FACES } from './faces.mjs';
@@ -1120,6 +1121,7 @@ const bodies = [
       { op: 'create', ref: 'f', brick: { ...frame, text: 'Sales', definition: '' } },
       { op: 'create', ref: 't', brick: { ...block, parent: 'g', definition: CUSTOMERS } },
       { op: 'create', ref: 'e', brick: { ...block, shape: 11, definition: STATUS } },
+      { op: 'create', ref: 'n', brick: { ...block, shape: 11, definition: AMOUNT } },
       { op: 'update', id: 9, fields: { definition: ORDERS, width: 300 } },
       { op: 'create', kind: 'arrow', ref: 'r', arrow: { ...arrow, definition: RELATION } },
       { op: 'create', kind: 'arrow', ref: 's', arrow: { ...arrow, definition: '' } },
@@ -1130,6 +1132,7 @@ const bodies = [
   ...[
     { ...block },
     { ...block, definition: STATUS },
+    { ...block, definition: AMOUNT },
     { ...block, shape: 11, definition: CUSTOMERS },
     { ...block, definition: CUSTOMERS, text: 'customers' },
     { ...block, definition: CUSTOMERS, fill: 2 },

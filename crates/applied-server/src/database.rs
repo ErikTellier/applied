@@ -1,5 +1,5 @@
-// What a database page holds (docs/specs/database-diagram.md): its tables, its enums, its groups and
-// its relations, read whole through the two small indexes that find the definitions, whatever the
+// What a database page holds (docs/specs/database-diagram.md): its tables, its enums and
+// named types, its groups and its relations, read whole through the two small indexes that find the definitions, whatever the
 // board holds beside them; and the marks, what is surely a slip in them.
 //
 // The front reads it when a database page opens (GET /v1/pages/{id}/database), since the chunks it
@@ -11,11 +11,11 @@ use applied_contracts::arrow::ArrowFields;
 use applied_contracts::brick::{INSIDE_ORIGIN, INSIDE_PAD, INSIDE_SIDE, inside_origin};
 use applied_contracts::change::{BrickFields, MAX_BATCH, parse_changes};
 use applied_contracts::database::{
-    Column, Definition, Enumeration, Group, Level, Relation, Table, read_definition, same_type,
-    write_definition,
+    Column, Definition, Group, Level, Relation, Table, TypeDef, TypeWhat, full_name, named_at,
+    read_definition, same_type, write_definition,
 };
 use applied_contracts::database_layout::{
-    Placed, RelationEnd, TableSize, enum_size, relation_ends, table_size,
+    Placed, RelationEnd, TableSize, relation_ends, table_size, type_size,
 };
 use applied_contracts::numbers::json_number;
 use rusqlite::{Connection, OptionalExtension};
@@ -28,7 +28,7 @@ use crate::notebook::page_level;
 
 /// Block
 ///
-/// Usage:  a table, an enum or a group of a page: its brick's id and values, and what it is.
+/// Usage:  a table, an enum, a named type or a group of a page: its brick's id and values, and what it is.
 #[derive(Clone, Debug)]
 pub struct Block<T> {
     pub id: i64,
@@ -57,7 +57,7 @@ pub struct Link {
 pub struct Database {
     pub level: Level,
     pub tables: Vec<Block<Table>>,
-    pub enums: Vec<Block<Enumeration>>,
+    pub types: Vec<Block<TypeDef>>,
     pub groups: Vec<Block<Group>>,
     pub links: Vec<Link>,
 }
@@ -107,7 +107,7 @@ pub fn read_database(connection: &Connection, page: i64) -> Result<Option<Databa
 
         match read_definition(&brick.definition) {
             Some(Definition::Table(def)) => found.tables.push(Block { id, brick, def }),
-            Some(Definition::Enum(def)) => found.enums.push(Block { id, brick, def }),
+            Some(Definition::Type(def)) => found.types.push(Block { id, brick, def }),
             Some(Definition::Group(def)) => found.groups.push(Block { id, brick, def }),
             _ => {}
         }
@@ -192,8 +192,8 @@ pub fn fit_page(connection: &Connection, page: i64) -> Result<(), DbError> {
         resize(table.id, &table.brick, (size.width, size.height));
     }
 
-    for list in &database.enums {
-        resize(list.id, &list.brick, enum_size(&list.def, database.level));
+    for one in &database.types {
+        resize(one.id, &one.brick, type_size(&one.def, database.level));
     }
 
     for link in &database.links {
@@ -275,11 +275,11 @@ pub fn marks_of(database: &Database) -> Vec<Mark> {
     let mut marks = Vec::new();
 
     for table in &database.tables {
-        *names.entry(table.def.name.to_lowercase()).or_default() += 1;
+        *names.entry(called(&table.def)).or_default() += 1;
     }
 
     for table in &database.tables {
-        let name = &table.def.name;
+        let name = full_name(&table.def.schema, &table.def.name);
         let mut mark = |rule: &'static str, column: Option<u32>, text: String| {
             marks.push(Mark {
                 rule,
@@ -290,7 +290,7 @@ pub fn marks_of(database: &Database) -> Vec<Mark> {
             });
         };
 
-        if names[&name.to_lowercase()] > 1 {
+        if names[&called(&table.def)] > 1 {
             mark(
                 SAME_NAME,
                 None,
@@ -312,6 +312,13 @@ pub fn marks_of(database: &Database) -> Vec<Mark> {
         }
     }
 
+    let types: Vec<(&str, &str)> = database
+        .types
+        .iter()
+        .map(|one| (one.def.schema.as_str(), one.def.name.as_str()))
+        .collect();
+    // A named type points at what it is made of as well as at itself
+    let base = |kind: &str| base_type(kind, &database.types, &types);
     let joined = database
         .links
         .iter()
@@ -327,6 +334,7 @@ pub fn marks_of(database: &Database) -> Vec<Mark> {
             && !a.kind.is_empty()
             && !b.kind.is_empty()
             && !same_type(&a.kind, &b.kind)
+            && !same_type(&base(&a.kind), &base(&b.kind))
         {
             marks.push(Mark {
                 rule: TYPES_DIFFER,
@@ -335,13 +343,43 @@ pub fn marks_of(database: &Database) -> Vec<Mark> {
                 arrow: Some(link.id),
                 text: format!(
                     "{}.{} is {} and {}.{} is {}",
-                    from.name, a.name, a.kind, to.name, b.name, b.kind
+                    full_name(&from.schema, &from.name),
+                    a.name,
+                    a.kind,
+                    full_name(&to.schema, &to.name),
+                    b.name,
+                    b.kind
                 ),
             });
         }
     }
 
     marks
+}
+
+// A table's name as two of the same are told: its schema with it, so that two schemas may each have one
+fn called(table: &Table) -> String {
+    full_name(&table.schema, &table.name).to_lowercase()
+}
+
+// What a column's type is in the end: a named type's own, an enum by its whole name, else the word itself
+fn base_type(kind: &str, types: &[Block<TypeDef>], names: &[(&str, &str)]) -> String {
+    let mut word = kind.to_owned();
+
+    // One made of another, and so on; as many steps as there are types, as two may name each other
+    for _ in 0..types.len() {
+        let Some(at) = named_at(&word, names) else {
+            break;
+        };
+        let def = &types[at].def;
+
+        match &def.what {
+            TypeWhat::Named { kind, .. } if !kind.is_empty() => word.clone_from(kind),
+            _ => return full_name(&def.schema, &def.name),
+        }
+    }
+
+    word
 }
 
 // A table of a page and one of its columns, by their numbers
@@ -355,7 +393,7 @@ fn column_of(database: &Database, table: i64, column: u32) -> Option<(&Table, &C
 /// database_json
 ///
 /// Args:    connection: in one reading of the file; page: a page's id
-/// Returns: what the front reads when a database page opens: `{ seq, level, tables, enums, groups,
+/// Returns: what the front reads when a database page opens: `{ seq, level, tables, types, groups,
 ///          relations, marks }`, each block with its brick's id, its box on the board and its
 ///          definition as it is stored, a group with its frame's title, a relation with its arrow's id
 ///          and its two tables' bricks; `seq` the last change it was read after. None when there is no
@@ -377,7 +415,7 @@ pub fn database_json(connection: &Connection, page: i64) -> Result<Option<Value>
         "seq": seq,
         "level": database.level.name(),
         "tables": database.tables.iter().map(block_json).collect::<Vec<_>>(),
-        "enums": database.enums.iter().map(block_json).collect::<Vec<_>>(),
+        "types": database.types.iter().map(block_json).collect::<Vec<_>>(),
         "groups": database.groups.iter().map(|group| {
             let mut value = block_json(group);
             value["name"] = json!(group.brick.text);

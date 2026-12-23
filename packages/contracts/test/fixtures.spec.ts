@@ -7,8 +7,7 @@ import { allocateBricks, type Bricks, NO_STROKE_COLOR } from '../src/board.brick
 import { parseChanges } from '../src/board.change.js';
 import { chunkBricks, decodeChunk, encodeChunk } from '../src/board.chunk.js';
 import {
-  type EnumLayout,
-  enumLayout,
+  type TypeLayout,
   partAt,
   type PlacedColumn,
   relationEnds,
@@ -16,15 +15,19 @@ import {
   tableLayout,
   type TablePart,
   textWidth,
+  typeLayout,
 } from '../src/board.database-layout.js';
 import {
   type Definition,
-  type EnumDef,
+  type Named,
   type RelationDef,
+  type TypeDef,
   type Level,
   drawnPair,
   holdsOnce,
   linkingColumn,
+  namedAt,
+  renamedWord,
   readDefinition,
   sameType,
   type TableDef,
@@ -284,7 +287,9 @@ describe('the shared fixtures', () => {
         layout: TableLayout;
         parts: { x: number; y: number; shown: TablePart | null; hidden: TablePart | null }[];
       }[];
-      enums: { definition: string; level: Level; layout: EnumLayout }[];
+      names: { word: string; at: number }[];
+      renames: { word: string; at: number; before: Named[]; after: Named[]; now: string | null }[];
+      types: { definition: string; level: Level; layout: TypeLayout }[];
       ends: { name: string; from: PlacedCase; to: PlacedCase; ends: unknown }[];
       drawn: { definition: string; pair: number[] }[];
       once: { definition: string; columns: number[]; once: boolean }[];
@@ -298,9 +303,8 @@ describe('the shared fixtures', () => {
         same: boolean;
       }[];
     }
-    const [{ definitions, layouts, enums, ends, drawn, once, widths, links }] = read(
-      'database',
-    ) as [Cases];
+    const [{ definitions, layouts, types, names, renames, ends, drawn, once, widths, links }] =
+      read('database') as [Cases];
 
     for (const { text, read: recorded, valid } of definitions) {
       const got = readDefinition(text);
@@ -318,8 +322,16 @@ describe('the shared fixtures', () => {
       }
     }
 
-    for (const { definition, level, layout } of enums) {
-      expect(enumLayout(readDefinition(definition) as EnumDef, level)).toEqual(layout);
+    for (const { definition, level, layout } of types) {
+      expect(typeLayout(readDefinition(definition) as TypeDef, level)).toEqual(layout);
+    }
+
+    for (const { word, at } of names) {
+      expect(namedAt(word, renames[0]?.before ?? []), word).toBe(at);
+    }
+
+    for (const { word, at, before, after, now } of renames) {
+      expect(renamedWord(word, at, before, after), word).toBe(now);
     }
 
     for (const { name, from, to, ends: recorded } of ends) {

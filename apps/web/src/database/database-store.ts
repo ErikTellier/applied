@@ -9,7 +9,7 @@ import { readDefinition, type Level, type RelationDef } from '@applied/contracts
 import type { PageBlock, PageDatabase } from '../api/database.js';
 import type { PageArrow } from '../board/arrows.js';
 import { keyOf, type LiveBrick } from '../board/live-layer.js';
-import type { Block, DatabaseModel, EnumBlock, GroupBlock, Relation, TableBlock } from './model.js';
+import type { Block, DatabaseModel, TypeBlock, GroupBlock, Relation, TableBlock } from './model.js';
 
 /** What the store reads of the board: the live bricks, a brick's fields and saved id by its key, the
  * relations' arrows, how many times they changed, and the region a point is in. */
@@ -31,7 +31,7 @@ export interface StoreBoard {
  */
 export class DatabaseStore {
   private tables = new Map<string, TableBlock>();
-  private enums = new Map<string, EnumBlock>();
+  private types = new Map<string, TypeBlock>();
   private groups = new Map<string, GroupBlock>();
   private region = 0;
   private level: Level = 'all';
@@ -50,7 +50,7 @@ export class DatabaseStore {
     this.made ??= {
       level: this.level,
       tables: this.tables,
-      enums: this.enums,
+      types: this.types,
       groups: this.groups,
       relations: new Map([...this.relations].filter(([, { from }]) => this.tables.has(from))),
     };
@@ -73,7 +73,7 @@ export class DatabaseStore {
     this.region = region;
     this.level = level;
     this.tables = new Map();
-    this.enums = new Map();
+    this.types = new Map();
     this.groups = new Map();
     this.seen.clear();
     this.arrowsAt = -1;
@@ -115,7 +115,7 @@ export class DatabaseStore {
     const met = new Set([...this.seen.values()].map(({ key }) => key));
     let changed = false;
 
-    for (const one of [...read.tables, ...read.enums, ...read.groups]) {
+    for (const one of [...read.tables, ...read.types, ...read.groups]) {
       const def = definitionOf(one.definition);
 
       if (def && def.kind !== 'relation' && !met.has(keyOf(one.id))) {
@@ -124,7 +124,7 @@ export class DatabaseStore {
       }
     }
 
-    for (const key of [...this.tables.keys(), ...this.enums.keys(), ...this.groups.keys()]) {
+    for (const key of [...this.tables.keys(), ...this.types.keys(), ...this.groups.keys()]) {
       changed = (!met.has(key) && this.drop(key)) || changed;
     }
 
@@ -264,7 +264,7 @@ export class DatabaseStore {
     text: string,
   ): boolean {
     const { key } = block;
-    const was = this.tables.get(key) ?? this.enums.get(key) ?? this.groups.get(key);
+    const was = this.tables.get(key) ?? this.types.get(key) ?? this.groups.get(key);
 
     if (was?.def === def && sameBlock(was, block) && (!('name' in was) || was.name === text)) {
       return false;
@@ -274,8 +274,8 @@ export class DatabaseStore {
 
     if (def.kind === 'table') {
       this.tables.set(key, { ...block, def });
-    } else if (def.kind === 'enum') {
-      this.enums.set(key, { ...block, def });
+    } else if (def.kind === 'enum' || def.kind === 'type') {
+      this.types.set(key, { ...block, def });
     } else {
       this.groups.set(key, { ...block, def, name: text });
     }
@@ -284,19 +284,19 @@ export class DatabaseStore {
   }
 
   private drop(key: string): boolean {
-    if (!this.tables.has(key) && !this.enums.has(key) && !this.groups.has(key)) {
+    if (!this.tables.has(key) && !this.types.has(key) && !this.groups.has(key)) {
       return false;
     }
 
     this.renew();
-    return [this.tables, this.enums, this.groups].some((blocks) => blocks.delete(key));
+    return [this.tables, this.types, this.groups].some((blocks) => blocks.delete(key));
   }
 
   // Before a change of the blocks: those the last model has are left to it, for who kept it
   private renew(): void {
     if (this.made) {
       this.tables = new Map(this.tables);
-      this.enums = new Map(this.enums);
+      this.types = new Map(this.types);
       this.groups = new Map(this.groups);
       this.made = undefined;
     }

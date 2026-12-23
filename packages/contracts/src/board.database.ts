@@ -10,6 +10,9 @@
 // A column is named by a number that is its table's own and never given twice (`next` is the one to
 // come), so a relation, an index and an undo hold on to it through a rename or a move.
 //
+// A default, a check, a rule and an index's condition are short expressions a person reads and writes:
+// kept as written, never parsed, and nothing is generated from them.
+//
 // Loaded with a database page alone: the first script checks a definition by its kind only
 // (definitionKind, board.brick.ts).
 import { MAX_DEFINITION_LENGTH } from './board.brick.js';
@@ -24,6 +27,9 @@ export const MAX_PURPOSE = 5_000;
 export const MAX_COLUMNS = 1_000;
 export const MAX_INDEXES = 100;
 export const MAX_VALUES = 1_000;
+
+/** The most rules of a table. */
+export const MAX_RULES = 100;
 
 /** The most pairs of columns a relation joins: as many as PostgreSQL takes. */
 export const MAX_PAIRS = 32;
@@ -54,24 +60,41 @@ export interface ColumnDef {
   state: State;
 }
 
-/** An index of a table: its columns by their numbers, in its order. */
+/** An index of a table: its columns by their numbers, in its order, and the rows it holds when it does
+ * not hold all of them ("revoked_at is null"), as written. */
 export interface IndexDef {
   name: string;
   unique: boolean;
   columns: number[];
+  condition: string;
+}
+
+/** A rule over a whole table: its name, '' for one without, the condition its rows keep, as written, and
+ * what it is for. */
+export interface RuleDef {
+  name: string;
+  check: string;
+  purpose: string;
+}
+
+/** What a table, an enum and a named type are called: a name, in a schema, '' for none said. Two that
+ * differ by the schema alone are two. */
+export interface Named {
+  schema: string;
+  name: string;
 }
 
 /** A table: `next` is the number its next column takes; `level` its own level of detail, null for its
  * page's. */
-export interface TableDef {
+export interface TableDef extends Named {
   kind: 'table';
-  name: string;
   purpose: string;
   state: State;
   level: Level | null;
   next: number;
   columns: ColumnDef[];
   indexes: IndexDef[];
+  rules: RuleDef[];
 }
 
 /** An enum's value, with what it means. */
@@ -81,13 +104,26 @@ export interface EnumValueDef {
 }
 
 /** An enum: a column typed with its name takes one of its values. */
-export interface EnumDef {
+export interface EnumDef extends Named {
   kind: 'enum';
-  name: string;
   purpose: string;
   state: State;
   values: EnumValueDef[];
 }
+
+/** A named type: another type, with its length or precision, and the check its values keep. A column
+ * typed with its name is of it, as with an enum's. */
+export interface NamedTypeDef extends Named {
+  kind: 'type';
+  type: string;
+  size: string;
+  check: string;
+  purpose: string;
+  state: State;
+}
+
+/** What a column may be typed with the name of: the two are drawn by the same kind of block. */
+export type TypeDef = EnumDef | NamedTypeDef;
 
 /** A group of tables, a frame's definition: its name is the frame's title, what it holds are the
  * frame's children. */
@@ -109,18 +145,20 @@ export type ColumnPair = readonly [from: number, to: number];
 
 /** An arrow's definition: the columns it joins, one pair or more, from the table its start is on (the
  * one that points) to the one its end is on, no column twice on a side; how many rows may stand at each
- * end, and what a deletion of the row pointed at does. */
+ * end, and what a deletion of the row pointed at does. `unenforced` is a tie by meaning that no foreign
+ * key guarantees, as between two databases: a deletion then does nothing there. */
 export interface RelationDef {
   kind: 'relation';
   pairs: readonly ColumnPair[];
   fromEnd: EndCount;
   toEnd: EndCount;
   onDelete: OnDelete;
+  unenforced: boolean;
   purpose: string;
   state: State;
 }
 
-export type Definition = TableDef | EnumDef | GroupDef | RelationDef;
+export type Definition = TableDef | TypeDef | GroupDef | RelationDef;
 
 // A record as received, whose fields are anything
 interface Received {
@@ -169,7 +207,7 @@ function definitionOf(value: Received): Definition {
     case 'enum':
       return {
         kind: 'enum',
-        name: nameOf(value),
+        ...calledOf(value),
         purpose: textOf(value, 'purpose', MAX_PURPOSE, true),
         state,
         values: listOf(value, 'values', MAX_VALUES).map((one) => {
@@ -178,13 +216,24 @@ function definitionOf(value: Received): Definition {
           return { name: nameOf(record), purpose: textOf(record, 'purpose', MAX_PURPOSE, true) };
         }),
       };
+    case 'type':
+      return {
+        kind: 'type',
+        ...calledOf(value),
+        type: textOf(value, 'type', MAX_LINE, false),
+        size: textOf(value, 'size', MAX_LINE, false),
+        check: textOf(value, 'check', MAX_EXPRESSION, true),
+        purpose: textOf(value, 'purpose', MAX_PURPOSE, true),
+        state,
+      };
     case 'group':
       return { kind: 'group', purpose: textOf(value, 'purpose', MAX_PURPOSE, true), state };
     case 'relation': {
       const said = textOf(value, 'onDelete', MAX_LINE, false);
       const onDelete = ON_DELETE.find((action) => action === said);
+      const unenforced = flagOf(value, 'unenforced');
 
-      return onDelete === undefined
+      return onDelete === undefined || (unenforced && onDelete !== '')
         ? refuse()
         : {
             kind: 'relation',
@@ -192,6 +241,7 @@ function definitionOf(value: Received): Definition {
             fromEnd: endOf(value.fromEnd),
             toEnd: endOf(value.toEnd),
             onDelete,
+            unenforced,
             purpose: textOf(value, 'purpose', MAX_PURPOSE, true),
             state,
           };
@@ -239,6 +289,19 @@ function tableOf(value: Received, state: State): TableDef {
           name: textOf(index, 'name', MAX_LINE, false),
           unique: flagOf(index, 'unique'),
           columns: held,
+          condition: textOf(index, 'condition', MAX_EXPRESSION, true),
+        };
+  });
+  const rules = listOf(value, 'rules', MAX_RULES).map((one) => {
+    const rule = recordOf(one);
+    const check = textOf(rule, 'check', MAX_EXPRESSION, true);
+
+    return check === ''
+      ? refuse()
+      : {
+          name: textOf(rule, 'name', MAX_LINE, false),
+          check,
+          purpose: textOf(rule, 'purpose', MAX_PURPOSE, true),
         };
   });
   const { level = null } = value;
@@ -249,13 +312,14 @@ function tableOf(value: Received, state: State): TableDef {
 
   return {
     kind: 'table',
-    name: nameOf(value),
+    ...calledOf(value),
     purpose: textOf(value, 'purpose', MAX_PURPOSE, true),
     state,
     level,
     next,
     columns,
     indexes,
+    rules,
   };
 }
 
@@ -284,6 +348,10 @@ function nameOf(value: Received): string {
   const name = textOf(value, 'name', MAX_LINE, false);
 
   return name === '' ? refuse() : name;
+}
+
+function calledOf(value: Received): Named {
+  return { schema: textOf(value, 'schema', MAX_LINE, false), name: nameOf(value) };
 }
 
 function flagOf(value: Received, name: string): boolean {
@@ -341,6 +409,7 @@ export function writeDefinition(definition: Definition): string {
     case 'table':
       return JSON.stringify({
         kind,
+        schema: told(definition.schema),
         name: definition.name,
         purpose,
         state: standing,
@@ -367,11 +436,21 @@ export function writeDefinition(definition: Definition): string {
                 name: told(index.name),
                 unique: flag(index.unique),
                 columns: index.columns,
+                condition: told(index.condition),
+              })),
+        rules:
+          definition.rules.length === 0
+            ? undefined
+            : definition.rules.map((rule) => ({
+                name: told(rule.name),
+                check: rule.check,
+                purpose: told(rule.purpose),
               })),
       });
     case 'enum':
       return JSON.stringify({
         kind,
+        schema: told(definition.schema),
         name: definition.name,
         purpose,
         state: standing,
@@ -379,6 +458,17 @@ export function writeDefinition(definition: Definition): string {
           name: value.name,
           purpose: told(value.purpose),
         })),
+      });
+    case 'type':
+      return JSON.stringify({
+        kind,
+        schema: told(definition.schema),
+        name: definition.name,
+        purpose,
+        state: standing,
+        type: told(definition.type),
+        size: told(definition.size),
+        check: told(definition.check),
       });
     case 'group':
       return JSON.stringify({ kind, purpose, state: standing });
@@ -389,6 +479,7 @@ export function writeDefinition(definition: Definition): string {
         fromEnd: definition.fromEnd,
         toEnd: definition.toEnd,
         onDelete: told(definition.onDelete),
+        unenforced: flag(definition.unenforced),
         purpose,
         state: standing,
       });
@@ -470,6 +561,65 @@ const plainType = (type: string): string => {
  */
 export function sameType(a: string, b: string): boolean {
   return plainType(a) === plainType(b);
+}
+
+/**
+ * fullName
+ *
+ * Args:    called: a table, an enum or a named type
+ * Returns: its name, its schema before it ("auth.session"), as the columns, the marks and the agents'
+ *          tools may write it
+ */
+export function fullName({ schema, name }: Named): string {
+  return schema === '' ? name : `${schema}.${name}`;
+}
+
+const plainName = (name: string): string => name.trim().toLowerCase();
+
+/**
+ * namedAt
+ *
+ * Args:    word: a column's type, or any name a person or an agent wrote; all: those it may be of
+ * Returns: the place of the one it names, -1 for none: the first whose name with its schema it is, else
+ *          the only one of that name in whatever schema, case and spaces around aside. A name two
+ *          schemas have needs its schema
+ */
+export function namedAt(word: string, all: readonly Named[]): number {
+  const plain = plainName(word);
+  const whole = all.findIndex((one) => plainName(fullName(one)) === plain);
+
+  if (whole !== -1) {
+    return whole;
+  }
+
+  const bare = all.flatMap(({ name }, at) => (plainName(name) === plain ? [at] : []));
+
+  return bare.length === 1 ? (bare[0] ?? -1) : -1;
+}
+
+/**
+ * renamedWord
+ *
+ * Args:    word: a column's type; at: the place of the enum or the named type that changes; before,
+ *          after: the page's, each at the same place, as they were and as they become
+ * Returns: the word that names it from now on, its schema said when it was, or when it has to be; null
+ *          when the word was not its name
+ */
+export function renamedWord(
+  word: string,
+  at: number,
+  before: readonly Named[],
+  after: readonly Named[],
+): string | null {
+  const [was, now] = [before[at], after[at]];
+
+  if (!was || !now || namedAt(word, before) !== at) {
+    return null;
+  }
+
+  const whole = was.schema !== '' && plainName(word) === plainName(fullName(was));
+
+  return !whole && namedAt(now.name, after) === at ? now.name : fullName(now);
 }
 
 /**

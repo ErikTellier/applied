@@ -2,6 +2,8 @@
 
 - **Status:** Approved by the user on 2026-12-23, with look A (a coloured header) of the drawings:
   https://claude.ai/artifact/Fp1Z8qXBbBLJMgSEH4U2Yk
+- **Extended by the user's word on 2026-12-23**, after a reading of real databases of theirs: relations on several
+  columns, schemas, rules of a table, the condition of an index, named types, and links the database does not guarantee.
 - **What it adds, plainly:** a third kind of page beside Whiteboard and Variables, named **Database**. It shows
   tables, their columns and the relations between them, as dbdiagram does, but everything is made with the mouse and the
   keyboard: there is no code to write, read or copy, anywhere.
@@ -57,7 +59,14 @@ are there, and that sentence is as easy to write and to read as the name.
    Alt and the arrows, or a drag of the row, change the order.
 8. **The inspector** has the rest: what it is for, default value, length or precision, auto-increment, check, indexes of
    the table, colour, group, state.
-9. **An enum** is a small block of its values; a column typed with it shows its name in its colour.
+9. **An enum** is a small block of its values; a column typed with it shows its name in its colour. **A named type** is a
+   block like it: the type it is made of, its length, the rule its values keep, what it is for, its state. A column typed
+   with its name shows it as it does an enum's, and the type list offers it.
+   **A schema**, optional, is a field of a table, an enum and a named type, never a prefix of the name: it is shown small
+   before the name, and two that differ by the schema alone are two.
+   **The rules of a table** are named conditions over the whole table, each with what it is for, beside a column's own
+   check; **an index may have a condition**, the rows it holds. The inspector shows both. Defaults, checks, rules and
+   conditions are short expressions kept as they are written: they are never parsed, and nothing is generated from them.
 10. **A group** is a tinted area with a name that holds tables and moves them.
 
 ### Relations
@@ -66,6 +75,11 @@ are there, and that sentence is as easy to write and to read as the name.
     from a table's edge onto another table, it makes the linking column itself (`customer_id`, of the right type).
 12. **Its ends stay on their columns** when tables move or columns change place, are renamed or folded. Its two ends say
     "one" or "many"; the inspector sets them, and what a deletion does.
+    **It may join several columns**, as a foreign key on several does: an ordered list of pairs, and still one line, that
+    ends on the rows of the last pair.
+    **It may be "not enforced":** two columns tied by meaning, with no foreign key, as between two databases. It is drawn
+    dotted, and has no "what a deletion does". Both tables are on the same page; the database a table belongs to is told
+    by its group.
 13. **Hovering or selecting** a table, a column or a relation lights up what it is tied to and dims the rest.
 
 ### Reading a large one
@@ -97,7 +111,7 @@ gap or refuses it, with the reason kept. This first spec prepares it (stable ide
   pointer and opens its own fields. It uses the engine for what every brick has (place, layers, selection, undo, saving,
   zoom), and never shapes, frames or texts of the whiteboard put together. Its structure in a definition of its own, never one brick per row. A column has
   an identity that is never given again, so relations, undo and the later comparison survive a renaming.
-- **A relation is an arrow** with a definition naming its two columns; the engine places its ends on their rows.
+- **A relation is an arrow** with a definition naming its columns, two by two; the engine places its ends on their rows.
 - **The definition is not the brick's text:** text has gained formulas and rich text since. It is a field of its own,
   checked by the server, written the same way on both sides, held by shared fixtures.
 - **Take up, do not rewrite:** the definitions, sizes, drawing of the blocks, relation lanes and rules are read again
@@ -107,12 +121,12 @@ gap or refuses it, with the reason kept. This first spec prepares it (stable ide
   database page opens, and its programs and texts follow the rules of the late frames work.
 - **The example's page "Its data"** becomes a database page.
 
-| Step | What is there at its end                                                     |
-| ---- | ---------------------------------------------------------------------------- |
-| DB1  | The kind, the definitions, their storage, undo and copy, the two MCP tools   |
-| DB2  | Tables, enums and relations drawn; moved, selected, lit up; the three levels |
-| DB3  | Everything edited: in place, by keys, by drags, in the inspector             |
-| DB4  | Groups, arrange, search, states, marks; the example's page                   |
+| Step | What is there at its end                                                                                                                                   |
+| ---- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| DB1  | The kind, the definitions, their storage, undo and copy, the two MCP tools; schemas, rules, conditions, named types and links not enforced in all of these |
+| DB2  | Tables, enums, named types and relations drawn, the schema before the name, a link not enforced dotted; moved, selected, lit up; the three levels          |
+| DB3  | Everything edited: in place, by keys, by drags, in the inspector (rules, indexes' conditions, "not enforced", schemas, named types)                        |
+| DB4  | Groups, arrange, search, states, marks; the example's page                                                                                                 |
 
 DB1 goes first; then DB2 and DB3 side by side where their files allow it; then DB4.
 
@@ -126,12 +140,14 @@ DB1 goes first; then DB2 and DB3 side by side where their files allow it; then D
 6. A search finds a column by its name and by what is written about it.
 7. A project of the version 0.4.0 opens and is unchanged; the first script stays under its limit.
 8. `pnpm check:full` and `pnpm bench:merge` pass.
+9. An agent draws the user's five databases (38 tables created by their migrations) through the MCP, with nothing of
+   these kinds lost or falsified. Tried after DB4.
 
 ## Out of scope
 
 - Any code: SQL, DBML, migrations, import or export of files.
 - A connection from the app to a database: agents do the reading.
-- Views, functions, triggers, partitions, row security, schemas: built once, then removed. Taken up only if missed.
+- Views, functions, triggers, partitions, row security: built once, then removed. Taken up only if missed.
 - The same table shown on several pages.
 - Naming advice and other design hints.
 
@@ -149,3 +165,80 @@ Answered on 2026-12-23 by the approval: the recommended answers are kept.
 - Unit tests of the definitions, sizes and rules, the same fixtures read by both sides.
 - End-to-end: use case 1 by the keyboard, a relation that follows its column, undo of each edit, the levels.
 - The page looked at in the app, on the example and on a real database of the user's.
+
+## As built
+
+### DB1: the kind, the data, saving, undo, copies and the MCP
+
+- **Storage.** The migration `20270227000000_database_pages.sql` adds the page kind and its level, and one `definition`
+  column to the bricks and the arrows. A table is a brick of shape 10; an enum and a named type are of shape 11, told
+  apart by the kind of their definition; a group is a frame with a definition; a relation is an arrow with one. In a
+  chunk the definitions take room only where a flag says there are some: a chunk without tables is the same bytes as
+  before, and a page without tables fetches none of the page's code.
+- **A definition** is JSON written one way by both sides (keys in one order, usual values left out), read strictly:
+  whatever is not written that way is refused. `packages/contracts/src/board.database.ts` and
+  `crates/applied-contracts/src/database.rs` are twins, held by `fixtures/database.json`.
+- **Sizes and boxes** are `tableLayout`, `typeLayout` and `partAt` (`board.database-layout.ts`; the server has the sizes
+  alone, `table_size` and `type_size`). Widths are counted from a table of letter widths, not measured, so both sides
+  agree: a drawing clips to the box, and never sizes a block by itself.
+- **Relations.** Deleting one column of a relation on several columns deletes the whole relation, as a database drops the
+  constraint: half a key would say something false. An end is "one" by itself when its columns are held once (a unique
+  column, the whole key, a unique index). A relation needs both its tables: deleting one deletes it.
+- **Types are named, not numbered:** a column's type is a word. `namedAt` says which enum or named type it is of: the name
+  with its schema, else the bare name when a single schema has it. A bare name that two schemas have is of neither.
+  Renaming a type, or changing its schema, rewrites the columns and the named types that said it.
+- **Slips are marks, never refusals,** given by `GET /v1/pages/{id}/database`: `noKey`, `sameName` (schema and name),
+  `noType`, `typesDiffer` (a named type and what it is made of do not differ), `noPurpose`. The MCP does refuse to add a
+  second table of one full name: later names in the same call would mean either.
+- **The level of a page** is a setting of the page; the server gives the tables their new size, and undo sets the level
+  back.
+- **The linking column** made by a relation is `<table>_id` with the table's name in the singular (`customers`:
+  `customer_id`); onto a key of several columns, one for each, a column of the same name and type being taken first.
+- **The first script** had to give 1.4 KB back: Play's bar and the rulers are now fetched when first used.
+
+### For DB2 and DB3
+
+Everything of the page is in `apps/web/src/database/`, fetched in one piece (`databaseCode`, board/plot-code.ts). The
+engine holds one `BoardDatabase`, given as `engine.database`, undefined until the code is there.
+
+| Module                                       | What it gives                                                                                                                                                                              | Whose                                   |
+| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------- |
+| `@applied/contracts/database`                | `TableDef`, `ColumnDef`, `IndexDef`, `RuleDef`, `EnumDef`, `NamedTypeDef`, `GroupDef`, `RelationDef`, `readDefinition`, `writeDefinition`, `fullName`, `namedAt`, `drawnPair`, `holdsOnce` | settled, both read                      |
+| `@applied/contracts/database-layout`         | `tableLayout`, `typeLayout`, `typeRows`, `partAt`, `relationEnds`, `typeLabel`, `schemaLabel`                                                                                              | settled, both read                      |
+| `block-picture.ts`                           | `BlockLayer`: `begin()`, `show(block, origin, level, linked)`, `end()`, `layer`. **Temporary: DB2 replaces this file, and keeps this face**                                                | DB2                                     |
+| `blocks.ts`                                  | `eachBlock`: the blocks in view, live and baked                                                                                                                                            | DB2                                     |
+| `relations.ts`                               | `relationLook` (dashes, dots, heads), `relationArrow` (its ends)                                                                                                                           | DB2                                     |
+| `table-edits.ts`                             | pure edits of one definition: `newTable`, `newEnum`, `newNamedType`, `addColumn`, `changeColumn`, `moveColumn`, `deleteColumn`, `setIndex`, `setRule`, `setValues`, `freeName`             | DB3                                     |
+| `draft.ts`                                   | `DatabaseDraft`: `addTable`, `addType`, `setTable`, `setType`, `setGroup`, `place`, `remove`, `relate`, `setRelation`, `unrelate`, `settle`                                                | DB3                                     |
+| `board-database.ts`                          | `BoardDatabase`: `model`, `onChange`, `edit`, `land`, `readMarks`, `keyOf`                                                                                                                 | neither alone: agree before changing it |
+| `model.ts`, `database-store.ts`, `copies.ts` | the page's model, how it follows the board, copies                                                                                                                                         | neither needs to change them            |
+
+- **DB2** adds the pointer's part (`partAt` on the block under it) and what is lit up in files of its own
+  (`hover.ts`, for one), and is the only one to touch `board-renderer.ts`. **DB3** adds the fields, the type list and the
+  inspector's sections in files of its own (`editing/`, `ui/inspector/`), and is the only one to touch the dock, the keys
+  and the inspector. `board-engine.ts` is touched by both: a few lines each, beside the lines that name `tables`.
+- **An edit** is `engine.database.edit((draft) => { draft.setTable(key, changeColumn(table, 3, { name })) })`: whatever
+  the draft is told in one call is one step to undo. It is made before `edit()` returns when the blocks are held.
+- **Asking which part is under the pointer:** `partAt(layoutOf(def, level, linked), x, y, handles)`, the point taken from the
+  block's corner, `handles` for a table that shows them, `linked` from `linkedColumns(model.relations.values())`.
+- **Look of the relations:** planned is dashed (`dashed`), not enforced is dotted (`dashed` and `dotted`), and one that
+  is both is dotted. DB2 must make the two tell apart at a glance, at every zoom, and find how a planned one that is not
+  enforced says both.
+
+Traps met:
+
+- A block's key changes when it is saved, then baked. `BoardDatabase.keyOf` gives the one the model knows; the `draft`
+  takes the model's keys.
+- What an agent or another page makes may be baked before this page hears of it, and never be live here. The model reads
+  the page again when its description says so (`described`): wait for `onChange`, never keep a definition aside.
+- The model is whole, the bricks held are those near the view: `edit()` waits for the far ones.
+- A table that grows (a column, a level) may cover its neighbour; nothing moves it away yet (DB4's Arrange).
+- An arrow or a brick deleted and given back by an undo has another key. In the agents' journal this means that a step
+  older than an undone deletion of the same block can no longer be undone (true of every brick, before this).
+- A plain move of a table keeps the side its relations leave by; `draft.settle(key)` chooses again.
+- The selection still offers the resize and turn handles on a table, and the inspector the whiteboard's sections (Fill,
+  Text); the server refuses an angle. DB2 takes the handles away, DB3 the sections.
+- The Layers panel's rename is refused for a table, whose name is in its definition: DB3 or DB4 sends it to the draft.
+- The dock still has the shapes on a database page (DB3).
+- The Layers panel shows a table's name without its schema: `auth.session` and `admin.session` both read "session" (DB4).
+- Under a hidden pane, or a pane driven by an agent, Ctrl+V may reach no paste event: check a paste end to end.

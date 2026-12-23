@@ -3,8 +3,15 @@
 // type. TEMPORARY: step DB2 replaces this file, and it alone, with the drawing the user approved; what it
 // must keep is BlockLayer's own face, which board-database.ts holds.
 import { BRICK_COLORS } from '@applied/contracts/brick';
-import type { EnumDef, Level, TableDef } from '@applied/contracts/database';
-import { enumLayout, typeLabel, type Box } from '@applied/contracts/database-layout';
+import type { TypeDef, Level, TableDef } from '@applied/contracts/database';
+import {
+  typeLayout,
+  typeLabel,
+  type Box,
+  SCHEMA_SIZE,
+  schemaLabel,
+  typeRows,
+} from '@applied/contracts/database-layout';
 import { Container, Graphics, Text } from 'pixi.js';
 import type { SeenBlock } from './blocks.js';
 import { layoutOf } from './model.js';
@@ -19,7 +26,7 @@ const RESOLUTION = 3;
 // A block's picture, what it was made from, and the last frame that showed it
 interface Drawn {
   root: Container;
-  def: TableDef | EnumDef;
+  def: TableDef | TypeDef;
   made: string;
   seen: number;
 }
@@ -103,7 +110,7 @@ function pictureOf(
     words.position.set(at.x, at.y + (at.height - words.height) / 2);
     root.addChild(words);
   };
-  const header = (parts: { header: Box; name: Box }): void => {
+  const header = (parts: { header: Box; schema: Box | null; name: Box }): void => {
     box
       .roundRect(0, 0, width, height, 8)
       .fill(0xffffff)
@@ -111,14 +118,20 @@ function pictureOf(
       .fill(BRICK_COLORS[color] ?? BRICK_COLORS[2])
       .roundRect(0, 0, width, height, 8)
       .stroke({ width: 1, color: LINE });
+
+    if (parts.schema) {
+      write(schemaLabel(def), parts.schema, SCHEMA_SIZE, 0xffffff);
+    }
+
     write(def.name, parts.name, 14, 0xffffff, true);
   };
 
-  if (def.kind === 'enum') {
-    const layout = enumLayout(def, level);
+  if (def.kind !== 'table') {
+    const layout = typeLayout(def, level);
     header(layout);
-    layout.values.forEach((at, i) => {
-      write(def.values[i]?.name ?? '', { ...at, x: at.x + 10 }, 12, INK);
+    const rows = typeRows(def);
+    layout.rows.forEach((at, i) => {
+      write(rows[i] ?? '', { ...at, x: at.x + 10 }, 12, INK);
     });
     return root;
   }

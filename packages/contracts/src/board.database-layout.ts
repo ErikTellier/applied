@@ -8,7 +8,7 @@
 // The letters' widths are a table written here rather than a font measured: the two sides then agree
 // to the unit, whatever font a computer draws with.
 import { SIDE_E, SIDE_W } from './board.arrow.js';
-import type { ColumnDef, EnumDef, Level, TableDef } from './board.database.js';
+import type { ColumnDef, Level, Named, TableDef, TypeDef } from './board.database.js';
 
 /** The parts' heights, the least and the most width, in board units, from the approved drawing. */
 export const HEADER = 34;
@@ -33,6 +33,10 @@ const PILL = 16;
 const PILL_GAP = 4;
 const PILL_PAD = 6;
 const MAX_TYPE = 240;
+// The schema before a name: its letters' size, the most room it takes, and that after it
+export const SCHEMA_SIZE = 11;
+const MAX_SCHEMA = 160;
+const SCHEMA_GAP = 2;
 
 // The side of a handle that starts a relation, and of the button that adds a column
 const HANDLE = 12;
@@ -104,7 +108,7 @@ export interface RowLayout {
   handles: Handles;
 }
 
-/** A table's block: its size and its parts' boxes. `planned` is the pill of a planned table; `purpose`
+/** A table's block: its size and its parts' boxes. `schema` is null for a table without; `planned` is the pill of a planned table; `purpose`
  * is null but at the level "all"; `more` is the line that says how many columns are not shown
  * (`hidden`), at the level "keys"; `add` the button that adds a column, across the bottom side. */
 export interface TableLayout {
@@ -112,6 +116,7 @@ export interface TableLayout {
   height: number;
   header: Box;
   icon: Box;
+  schema: Box | null;
   name: Box;
   planned: Box | null;
   purpose: Box | null;
@@ -122,14 +127,15 @@ export interface TableLayout {
   add: Box;
 }
 
-/** An enum's block: its size, its header's parts and its values' rows. */
-export interface EnumLayout {
+/** An enum's or a named type's block: its size, its header's parts and its rows (typeRows). */
+export interface TypeLayout {
   width: number;
   height: number;
   header: Box;
   icon: Box;
+  schema: Box | null;
   name: Box;
-  values: Box[];
+  rows: Box[];
 }
 
 /**
@@ -150,13 +156,16 @@ export function textWidth(text: string, size: number, bold: boolean): number {
   return Math.ceil((total * size) / 1000);
 }
 
+/** A schema as it is shown before a name: "auth.". */
+export const schemaLabel = ({ schema }: Named): string => `${schema}.`;
+
 /**
  * typeLabel
  *
- * Args:    column
+ * Args:    column: one, or a named type
  * Returns: its type as its row says it, its length or precision in brackets
  */
-export function typeLabel(column: ColumnDef): string {
+export function typeLabel(column: Pick<ColumnDef, 'type' | 'size'>): string {
   return column.size === '' ? column.type : `${column.type}(${column.size})`;
 }
 
@@ -187,21 +196,28 @@ export function tableLayout(
       typeWidth(column) +
       marksOf(column) * (PILL_GAP + PILL),
   );
+  const room = schemaRoom(table);
   const header =
-    PAD * 2 + HEADER_ICON + GAP + textWidth(table.name, 14, true) + (pill === 0 ? 0 : GAP + pill);
+    PAD * 2 +
+    HEADER_ICON +
+    GAP +
+    room +
+    textWidth(table.name, 14, true) +
+    (pill === 0 ? 0 : GAP + pill);
   const width = Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, header, ...wanted));
   const first = HEADER + (own === 'all' ? PURPOSE : 0);
   const hidden = table.columns.length - shown.length;
   const more = own === 'keys' && hidden > 0;
   const moreAt = first + shown.length * ROW;
   const height = moreAt + (more ? MORE : 0);
-  const nameAt = PAD + HEADER_ICON + GAP;
+  const nameAt = PAD + HEADER_ICON + GAP + room;
 
   return {
     width,
     height,
     header: { x: 0, y: 0, width, height: HEADER },
     icon: iconIn(0, HEADER, HEADER_ICON),
+    schema: schemaBox(room, HEADER),
     name: {
       x: nameAt,
       y: 0,
@@ -285,36 +301,63 @@ function handlesAt(middle: number, width: number): Handles {
 }
 
 /**
- * enumLayout
+ * typeRows
  *
- * Args:    list: an enum; level: its page's level of detail: its values are shown at "all" alone
+ * Args:    def: an enum or a named type
+ * Returns: what its rows say: an enum's values; a named type's own type, then the first line of the
+ *          check it keeps
+ */
+export function typeRows(def: TypeDef): string[] {
+  return def.kind === 'enum'
+    ? def.values.map(({ name }) => name)
+    : [typeLabel(def), ...(def.check === '' ? [] : [def.check.split('\n')[0] ?? ''])];
+}
+
+/**
+ * typeLayout
+ *
+ * Args:    def: an enum or a named type; level: its page's level of detail: its rows are shown at "all"
+ *          alone
  * Returns: its block's size and its parts' boxes
  */
-export function enumLayout(list: EnumDef, level: Level): EnumLayout {
-  const values = level === 'all' ? list.values : [];
+export function typeLayout(def: TypeDef, level: Level): TypeLayout {
+  const rows = level === 'all' ? typeRows(def) : [];
+  const room = schemaRoom(def);
   const width = Math.min(
     MAX_WIDTH,
     Math.max(
       ENUM_MIN_WIDTH,
-      PAD * 2 + HEADER_ICON + GAP + textWidth(list.name, 13, true),
-      ...values.map((value) => PAD * 2 + textWidth(value.name, 13, false)),
+      PAD * 2 + HEADER_ICON + GAP + room + textWidth(def.name, 13, true),
+      ...rows.map((row) => PAD * 2 + textWidth(row, 13, false)),
     ),
   );
-  const nameAt = PAD + HEADER_ICON + GAP;
+  const nameAt = PAD + HEADER_ICON + GAP + room;
 
   return {
     width,
-    height: ENUM_HEADER + values.length * ENUM_ROW,
+    height: ENUM_HEADER + rows.length * ENUM_ROW,
     header: { x: 0, y: 0, width, height: ENUM_HEADER },
     icon: iconIn(0, ENUM_HEADER, HEADER_ICON),
+    schema: schemaBox(room, ENUM_HEADER),
     name: { x: nameAt, y: 0, width: width - nameAt - PAD, height: ENUM_HEADER },
-    values: values.map((_, at) => ({
+    rows: rows.map((_, at) => ({
       x: 0,
       y: ENUM_HEADER + at * ENUM_ROW,
       width,
       height: ENUM_ROW,
     })),
   };
+}
+
+// The room a schema takes before the name, in a smaller size, the space between them included; its box
+function schemaRoom(called: Named): number {
+  return called.schema === ''
+    ? 0
+    : Math.min(MAX_SCHEMA, textWidth(schemaLabel(called), SCHEMA_SIZE, false)) + SCHEMA_GAP;
+}
+
+function schemaBox(room: number, height: number): Box | null {
+  return room === 0 ? null : { x: PAD + HEADER_ICON + GAP, y: 0, width: room - SCHEMA_GAP, height };
 }
 
 /** What of a table is at a point: a handle that starts a relation (of a column, or of the whole table

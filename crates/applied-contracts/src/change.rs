@@ -165,7 +165,10 @@ pub fn brick_rule(brick: &BrickFields, was: Option<u8>) -> Option<&'static str> 
         _ => "",
     };
 
-    if definition_kind(&brick.definition) != kind {
+    // An enum's block may be a named type's: the two are one kind of thing to a column
+    let own = definition_kind(&brick.definition);
+
+    if own != kind && !(kind == "enum" && own == "type") {
         return Some(
             "a table, an enum and a group have a definition of their kind, no other brick",
         );
@@ -713,7 +716,11 @@ fn brick_values(value: Option<&Value>, path: &str, all: bool) -> Checked<BrickPa
             "layoutMore" => patch.layout_more = Some(layout_more_value(field, &at)?),
             "styleMore" => patch.style_more = Some(style_more_value(field, &at)?),
             "definition" => {
-                patch.definition = Some(definition_value(field, &at, &["table", "enum", "group"])?);
+                patch.definition = Some(definition_value(
+                    field,
+                    &at,
+                    &["table", "enum", "type", "group"],
+                )?);
             }
             "hidden" => patch.hidden = Some(boolean(field, &at)?),
             "name" => patch.name = Some(name_value(field, &at)?),

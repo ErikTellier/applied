@@ -9,6 +9,9 @@
 //
 // A column is named by a number that is its table's own and never given twice (`next` is the one to
 // come), so a relation, an index and an undo hold on to it through a rename or a move.
+//
+// A default, a check, a rule and an index's condition are short expressions a person reads and writes:
+// kept as written, never parsed, and nothing is generated from them.
 
 use serde_json::Value;
 
@@ -25,6 +28,9 @@ pub const MAX_PURPOSE: usize = 5_000;
 pub const MAX_COLUMNS: usize = 1_000;
 pub const MAX_INDEXES: usize = 100;
 pub const MAX_VALUES: usize = 1_000;
+
+/// The most rules of a table.
+pub const MAX_RULES: usize = 100;
 
 /// The most pairs of columns a relation joins: as many as PostgreSQL takes.
 pub const MAX_PAIRS: usize = 32;
@@ -121,20 +127,35 @@ pub struct Column {
 
 /// Index
 ///
-/// Usage:  an index of a table: its columns by their numbers, in its order.
+/// Usage:  an index of a table: its columns by their numbers, in its order, and the rows it holds when
+///         it does not hold all of them ("revoked_at is null"), as written.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Index {
     pub name: String,
     pub unique: bool,
     pub columns: Vec<u32>,
+    pub condition: String,
+}
+
+/// Rule
+///
+/// Usage:  a rule over a whole table: its name, "" for one without, the condition its rows keep, as
+///         written, and what it is for.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Rule {
+    pub name: String,
+    pub check: String,
+    pub purpose: String,
 }
 
 /// Table
 ///
-/// Usage:  a table: `next` is the number its next column takes; `level` its own level of detail, none
+/// Usage:  a table: its schema, "" for none said, and its name (two that differ by the schema alone are
+///         two); `next` is the number its next column takes; `level` its own level of detail, none
 ///         for its page's.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Table {
+    pub schema: String,
     pub name: String,
     pub purpose: String,
     pub state: State,
@@ -142,23 +163,49 @@ pub struct Table {
     pub next: u32,
     pub columns: Vec<Column>,
     pub indexes: Vec<Index>,
+    pub rules: Vec<Rule>,
 }
 
-/// EnumValue, Enumeration
+/// EnumValue
 ///
-/// Usage:  an enum and its values, each with what it means.
+/// Usage:  an enum's value, with what it means.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct EnumValue {
     pub name: String,
     pub purpose: String,
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Enumeration {
+/// TypeWhat
+///
+/// Usage:  what a type of the page is: an enum's values; or another type, with its length or precision,
+///         and the check its values keep.
+#[derive(Clone, Debug, PartialEq)]
+pub enum TypeWhat {
+    Enum(Vec<EnumValue>),
+    Named {
+        kind: String,
+        size: String,
+        check: String,
+    },
+}
+
+/// TypeDef
+///
+/// Usage:  what a column may be typed with the name of, an enum or a named type: the two are drawn by the
+///         same kind of block.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TypeDef {
+    pub schema: String,
     pub name: String,
     pub purpose: String,
     pub state: State,
-    pub values: Vec<EnumValue>,
+    pub what: TypeWhat,
+}
+
+impl TypeDef {
+    pub fn is_enum(&self) -> bool {
+        matches!(self.what, TypeWhat::Enum(_))
+    }
 }
 
 /// Group
@@ -179,13 +226,15 @@ pub const ON_DELETE: [&str; 5] = ["", "restrict", "cascade", "setNull", "setDefa
 /// Usage:  an arrow's definition: the columns it joins, one pair or more, each the number of a column of
 ///         the table its start is on (the one that points) then of one of the table its end is on, no
 ///         column twice on a side; whether many rows may stand at each end, and what a deletion of the
-///         row pointed at does.
+///         row pointed at does. `unenforced` is a tie by meaning that no foreign key guarantees, as between
+///         two databases: a deletion then does nothing there.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Relation {
     pub pairs: Vec<(u32, u32)>,
     pub from_many: bool,
     pub to_many: bool,
     pub on_delete: String,
+    pub unenforced: bool,
     pub purpose: String,
     pub state: State,
 }
@@ -204,7 +253,7 @@ impl Relation {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Definition {
     Table(Table),
-    Enum(Enumeration),
+    Type(TypeDef),
     Group(Group),
     Relation(Relation),
 }
@@ -212,7 +261,7 @@ pub enum Definition {
 /// definition_kind
 ///
 /// Args:    text: a definition, "" for none
-/// Returns: its kind ("table", "enum", "group" or "relation"), "" for none, read from its first
+/// Returns: its kind ("table", "enum", "type", "group" or "relation"), "" for none, read from its first
 ///          characters as the front's first script reads it (board.brick.ts, definitionKind)
 pub fn definition_kind(text: &str) -> &str {
     let Some(rest) = text.strip_prefix("{\"kind\":\"") else {
@@ -253,33 +302,50 @@ pub fn read_definition(text: &str) -> Option<Definition> {
 
     Some(match value.get("kind")?.as_str()? {
         "table" => Definition::Table(read_table(&value)?),
-        "enum" => Definition::Enum(Enumeration {
+        kind @ ("enum" | "type") => Definition::Type(TypeDef {
+            schema: text_of(&value, "schema", MAX_LINE, false)?,
             name: name_of(&value)?,
             purpose: purpose()?,
             state,
-            values: list_of(&value, "values", MAX_VALUES)?
-                .iter()
-                .map(|value| {
-                    Some(EnumValue {
-                        name: name_of(value)?,
-                        purpose: text_of(value, "purpose", MAX_PURPOSE, true)?,
-                    })
-                })
-                .collect::<Option<_>>()?,
+            what: if kind == "enum" {
+                TypeWhat::Enum(
+                    list_of(&value, "values", MAX_VALUES)?
+                        .iter()
+                        .map(|value| {
+                            Some(EnumValue {
+                                name: name_of(value)?,
+                                purpose: text_of(value, "purpose", MAX_PURPOSE, true)?,
+                            })
+                        })
+                        .collect::<Option<_>>()?,
+                )
+            } else {
+                TypeWhat::Named {
+                    kind: text_of(&value, "type", MAX_LINE, false)?,
+                    size: text_of(&value, "size", MAX_LINE, false)?,
+                    check: text_of(&value, "check", MAX_EXPRESSION, true)?,
+                }
+            },
         }),
         "group" => Definition::Group(Group {
             purpose: purpose()?,
             state,
         }),
-        "relation" => Definition::Relation(Relation {
-            pairs: pairs_of(&value)?,
-            from_many: many_of(&value, "fromEnd")?,
-            to_many: many_of(&value, "toEnd")?,
-            on_delete: text_of(&value, "onDelete", MAX_LINE, false)
-                .filter(|action| ON_DELETE.contains(&action.as_str()))?,
-            purpose: purpose()?,
-            state,
-        }),
+        "relation" => {
+            let unenforced = flag_of(&value, "unenforced")?;
+
+            Definition::Relation(Relation {
+                pairs: pairs_of(&value)?,
+                from_many: many_of(&value, "fromEnd")?,
+                to_many: many_of(&value, "toEnd")?,
+                on_delete: text_of(&value, "onDelete", MAX_LINE, false)
+                    .filter(|action| ON_DELETE.contains(&action.as_str()))
+                    .filter(|action| !unenforced || action.is_empty())?,
+                unenforced,
+                purpose: purpose()?,
+                state,
+            })
+        }
         _ => return None,
     })
 }
@@ -324,11 +390,24 @@ fn read_table(value: &Value) -> Option<Table> {
                 name: text_of(index, "name", MAX_LINE, false)?,
                 unique: flag_of(index, "unique")?,
                 columns,
+                condition: text_of(index, "condition", MAX_EXPRESSION, true)?,
+            })
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let rules = list_of(value, "rules", MAX_RULES)?
+        .iter()
+        .map(|rule| {
+            Some(Rule {
+                name: text_of(rule, "name", MAX_LINE, false)?,
+                check: text_of(rule, "check", MAX_EXPRESSION, true)
+                    .filter(|check| !check.is_empty())?,
+                purpose: text_of(rule, "purpose", MAX_PURPOSE, true)?,
             })
         })
         .collect::<Option<Vec<_>>>()?;
 
     Some(Table {
+        schema: text_of(value, "schema", MAX_LINE, false)?,
         name: name_of(value)?,
         purpose: text_of(value, "purpose", MAX_PURPOSE, true)?,
         state: state_of(value)?,
@@ -339,6 +418,7 @@ fn read_table(value: &Value) -> Option<Table> {
         next,
         columns,
         indexes,
+        rules,
     })
 }
 
@@ -421,17 +501,27 @@ fn list_of<'a>(value: &'a Value, name: &str, most: usize) -> Option<&'a [Value]>
 pub fn write_definition(definition: &Definition) -> String {
     match definition {
         Definition::Table(table) => write_table(table),
-        Definition::Enum(list) => {
-            let mut out = Record::new("enum");
-            out.text("name", &list.name);
-            out.told("purpose", &list.purpose);
-            out.state(list.state);
-            out.list("values", list.values.iter(), |value| {
-                let mut out = Record::default();
-                out.text("name", &value.name);
-                out.told("purpose", &value.purpose);
-                out.end()
-            });
+        Definition::Type(def) => {
+            let mut out = Record::new(if def.is_enum() { "enum" } else { "type" });
+            out.told("schema", &def.schema);
+            out.text("name", &def.name);
+            out.told("purpose", &def.purpose);
+            out.state(def.state);
+
+            match &def.what {
+                TypeWhat::Enum(values) => out.list("values", values.iter(), |value| {
+                    let mut out = Record::default();
+                    out.text("name", &value.name);
+                    out.told("purpose", &value.purpose);
+                    out.end()
+                }),
+                TypeWhat::Named { kind, size, check } => {
+                    out.told("type", kind);
+                    out.told("size", size);
+                    out.told("check", check);
+                }
+            }
+
             out.end()
         }
         Definition::Group(group) => {
@@ -449,6 +539,7 @@ pub fn write_definition(definition: &Definition) -> String {
             out.text("fromEnd", end(relation.from_many));
             out.text("toEnd", end(relation.to_many));
             out.told("onDelete", &relation.on_delete);
+            out.flag("unenforced", relation.unenforced);
             out.told("purpose", &relation.purpose);
             out.state(relation.state);
             out.end()
@@ -462,6 +553,7 @@ pub fn write_definition(definition: &Definition) -> String {
 /// Returns: its definition's text
 pub fn write_table(table: &Table) -> String {
     let mut out = Record::new("table");
+    out.told("schema", &table.schema);
     out.text("name", &table.name);
     out.told("purpose", &table.purpose);
     out.state(table.state);
@@ -490,6 +582,17 @@ pub fn write_table(table: &Table) -> String {
             out.told("name", &index.name);
             out.flag("unique", index.unique);
             out.list("columns", index.columns.iter(), u32::to_string);
+            out.told("condition", &index.condition);
+            out.end()
+        });
+    }
+
+    if !table.rules.is_empty() {
+        out.list("rules", table.rules.iter(), |rule| {
+            let mut out = Record::default();
+            out.told("name", &rule.name);
+            out.text("check", &rule.check);
+            out.told("purpose", &rule.purpose);
             out.end()
         });
     }
@@ -575,6 +678,74 @@ fn plain_type(kind: &str) -> String {
         "timestamp with time zone" => "timestamptz".into(),
         _ => kind,
     }
+}
+
+/// full_name
+///
+/// Args:    schema, name: a table's, an enum's or a named type's
+/// Returns: its name, its schema before it ("auth.session"), as the columns, the marks and the agents'
+///          tools may write it
+pub fn full_name(schema: &str, name: &str) -> String {
+    if schema.is_empty() {
+        name.to_owned()
+    } else {
+        format!("{schema}.{name}")
+    }
+}
+
+fn plain_name(name: &str) -> String {
+    name.trim().to_lowercase()
+}
+
+/// named_at
+///
+/// Args:    word: a column's type, or any name a person or an agent wrote; all: the schema and the name
+///          of those it may be of
+/// Returns: the place of the one it names: the first whose name with its schema it is, else the only one
+///          of that name in whatever schema, case and spaces around aside. A name two schemas have needs
+///          its schema
+pub fn named_at(word: &str, all: &[(&str, &str)]) -> Option<usize> {
+    let word = plain_name(word);
+
+    all.iter()
+        .position(|(schema, name)| plain_name(&full_name(schema, name)) == word)
+        .or_else(|| {
+            let mut bare = all
+                .iter()
+                .enumerate()
+                .filter(|(_, (_, name))| plain_name(name) == word)
+                .map(|(at, _)| at);
+            let first = bare.next();
+            first.filter(|_| bare.next().is_none())
+        })
+}
+
+/// renamed_word
+///
+/// Args:    word: a column's type; at: the place of the enum or the named type that changes; before,
+///          after: the page's, each at the same place, as they were and as they become
+/// Returns: the word that names it from now on, its schema said when it was, or when it has to be; none
+///          when the word was not its name
+pub fn renamed_word(
+    word: &str,
+    at: usize,
+    before: &[(&str, &str)],
+    after: &[(&str, &str)],
+) -> Option<String> {
+    let ((was_schema, was), (schema, name)) = (before.get(at)?, after.get(at)?);
+
+    if named_at(word, before) != Some(at) {
+        return None;
+    }
+
+    let whole =
+        !was_schema.is_empty() && plain_name(word) == plain_name(&full_name(was_schema, was));
+
+    Some(if !whole && named_at(name, after) == Some(at) {
+        (*name).to_owned()
+    } else {
+        full_name(schema, name)
+    })
 }
 
 /// holds_once

@@ -3,7 +3,7 @@
 // are found (board/plot-blocks.ts). A chunk without any is passed over at the cost of one test; what a
 // chunk holds is read once and kept with it.
 import { CHUNK_SIZE } from '@applied/contracts/chunk';
-import type { EnumDef, TableDef } from '@applied/contracts/database';
+import type { TypeDef, TableDef } from '@applied/contracts/database';
 import { COLOR_OFFSET, INSTANCE_BYTES } from '../board/gpu-layout.js';
 import { keyOf, type BakedChunk, type LiveLayer } from '../board/live-layer.js';
 import type { Rect } from '../board/rect.js';
@@ -22,13 +22,13 @@ export interface SeenBlock {
   color: number;
   rank: number;
   clip: number;
-  def: TableDef | EnumDef;
+  def: TableDef | TypeDef;
 }
 
 // The blocks of a chunk, by their places in it
 interface Found {
   brick: number;
-  def: TableDef | EnumDef;
+  def: TableDef | TypeDef;
 }
 
 const FOUND = new WeakMap<object, readonly Found[]>();
@@ -44,7 +44,7 @@ function blocksIn({ parents }: BakedChunk): readonly Found[] {
   if (!found) {
     found = parents.definition.flatMap((text, at) => {
       const def = text === '' ? null : definitionOf(text);
-      return def?.kind === 'table' || def?.kind === 'enum'
+      return def?.kind === 'table' || def?.kind === 'enum' || def?.kind === 'type'
         ? [{ brick: parents.index[at] ?? 0, def }]
         : [];
     });
@@ -114,7 +114,7 @@ export function eachBlock(
   for (const { key, fields, clip } of live.drawn) {
     const def = fields?.definition ? definitionOf(fields.definition) : null;
 
-    if (fields && (def?.kind === 'table' || def?.kind === 'enum')) {
+    if (fields && (def?.kind === 'table' || def?.kind === 'enum' || def?.kind === 'type')) {
       const { x, y, width, height, color, order } = fields;
       seen({ key, x, y, width, height, color, rank: order, clip, def });
     }

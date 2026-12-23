@@ -3,7 +3,7 @@
 // in view alone, and the marks, what is surely a slip in it, that the server alone works out.
 import type { Level } from '@applied/contracts/database';
 
-/** A table, an enum or a group as the server tells it: its brick's id, its box on the board, its colour,
+/** A table, an enum, a named type or a group as the server tells it: its brick's id, its box on the board, its colour,
  * the frame it is in, whether it is locked, its definition as it is stored, and a group's name. */
 export interface PageBlock {
   id: number;
@@ -39,7 +39,7 @@ export interface PageDatabase {
   seq: number;
   level: Level;
   tables: PageBlock[];
-  enums: PageBlock[];
+  types: PageBlock[];
   groups: PageBlock[];
   relations: { id: number; from: number; to: number; definition: string }[];
   marks: PageMark[];

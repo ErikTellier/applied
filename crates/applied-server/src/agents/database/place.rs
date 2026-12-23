@@ -8,6 +8,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use applied_contracts::database::named_at;
 use applied_contracts::graph::{GraphLink, arrange_graph};
 use applied_contracts::layout::{
     DEFAULT_LAYOUT, DIRECTION_RIGHT, LAYOUT_LAYERS, Layout, LayoutBox,
@@ -28,11 +29,11 @@ const WIDE: f64 = 1.7;
 // The smallest frame, for a group of no table yet
 const EMPTY: (f64, f64) = (320.0, 200.0);
 
-// A block's place in the model: a table or an enum
+// A block's place in the model: a table, or an enum or a named type
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum At {
     Table(usize),
-    Enum(usize),
+    Type(usize),
 }
 
 // Boxes put together, each where it is from the corner of all
@@ -115,9 +116,9 @@ pub(super) fn place(model: &mut Model, region: &Region) -> Vec<String> {
     loose.retain(|at| !model.tables[*at].placed);
     let mut fresh: Vec<At> = loose.into_iter().map(At::Table).collect();
     fresh.extend(
-        (0..model.enums.len())
-            .filter(|at| !model.enums[*at].deleted && !model.enums[*at].placed)
-            .map(At::Enum),
+        (0..model.types.len())
+            .filter(|at| !model.types[*at].deleted && !model.types[*at].placed)
+            .map(At::Type),
     );
 
     if !fresh.is_empty() {
@@ -197,8 +198,10 @@ fn arranged(model: &Model, blocks: &[At]) -> Set {
         })
         .collect();
 
-    for (list, item) in model.enums.iter().enumerate() {
-        let Some(to) = index.get(&At::Enum(list)) else {
+    let names = model.type_names();
+
+    for one in 0..model.types.len() {
+        let Some(to) = index.get(&At::Type(one)) else {
             continue;
         };
 
@@ -208,8 +211,8 @@ fn arranged(model: &Model, blocks: &[At]) -> Set {
                 .def
                 .columns
                 .iter()
-                .any(|column| super::same(&column.kind, &item.def.name)),
-            At::Enum(_) => false,
+                .any(|column| named_at(&column.kind, &names) == Some(one)),
+            At::Type(_) => false,
         }) {
             links.push((from, *to));
         }
@@ -400,7 +403,7 @@ fn others(model: &Model, group: usize, members: &[usize]) -> Vec<LayoutBox> {
         .into_iter()
         .filter(|at| match at {
             At::Table(table) => model.tables[*table].placed && !members.contains(table),
-            At::Enum(list) => model.enums[*list].placed,
+            At::Type(list) => model.types[*list].placed,
         })
         .map(|at| box_of(model, at))
         .collect();
@@ -420,9 +423,9 @@ fn blocks(model: &Model) -> Vec<At> {
     let tables = (0..model.tables.len())
         .filter(|at| !model.tables[*at].deleted)
         .map(At::Table);
-    let enums = (0..model.enums.len())
-        .filter(|at| !model.enums[*at].deleted)
-        .map(At::Enum);
+    let enums = (0..model.types.len())
+        .filter(|at| !model.types[*at].deleted)
+        .map(At::Type);
 
     tables.chain(enums).collect()
 }
@@ -430,7 +433,7 @@ fn blocks(model: &Model) -> Vec<At> {
 fn box_of(model: &Model, at: At) -> LayoutBox {
     let brick = match at {
         At::Table(at) => &model.tables[at].brick,
-        At::Enum(at) => &model.enums[at].brick,
+        At::Type(at) => &model.types[at].brick,
     };
 
     LayoutBox {
@@ -459,8 +462,8 @@ fn put(model: &mut Model, set: &Set, x: f64, y: f64) {
                 let item = &mut model.tables[*at];
                 (&mut item.brick, &mut item.placed)
             }
-            At::Enum(at) => {
-                let item = &mut model.enums[*at];
+            At::Type(at) => {
+                let item = &mut model.types[*at];
                 (&mut item.brick, &mut item.placed)
             }
         };

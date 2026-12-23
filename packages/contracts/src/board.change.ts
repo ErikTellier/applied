@@ -254,9 +254,11 @@ export function brickRule(
 
   if (definition !== undefined || (block && was === undefined)) {
     const kind = definitionKind(definition ?? '');
-    const own = brick.shape === SHAPE_TABLE ? 'table' : 'enum';
+    const own = brick.shape === SHAPE_TABLE ? ['table'] : ['enum', 'type'];
 
-    if (block ? kind !== own : kind !== '' && (kind !== 'group' || brick.shape !== SHAPE_FRAME)) {
+    if (
+      block ? !own.includes(kind) : kind !== '' && (kind !== 'group' || brick.shape !== SHAPE_FRAME)
+    ) {
       return 'a table, an enum and a group have a definition of their kind, no other brick';
     }
   }
@@ -687,7 +689,7 @@ const FIELDS: { [K in keyof BrickFields]-?: (value: unknown, path: string) => Br
 
     return value;
   },
-  definition: (value, path) => definitionOf(value, path, ['table', 'enum', 'group']),
+  definition: (value, path) => definitionOf(value, path, ['table', 'enum', 'type', 'group']),
 };
 
 // A definition of one of the kinds given, '' for none. Its kind and length alone: what it holds is

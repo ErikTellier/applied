@@ -2,8 +2,8 @@
 // its enums, its groups and its relations, each known by the key of its brick or its arrow. Read from
 // the server once (a page's chunks are those in view alone), then from what changes on the board
 // (database-store.ts); what draws, points at and edits the tables reads this and nothing else.
-import type { EnumDef, GroupDef, Level, RelationDef, TableDef } from '@applied/contracts/database';
-import { enumLayout, tableLayout, type TableLayout } from '@applied/contracts/database-layout';
+import type { TypeDef, GroupDef, Level, RelationDef, TableDef } from '@applied/contracts/database';
+import { typeLayout, tableLayout, type TableLayout } from '@applied/contracts/database-layout';
 
 /**
  * Block
@@ -25,7 +25,7 @@ export interface Block<D> {
 }
 
 export type TableBlock = Block<TableDef>;
-export type EnumBlock = Block<EnumDef>;
+export type TypeBlock = Block<TypeDef>;
 
 /** A group: a frame, whose title is the group's name. */
 export interface GroupBlock extends Block<GroupDef> {
@@ -50,7 +50,8 @@ export interface Relation {
 export interface DatabaseModel {
   readonly level: Level;
   readonly tables: ReadonlyMap<string, TableBlock>;
-  readonly enums: ReadonlyMap<string, EnumBlock>;
+  /** The enums and the named types (`def.kind` tells them apart). */
+  readonly types: ReadonlyMap<string, TypeBlock>;
   readonly groups: ReadonlyMap<string, GroupBlock>;
   readonly relations: ReadonlyMap<string, Relation>;
 }
@@ -101,12 +102,12 @@ export function layoutOf(
 }
 
 export function sizeOf(
-  def: TableDef | EnumDef,
+  def: TableDef | TypeDef,
   level: Level,
   linked?: ReadonlySet<number>,
 ): { width: number; height: number } {
   const { width, height } =
-    def.kind === 'table' ? layoutOf(def, level, linked) : enumLayout(def, level);
+    def.kind === 'table' ? layoutOf(def, level, linked) : typeLayout(def, level);
 
   return { width, height };
 }

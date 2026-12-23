@@ -7,11 +7,11 @@ use applied_contracts::brick::{Brick, Bricks};
 use applied_contracts::change::{BoardChange, BrickRef, parse_changes};
 use applied_contracts::chunk::{decode_chunk, encode_chunk};
 use applied_contracts::database::{
-    Column, Definition, Level, Table, holds_once, is_definition, linking_column, read_definition,
-    same_type,
+    Column, Definition, Level, Table, holds_once, is_definition, linking_column, named_at,
+    read_definition, renamed_word, same_type,
 };
 use applied_contracts::database_layout::{
-    Placed, enum_size, relation_ends, table_size, text_width,
+    Placed, relation_ends, table_size, text_width, type_size,
 };
 use applied_contracts::fold::fold;
 use applied_contracts::graph::{GraphLink, arrange_graph};
@@ -138,12 +138,12 @@ fn reads_each_definition_and_sizes_its_block_as_recorded() {
         }
     }
 
-    for case in list("enums") {
-        let Some(Definition::Enum(values)) = read_definition(case["definition"].as_str().unwrap())
+    for case in list("types") {
+        let Some(Definition::Type(def)) = read_definition(case["definition"].as_str().unwrap())
         else {
-            panic!("not an enum");
+            panic!("not a type");
         };
-        let (width, height) = enum_size(&values, level_of(case));
+        let (width, height) = type_size(&def, level_of(case));
         assert_eq!(f64::from(width), number(&case["layout"]["width"]));
         assert_eq!(f64::from(height), number(&case["layout"]["height"]));
     }
@@ -217,6 +217,34 @@ fn reads_each_definition_and_sizes_its_block_as_recorded() {
             number(&case["bold"]),
             "{text}"
         );
+    }
+
+    let called = |list: &Value| -> Vec<(String, String)> {
+        let text = |value: &Value| value.as_str().unwrap().to_owned();
+        list.as_array()
+            .unwrap()
+            .iter()
+            .map(|one| (text(&one["schema"]), text(&one["name"])))
+            .collect()
+    };
+    let renames: Vec<&Value> = list("renames").collect();
+    let all = called(&renames[0]["before"]);
+    let all: Vec<(&str, &str)> = all.iter().map(|(s, n)| (s.as_str(), n.as_str())).collect();
+
+    for case in list("names") {
+        let at = named_at(case["word"].as_str().unwrap(), &all).map_or(-1, |at| at as i64);
+        assert_eq!(json!(at), case["at"], "{case}");
+    }
+
+    for case in renames {
+        let after = called(&case["after"]);
+        let after: Vec<(&str, &str)> = after
+            .iter()
+            .map(|(s, n)| (s.as_str(), n.as_str()))
+            .collect();
+        let at = number(&case["at"]) as usize;
+        let now = renamed_word(case["word"].as_str().unwrap(), at, &all, &after);
+        assert_eq!(json!(now), case["now"], "{case}");
     }
 
     for case in list("links") {

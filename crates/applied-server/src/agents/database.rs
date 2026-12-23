@@ -16,11 +16,12 @@ use applied_contracts::arrow::{ARROW_THIN, HEAD_MANY, HEAD_ONE, ROUTE_ELBOW};
 use applied_contracts::brick::{SHAPE_ENUM, SHAPE_FRAME, SHAPE_TABLE};
 use applied_contracts::change::{BrickFields, BrickRef};
 use applied_contracts::database::{
-    Column, Definition, EnumValue, Enumeration, Group, Index, MAX_PAIRS, ON_DELETE, Relation,
-    State, Table, holds_once, linking_column, read_definition, write_definition, write_table,
+    Column, Definition, EnumValue, Group, Index, MAX_LINE, MAX_PAIRS, ON_DELETE, Relation, Rule,
+    State, Table, TypeDef, TypeWhat, full_name, holds_once, linking_column, named_at,
+    read_definition, renamed_word, write_definition, write_table,
 };
 use applied_contracts::database_layout::{
-    Placed, RelationEnd, TableSize, enum_size, relation_ends, table_size,
+    Placed, RelationEnd, TableSize, relation_ends, table_size, type_size,
 };
 use applied_contracts::layout::LayoutBox;
 use rusqlite::Connection;
@@ -48,6 +49,10 @@ const RELATION_COLOR: u8 = 1;
 
 // Two places closer than this are the same: the board keeps 1/32 of a unit
 const SAME: f64 = 1.0 / 64.0;
+
+// Why a tie that is not a foreign key has no onDelete
+const NOT_ENFORCED: &str =
+    "onDelete: a relation that is not enforced has none: no foreign key does it";
 
 // How the ends of a relation are said, from the column that points
 const ENDS: [(&str, bool, bool); 4] = [
@@ -115,21 +120,11 @@ pub fn read_database_tool(connection: &Connection, args: &Value) -> ToolResult {
 
             value
         }).collect::<Vec<_>>(),
-        "enums": model.enums.iter().map(|list| {
-            let mut value = told(&[("name", &list.def.name), ("purpose", &list.def.purpose)], list.def.state);
-            value.insert("values".into(), list.def.values.iter().map(|value| {
-                if value.purpose.is_empty() {
-                    json!(value.name)
-                } else {
-                    json!({ "name": value.name, "purpose": value.purpose })
-                }
-            }).collect());
-            value.extend(box_view(&list.brick, &region));
-            value
-        }).collect::<Vec<_>>(),
+        "enums": model.types.iter().filter(|one| one.def.is_enum()).map(|one| type_view(one, &region)).collect::<Vec<_>>(),
+        "types": model.types.iter().filter(|one| !one.def.is_enum()).map(|one| type_view(one, &region)).collect::<Vec<_>>(),
         "groups": model.groups.iter().map(|group| {
             let mut value = told(&[("name", &group.brick.text), ("purpose", &group.def.purpose)], group.def.state);
-            value.insert("tables".into(), model.members(group).iter().map(|at| json!(model.tables[*at].def.name)).collect());
+            value.insert("tables".into(), model.members(group).iter().map(|at| json!(model.table_name(*at))).collect());
             value
         }).collect::<Vec<_>>(),
         "relations": model.links.iter().filter(|link| shown(link.from) || shown(link.to)).map(|link| {
@@ -140,12 +135,16 @@ pub fn read_database_tool(connection: &Connection, args: &Value) -> ToolResult {
                 value.insert("from".into(), json!(model.column_name(link.from, from)));
                 value.insert("to".into(), json!(model.column_name(link.to, to)));
             } else {
+                value.insert("from".into(), json!(model.table_name(link.from)));
+                value.insert("to".into(), json!(model.table_name(link.to)));
                 let (from, to) = (&model.tables[link.from].def, &model.tables[link.to].def);
-                value.insert("from".into(), json!(from.name));
-                value.insert("to".into(), json!(to.name));
                 value.insert("pairs".into(), link.def.pairs.iter().map(|(a, b)| {
                     json!([plain_name(from, *a), plain_name(to, *b)])
                 }).collect());
+            }
+
+            if link.def.unenforced {
+                value.insert("enforced".into(), json!(false));
             }
 
             value.insert("ends".into(), json!(ends_name(&link.def)));
@@ -164,11 +163,45 @@ fn plain_name(table: &Table, id: u32) -> &str {
         .map_or("", |column| column.name.as_str())
 }
 
+// An enum with its values, or a named type with what it is made of, as the agents read it
+fn type_view(one: &Item<TypeDef>, region: &Region) -> Map<String, Value> {
+    let def = &one.def;
+    let mut texts = vec![
+        ("schema", def.schema.as_str()),
+        ("name", &def.name),
+        ("purpose", &def.purpose),
+    ];
+
+    if let TypeWhat::Named { kind, size, check } = &def.what {
+        texts.extend([("base", kind.as_str()), ("size", size), ("check", check)]);
+    }
+
+    let mut value = told(&texts, def.state);
+
+    if let TypeWhat::Enum(values) = &def.what {
+        let values = values.iter().map(|value| {
+            if value.purpose.is_empty() {
+                json!(value.name)
+            } else {
+                json!({ "name": value.name, "purpose": value.purpose })
+            }
+        });
+        value.insert("values".into(), values.collect());
+    }
+
+    value.extend(box_view(&one.brick, region));
+    value
+}
+
 // A table as the agents read it: the usual values left out
 fn table_view(table: &Table) -> Map<String, Value> {
     let name_of = |id: u32| plain_name(table, id);
     let mut value = told(
-        &[("name", &table.name), ("purpose", &table.purpose)],
+        &[
+            ("schema", &table.schema),
+            ("name", &table.name),
+            ("purpose", &table.purpose),
+        ],
         table.state,
     );
     value.insert(
@@ -213,10 +246,31 @@ fn table_view(table: &Table) -> Map<String, Value> {
                 .iter()
                 .map(|index| {
                     let columns: Vec<&str> = index.columns.iter().map(|id| name_of(*id)).collect();
-                    json!({ "name": index.name, "unique": index.unique, "columns": columns })
+                    let mut value =
+                        json!({ "name": index.name, "unique": index.unique, "columns": columns });
+
+                    if !index.condition.is_empty() {
+                        value["condition"] = json!(index.condition);
+                    }
+
+                    value
                 })
                 .collect(),
         );
+    }
+
+    if !table.rules.is_empty() {
+        let rules = table.rules.iter().map(|rule| {
+            told(
+                &[
+                    ("name", &rule.name),
+                    ("check", &rule.check),
+                    ("purpose", &rule.purpose),
+                ],
+                State::InPlace,
+            )
+        });
+        value.insert("rules".into(), rules.map(Value::Object).collect());
     }
 
     value
@@ -311,7 +365,8 @@ struct Tie {
 struct Model {
     level: applied_contracts::database::Level,
     tables: Vec<Item<Table>>,
-    enums: Vec<Item<Enumeration>>,
+    // The enums and the named types
+    types: Vec<Item<TypeDef>>,
     groups: Vec<Item<Group>>,
     links: Vec<Tie>,
     // The box of all the page holds, what is no part of the database too, for what is added to go
@@ -401,7 +456,7 @@ impl Model {
                 })
                 .collect(),
             tables,
-            enums: items(&found.enums),
+            types: items(&found.types),
             groups: items(&found.groups),
             beside: None,
         }
@@ -411,20 +466,28 @@ impl Model {
         self.tables.iter().position(|table| table.id == Some(id))
     }
 
-    // A table by its name, case aside, or by its id
+    // A table's name, its schema before it when it has one: how the answers and the calls name it
+    fn table_name(&self, at: usize) -> String {
+        let def = &self.tables[at].def;
+        full_name(&def.schema, &def.name)
+    }
+
+    // A table by its name, case aside, its schema with it when two have the name, or by its id
     fn table_at(&self, named: &Value, field: &str) -> Result<usize, ToolError> {
         let name = named.as_str().unwrap_or_default();
-        let found: Vec<usize> = self
-            .tables
-            .iter()
-            .enumerate()
-            .filter(|(_, table)| !table.deleted)
-            .filter(|(_, table)| match named.as_i64() {
-                Some(id) => table.id == Some(id),
-                None => same(&table.def.name, name),
-            })
-            .map(|(at, _)| at)
-            .collect();
+        let all = |fits: &dyn Fn(usize) -> bool| -> Vec<usize> {
+            (0..self.tables.len())
+                .filter(|at| !self.tables[*at].deleted && fits(*at))
+                .collect()
+        };
+        let mut found = match named.as_i64() {
+            Some(id) => all(&|at| self.tables[at].id == Some(id)),
+            None => all(&|at| same(&self.table_name(at), name)),
+        };
+
+        if found.is_empty() {
+            found = all(&|at| same(&self.tables[at].def.name, name));
+        }
 
         match found.as_slice() {
             [at] => Ok(*at),
@@ -432,7 +495,7 @@ impl Model {
                 "{field}: there is no table {named} on this page: read_database gives their names"
             )),
             _ => refuse(format!(
-                "{field}: several tables are named {named}: give the id read_database gives"
+                "{field}: several tables are named {named}: say its schema, \"schema.table\", or give the id read_database gives"
             )),
         }
     }
@@ -444,7 +507,12 @@ impl Model {
         def.columns
             .iter()
             .position(|column| same(&column.name, name))
-            .ok_or_else(|| ToolError(format!("{} has no column \"{name}\"", def.name)))
+            .ok_or_else(|| {
+                ToolError(format!(
+                    "{} has no column \"{name}\"",
+                    full_name(&def.schema, &def.name)
+                ))
+            })
     }
 
     // "table.column" or "table": the table, and the column when one is named
@@ -465,21 +533,33 @@ impl Model {
     }
 
     fn column_name(&self, table: usize, column: u32) -> String {
-        let def = &self.tables[table].def;
-        let name = def
-            .columns
-            .iter()
-            .find(|found| found.id == column)
-            .map_or("?", |found| found.name.as_str());
+        let name = plain_name(&self.tables[table].def, column);
 
-        format!("{}.{name}", def.name)
+        format!("{}.{name}", self.table_name(table))
     }
 
-    fn enum_at(&self, name: &str) -> Result<usize, ToolError> {
-        self.enums
+    // The names of the enums and the named types, one deleted named by nothing
+    fn type_names(&self) -> Vec<(&str, &str)> {
+        self.types
             .iter()
-            .position(|list| !list.deleted && same(&list.def.name, name))
-            .ok_or_else(|| ToolError(format!("there is no enum \"{name}\" on this page")))
+            .map(|one| match one.deleted {
+                true => ("", ""),
+                false => (one.def.schema.as_str(), one.def.name.as_str()),
+            })
+            .collect()
+    }
+
+    // An enum, or a named type, by its name
+    fn type_at(&self, name: &str, is_enum: bool) -> Result<usize, ToolError> {
+        let what = if is_enum { "enum" } else { "named type" };
+
+        named_at(name, &self.type_names())
+            .filter(|at| self.types[*at].def.is_enum() == is_enum)
+            .ok_or_else(|| {
+                ToolError(format!(
+                    "there is no {what} \"{name}\" on this page, or two schemas have one: say its schema, \"schema.name\""
+                ))
+            })
     }
 
     fn group_at(&self, name: &str) -> Result<usize, ToolError> {
@@ -545,11 +625,11 @@ impl Model {
             table.brick.definition = write_table(&table.def);
         }
 
-        for list in &mut self.enums {
-            let (width, height) = enum_size(&list.def, self.level);
-            list.brick.width = f64::from(width);
-            list.brick.height = f64::from(height);
-            list.brick.definition = write_definition(&Definition::Enum(list.def.clone()));
+        for one in &mut self.types {
+            let (width, height) = type_size(&one.def, self.level);
+            one.brick.width = f64::from(width);
+            one.brick.height = f64::from(height);
+            one.brick.definition = write_definition(&Definition::Type(one.def.clone()));
         }
 
         for group in &mut self.groups {
@@ -617,6 +697,7 @@ struct Reference {
     column: u32,
     to: String,
     on_delete: String,
+    unenforced: bool,
 }
 
 impl Reference {
@@ -627,6 +708,7 @@ impl Reference {
             pairs: vec![(self.column, key)],
             from_many: true,
             on_delete: self.on_delete,
+            unenforced: self.unenforced,
             ..Relation::default()
         };
 
@@ -797,9 +879,11 @@ fn apply(
     match op.as_str() {
         "add_table" => {
             let name = name_arg(change, "name")?;
-            free_table(model, &name, None)?;
+            let schema = schema_arg(change)?.unwrap_or_default();
+            free_table(model, (&schema, &name), None)?;
             let mut item = Item::made(
                 Table {
+                    schema,
                     name,
                     next: 1,
                     ..Table::default()
@@ -822,11 +906,13 @@ fn apply(
         "update_table" => {
             let at = model.table_at(change.get("table").unwrap_or(&Value::Null), "table")?;
 
-            if let Some(name) = text_arg(change, "name")? {
-                let name = checked_name(&name, "name")?;
-                free_table(model, &name, Some(at))?;
-                model.tables[at].def.name = name;
-            }
+            let (was_schema, was) = {
+                let def = &model.tables[at].def;
+                (def.schema.clone(), def.name.clone())
+            };
+            let (schema, name) = called_arg(change, (was_schema, was))?;
+            free_table(model, (&schema, &name), Some(at))?;
+            (model.tables[at].def.schema, model.tables[at].def.name) = (schema, name);
 
             unlocked(&model.tables[at])?;
             set_table(connection, &mut model.tables[at], change)?;
@@ -890,59 +976,44 @@ fn apply(
             later.retain(|reference| (reference.table, reference.column) != (at, id));
             Ok(())
         }
-        "add_enum" => {
+        "add_enum" | "add_type" => {
+            let is_enum = op == "add_enum";
             let name = name_arg(change, "name")?;
-
-            if model.enum_at(&name).is_ok() {
-                return refuse(format!(
-                    "there is an enum {name} already: change it with update_enum"
-                ));
-            }
-
-            let mut item = Item::made(
-                Enumeration {
-                    name,
-                    ..Enumeration::default()
+            let schema = schema_arg(change)?.unwrap_or_default();
+            free_type(model, (&schema, &name), None)?;
+            let def = TypeDef {
+                schema,
+                name,
+                purpose: String::new(),
+                state: State::InPlace,
+                what: if is_enum {
+                    TypeWhat::Enum(Vec::new())
+                } else {
+                    TypeWhat::Named {
+                        kind: String::new(),
+                        size: String::new(),
+                        check: String::new(),
+                    }
                 },
-                SHAPE_ENUM,
-                ENUM_COLOR,
-            );
-            set_enum(&mut item.def, change)?;
+            };
+            let mut item = Item::made(def, SHAPE_ENUM, ENUM_COLOR);
+            set_type(&mut item.def, change)?;
             set_place(&mut item, region, change)?;
-            model.enums.push(item);
+            model.types.push(item);
             Ok(())
         }
-        "update_enum" => {
-            let at = model.enum_at(&required_text(change, "enum")?)?;
-            unlocked(&model.enums[at])?;
-
-            if let Some(name) = text_arg(change, "name")? {
-                let name = checked_name(&name, "name")?;
-
-                if model.enum_at(&name).is_ok_and(|other| other != at) {
-                    return refuse(format!("there is an enum {name} already"));
-                }
-
-                // The columns of its type follow its name
-                let was = std::mem::replace(&mut model.enums[at].def.name, name.clone());
-
-                for column in model
-                    .tables
-                    .iter_mut()
-                    .flat_map(|table| &mut table.def.columns)
-                    .filter(|column| same(&column.kind, &was))
-                {
-                    column.kind = name.clone();
-                }
-            }
-
-            set_enum(&mut model.enums[at].def, change)?;
-            set_place(&mut model.enums[at], region, change)
+        "update_enum" | "update_type" => {
+            let at = type_arg(model, &op, change)?;
+            let was = &model.types[at].def;
+            let (schema, name) = called_arg(change, (was.schema.clone(), was.name.clone()))?;
+            free_type(model, (&schema, &name), Some(at))?;
+            rename_type(model, at, schema, name);
+            set_type(&mut model.types[at].def, change)?;
+            set_place(&mut model.types[at], region, change)
         }
-        "delete_enum" => {
-            let at = model.enum_at(&required_text(change, "enum")?)?;
-            unlocked(&model.enums[at])?;
-            model.enums[at].deleted = true;
+        "delete_enum" | "delete_type" => {
+            let at = type_arg(model, &op, change)?;
+            model.types[at].deleted = true;
             Ok(())
         }
         "add_group" => {
@@ -1084,13 +1155,40 @@ fn unlocked<T>(item: &Item<T>) -> Result<(), ToolError> {
     Ok(())
 }
 
-fn free_table(model: &Model, name: &str, but: Option<usize>) -> Result<(), ToolError> {
-    if model
-        .tables
-        .iter()
-        .enumerate()
-        .any(|(at, table)| !table.deleted && Some(at) != but && same(&table.def.name, name))
-    {
+// The schema a change says, "" for none
+fn schema_arg(given: &Value) -> Result<Option<String>, ToolError> {
+    match line_arg(given, "schema")? {
+        Some(schema) if schema.chars().count() > MAX_LINE => {
+            refuse(format!("schema: {MAX_LINE} characters at most"))
+        }
+        schema => Ok(schema),
+    }
+}
+
+// The schema and the name of something changed: those the change says, else those it had
+fn called_arg(
+    given: &Value,
+    (schema, name): (String, String),
+) -> Result<(String, String), ToolError> {
+    let name = match text_arg(given, "name")? {
+        Some(name) => checked_name(&name, "name")?,
+        None => name,
+    };
+
+    Ok((schema_arg(given)?.unwrap_or(schema), name))
+}
+
+// Refused: a name the page has already for a table (`but` aside), in the same schema
+fn free_table(
+    model: &Model,
+    (schema, name): (&str, &str),
+    but: Option<usize>,
+) -> Result<(), ToolError> {
+    let name = full_name(schema, name);
+
+    if (0..model.tables.len()).any(|at| {
+        !model.tables[at].deleted && Some(at) != but && same(&model.table_name(at), &name)
+    }) {
         return refuse(format!(
             "there is a table {name} already: change it with update_table, add_column and update_column"
         ));
@@ -1142,11 +1240,19 @@ fn reference_of(
     later: &mut Vec<Reference>,
 ) -> Result<(), ToolError> {
     if let Some(to) = text_arg(given, "references")? {
+        let unenforced = flag_arg(given, "enforced")? == Some(false);
+        let on_delete = on_delete_arg(given)?.unwrap_or_default();
+
+        if unenforced && !on_delete.is_empty() {
+            return refuse(NOT_ENFORCED);
+        }
+
         later.push(Reference {
             table,
             column,
             to,
-            on_delete: on_delete_arg(given)?.unwrap_or_default(),
+            on_delete,
+            unenforced,
         });
     }
 
@@ -1239,10 +1345,34 @@ fn set_table(
                     name: line_arg(index, "name")?.unwrap_or_default(),
                     unique: flag_arg(index, "unique")?.unwrap_or(false),
                     columns,
+                    condition: text_arg(index, "condition")?
+                        .unwrap_or_default()
+                        .trim()
+                        .to_owned(),
                 })
             })
             .collect::<Result<Vec<_>, ToolError>>()?;
         item.def.indexes = indexes;
+    }
+
+    if given.get("rules").is_some_and(|list| !list.is_null()) {
+        item.def.rules = list_arg(given, "rules")?
+            .iter()
+            .map(|given| {
+                let mut rule = Rule {
+                    name: line_arg(given, "name")?.unwrap_or_default(),
+                    ..Rule::default()
+                };
+                set_text(&mut rule.check, given, "check")?;
+                set_text(&mut rule.purpose, given, "purpose")?;
+
+                if rule.check.is_empty() {
+                    return refuse("rules: a rule says its check, the condition every row keeps");
+                }
+
+                Ok(rule)
+            })
+            .collect::<Result<_, ToolError>>()?;
     }
 
     Ok(())
@@ -1250,14 +1380,7 @@ fn set_table(
 
 fn set_column(column: &mut Column, given: &Value) -> Result<(), ToolError> {
     if let Some(kind) = line_arg(given, "type")? {
-        // "varchar(80)" is a type and its length
-        match kind.strip_suffix(')').and_then(|kind| kind.split_once('(')) {
-            Some((kind, size)) => {
-                column.kind = kind.trim().to_owned();
-                column.size = size.trim().to_owned();
-            }
-            None => column.kind = kind,
-        }
+        set_kind(&mut column.kind, &mut column.size, kind);
     }
 
     for (text, field) in [
@@ -1265,10 +1388,7 @@ fn set_column(column: &mut Column, given: &Value) -> Result<(), ToolError> {
         (&mut column.default, "default"),
         (&mut column.check, "check"),
     ] {
-        if let Some(given) = match given.get(field) {
-            Some(Value::Number(number)) => Some(number.to_string()),
-            _ => line_arg(given, field)?,
-        } {
+        if let Some(given) = size_arg(given, field)? {
             *text = given;
         }
     }
@@ -1288,31 +1408,146 @@ fn set_column(column: &mut Column, given: &Value) -> Result<(), ToolError> {
     set_state(&mut column.state, given)
 }
 
-fn set_enum(def: &mut Enumeration, given: &Value) -> Result<(), ToolError> {
+// The enum or the named type an update or a deletion is of
+fn type_arg(model: &Model, op: &str, change: &Value) -> Result<usize, ToolError> {
+    let is_enum = op.ends_with("enum");
+    let field = if is_enum { "enum" } else { "type" };
+    let at = model.type_at(&required_text(change, field)?, is_enum)?;
+    unlocked(&model.types[at])?;
+
+    Ok(at)
+}
+
+// Refused: a name an enum or a named type of the page has already (`but` aside), in the same schema: a
+// column's type could then be either
+fn free_type(
+    model: &Model,
+    (schema, name): (&str, &str),
+    but: Option<usize>,
+) -> Result<(), ToolError> {
+    let wanted = full_name(schema, name);
+    let taken = model.types.iter().enumerate().find(|(at, one)| {
+        !one.deleted
+            && Some(*at) != but
+            && same(&full_name(&one.def.schema, &one.def.name), &wanted)
+    });
+
+    match taken {
+        Some((_, one)) if one.def.is_enum() => refuse(format!(
+            "there is an enum {wanted} already: change it with update_enum"
+        )),
+        Some(_) => refuse(format!(
+            "there is a named type {wanted} already: change it with update_type"
+        )),
+        None => Ok(()),
+    }
+}
+
+fn lent(names: &[(String, String)]) -> Vec<(&str, &str)> {
+    names
+        .iter()
+        .map(|(schema, name)| (schema.as_str(), name.as_str()))
+        .collect()
+}
+
+// An enum or a named type called otherwise: the columns, and the named types, of it follow its name
+fn rename_type(model: &mut Model, at: usize, schema: String, name: String) {
+    let owned = |model: &Model| -> Vec<(String, String)> {
+        let own = |(schema, name): (&str, &str)| (schema.to_owned(), name.to_owned());
+        model.type_names().into_iter().map(own).collect()
+    };
+    let before = owned(model);
+    (model.types[at].def.schema, model.types[at].def.name) = (schema, name);
+    let after = owned(model);
+
+    if before == after {
+        return;
+    }
+
+    let (before, after) = (lent(&before), lent(&after));
+    let words = model
+        .tables
+        .iter_mut()
+        .flat_map(|table| table.def.columns.iter_mut().map(|column| &mut column.kind))
+        .chain(
+            model
+                .types
+                .iter_mut()
+                .filter_map(|one| match &mut one.def.what {
+                    TypeWhat::Named { kind, .. } => Some(kind),
+                    TypeWhat::Enum(_) => None,
+                }),
+        );
+
+    for word in words {
+        if let Some(now) = renamed_word(word, at, &before, &after) {
+            *word = now;
+        }
+    }
+}
+
+fn set_type(def: &mut TypeDef, given: &Value) -> Result<(), ToolError> {
     set_text(&mut def.purpose, given, "purpose")?;
     set_state(&mut def.state, given)?;
 
-    if given.get("values").is_some_and(|list| !list.is_null()) {
-        def.values = list_arg(given, "values")?
-            .iter()
-            .map(|value| match value {
-                Value::String(name) => Ok(EnumValue {
-                    name: checked_name(name, "values")?,
-                    purpose: String::new(),
-                }),
-                value => {
-                    let mut purpose = String::new();
-                    set_text(&mut purpose, value, "purpose")?;
-                    Ok(EnumValue {
-                        name: name_arg(value, "name")?,
-                        purpose,
-                    })
-                }
-            })
-            .collect::<Result<_, ToolError>>()?;
-    }
+    match &mut def.what {
+        TypeWhat::Named { kind, size, check } => {
+            if let Some(base) = line_arg(given, "base")? {
+                set_kind(kind, size, base);
+            }
 
-    Ok(())
+            if let Some(given) = size_arg(given, "size")? {
+                *size = given;
+            }
+
+            set_text(check, given, "check")
+        }
+        TypeWhat::Enum(values) => {
+            if given.get("values").is_some_and(|list| !list.is_null()) {
+                *values = list_arg(given, "values")?
+                    .iter()
+                    .map(|value| match value {
+                        Value::String(name) => Ok(EnumValue {
+                            name: checked_name(name, "values")?,
+                            purpose: String::new(),
+                        }),
+                        value => {
+                            let mut purpose = String::new();
+                            set_text(&mut purpose, value, "purpose")?;
+                            Ok(EnumValue {
+                                name: name_arg(value, "name")?,
+                                purpose,
+                            })
+                        }
+                    })
+                    .collect::<Result<_, ToolError>>()?;
+            }
+
+            Ok(())
+        }
+    }
+}
+
+// "varchar(80)" is a type and its length
+fn set_kind(kind: &mut String, size: &mut String, given: String) {
+    match given
+        .strip_suffix(')')
+        .and_then(|given| given.split_once('('))
+    {
+        Some((name, length)) => {
+            *kind = name.trim().to_owned();
+            *size = length.trim().to_owned();
+        }
+        None => *kind = given,
+    }
+}
+
+// A text of one line that may be given as a number
+fn size_arg(given: &Value, field: &str) -> Result<Option<String>, ToolError> {
+    match given.get(field) {
+        Some(Value::Number(number)) => Ok(Some(number.to_string())),
+        _ => line_arg(given, field),
+    }
 }
 
 fn set_group(
@@ -1379,7 +1614,19 @@ fn set_relation(def: &mut Relation, given: &Value) -> Result<(), ToolError> {
         (def.from_many, def.to_many) = (*from, *to);
     }
 
+    if let Some(enforced) = flag_arg(given, "enforced")? {
+        def.unenforced = !enforced;
+
+        if def.unenforced {
+            def.on_delete = String::new();
+        }
+    }
+
     if let Some(on_delete) = on_delete_arg(given)? {
+        if def.unenforced && !on_delete.is_empty() {
+            return refuse(NOT_ENFORCED);
+        }
+
         def.on_delete = on_delete;
     }
 
@@ -1435,11 +1682,8 @@ fn line_arg(given: &Value, field: &str) -> Result<Option<String>, ToolError> {
 fn checked_name(name: &str, field: &str) -> Result<String, ToolError> {
     let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
 
-    if name.is_empty() || name.chars().count() > applied_contracts::database::MAX_LINE {
-        return refuse(format!(
-            "{field}: 1 to {} characters",
-            applied_contracts::database::MAX_LINE
-        ));
+    if name.is_empty() || name.chars().count() > MAX_LINE {
+        return refuse(format!("{field}: 1 to {} characters", MAX_LINE));
     }
 
     Ok(name)
@@ -1522,11 +1766,11 @@ fn write(connection: &Connection, page: &Page, region: &Region, mut model: Model
         }
     }
 
-    for (at, list) in model.enums.iter().enumerate() {
+    for (at, one) in model.types.iter().enumerate() {
         write_item(
-            list,
+            one,
             &format!("e{at}"),
-            "enums",
+            type_word(one),
             &mut changes,
             (&mut added, &mut changed),
         );
@@ -1577,10 +1821,10 @@ fn write(connection: &Connection, page: &Page, region: &Region, mut model: Model
         .map(|item| ("tables", item.id))
         .chain(
             model
-                .enums
+                .types
                 .iter()
                 .filter(|item| item.deleted)
-                .map(|item| ("enums", item.id)),
+                .map(|item| (type_word(item), item.id)),
         )
         .chain(
             model
@@ -1644,6 +1888,11 @@ fn write(connection: &Connection, page: &Page, region: &Region, mut model: Model
     }
 
     Ok(answer)
+}
+
+// What a call's answer counts an enum or a named type under
+fn type_word(one: &Item<TypeDef>) -> &'static str {
+    if one.def.is_enum() { "enums" } else { "types" }
 }
 
 fn summed(added: &Counts, changed: &Counts, deleted: &Counts) -> String {
@@ -1715,7 +1964,7 @@ fn placed<'a>(brick: &BrickFields, size: &'a TableSize, column: u32) -> Placed<'
 }
 
 // The arrow a relation is drawn as: an elbow in grey, a mark at each end for one or many, dashed when it
-// is to come; as the front makes it (apps/web/src/database/relations.ts)
+// is to come, dotted when nothing guarantees it; as the front makes it (apps/web/src/database/relations.ts)
 fn relation_fields(model: &Model, link: &Tie, (start, end): (RelationEnd, RelationEnd)) -> Value {
     let end_json = |at: usize, end: RelationEnd| {
         let brick = match model.tables[at].id {
@@ -1730,7 +1979,8 @@ fn relation_fields(model: &Model, link: &Tie, (start, end): (RelationEnd, Relati
         "start": end_json(link.from, start),
         "end": end_json(link.to, end),
         "width": ARROW_THIN,
-        "dashed": link.def.state == State::Planned,
+        "dashed": link.def.state == State::Planned || link.def.unenforced,
+        "dotted": link.def.unenforced,
         "startHead": head(link.def.from_many),
         "endHead": head(link.def.to_many),
         "route": ROUTE_ELBOW,
@@ -1761,6 +2011,13 @@ fn arrow_difference(was: &Value, now: &Value) -> Map<String, Value> {
         }
     }
 
+    // A solid line is told without its dots
+    let dotted = |arrow: &Value| arrow["dotted"] == json!(true);
+
+    if dotted(was) != dotted(now) {
+        fields.insert("dotted".into(), now["dotted"].clone());
+    }
+
     for field in ["startHead", "endHead", "dashed", "definition"] {
         if was[field] != now[field] {
             fields.insert(field.into(), now[field].clone());
@@ -1773,12 +2030,15 @@ fn arrow_difference(was: &Value, now: &Value) -> Map<String, Value> {
 /// database_block
 ///
 /// Args:    brick: any brick's values
-/// Returns: "table" or "enum" with its name for one of these, None for another
+/// Returns: "table", "enum" or "named type" with its name for one of these, None for another
 /// Purpose: read_whiteboard names them, and sends the agent to read_database
 pub fn database_block(brick: &BrickFields) -> Option<(&'static str, String)> {
     match read_definition(&brick.definition)? {
-        Definition::Table(table) => Some(("table", table.name)),
-        Definition::Enum(list) => Some(("enum", list.name)),
+        Definition::Table(table) => Some(("table", full_name(&table.schema, &table.name))),
+        Definition::Type(def) => Some((
+            if def.is_enum() { "enum" } else { "named type" },
+            full_name(&def.schema, &def.name),
+        )),
         _ => None,
     }
 }
