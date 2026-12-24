@@ -23,6 +23,7 @@ import type { Slips } from './slips.js';
 import { DEPTH_GLSL } from '../board/depth.js';
 import { boardPaints, COLOR_ROW } from '../board/palette-glsl.js';
 import type { SeenBlock } from './blocks.js';
+import type { May } from './focus.js';
 import type { Placed } from './hover.js';
 import { layoutOf } from './model.js';
 import { detailAt, paintBlock, type Brush, type Detail, type Painted } from './table-paint.js';
@@ -130,6 +131,7 @@ interface Drawn {
   color: number;
   onDark: boolean;
   slips: Slips | undefined;
+  may: readonly May[] | undefined;
   // The stamp its picture was painted at (types, colours, font), the scale, the detail and the part of it
   stamp: number;
   scale: number;
@@ -155,6 +157,8 @@ export class BlockLayer {
   lit: ReadonlySet<string> | undefined;
   /** The words underlined, by block: read at each frame. */
   slips: ReadonlyMap<string, Slips> | undefined;
+  /** What the role lit may do, by block: read at each frame. */
+  may: ReadonlyMap<string, readonly May[]> | undefined;
   /** Whether what is not lit is left as a mere ground. */
   faint = false;
   private host: PictureHost | undefined;
@@ -285,6 +289,7 @@ export class BlockLayer {
         color: -1,
         onDark,
         slips: undefined,
+        may: undefined,
         stamp: 0,
         scale: 0,
         detail: undefined,
@@ -324,6 +329,14 @@ export class BlockLayer {
     }
 
     drawn.slips = slips;
+    const may = this.may?.get(key);
+
+    // Worked out again with what is lit, it is most often the same
+    if (may !== drawn.may && !sameMay(may, drawn.may)) {
+      drawn.stamp = 0;
+    }
+
+    drawn.may = may;
     this.fade(drawn);
 
     if (this.wants(drawn)) {
@@ -515,6 +528,7 @@ export class BlockLayer {
         ownOf: this.ownOf,
         onDark: drawn.onDark,
         slips: drawn.slips,
+        may: drawn.may,
       },
       pixels,
       view.scale,
@@ -667,3 +681,8 @@ function sameSet<T>(a: ReadonlySet<T> | undefined, b: ReadonlySet<T> | undefined
 
   return true;
 }
+
+const sameMay = (a: readonly May[] | undefined, b: readonly May[] | undefined): boolean =>
+  a === b ||
+  (a?.length === b?.length &&
+    (a ?? []).every(({ does, partly }, at) => b?.[at]?.does === does && b[at].partly === partly));

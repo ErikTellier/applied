@@ -3,7 +3,7 @@
 // are found (board/plot-blocks.ts). A chunk without any is passed over at the cost of one test; what a
 // chunk holds is read once and kept with it.
 import { CHUNK_SIZE } from '@applied/contracts/chunk';
-import type { TypeDef, TableDef } from '@applied/contracts/database';
+import type { BlockDef } from '@applied/contracts/database';
 import { COLOR_OFFSET, INSTANCE_BYTES } from '../board/gpu-layout.js';
 import { keyOf, type BakedChunk, type LiveLayer } from '../board/live-layer.js';
 import type { Rect } from '../board/rect.js';
@@ -22,14 +22,14 @@ export interface SeenBlock {
   color: number;
   rank: number;
   clip: number;
-  def: TableDef | TypeDef;
+  def: BlockDef;
 }
 
 // The blocks of a chunk, by their places in it, each with its key
 interface Found {
   brick: number;
   key: string;
-  def: TableDef | TypeDef;
+  def: BlockDef;
 }
 
 // A chunk's blocks, and its instances as they are read, the views made once
@@ -54,7 +54,7 @@ function blocksIn(chunk: BakedChunk): Held | undefined {
     const found = parents.definition.flatMap((text, at) => {
       const def = text === '' ? null : definitionOf(text);
       const brick = parents.index[at] ?? 0;
-      return def?.kind === 'table' || def?.kind === 'enum' || def?.kind === 'type'
+      return def && def.kind !== 'group' && def.kind !== 'relation'
         ? [{ brick, key: keyOf(chunk.ids[brick] ?? 0), def }]
         : [];
     });
@@ -146,7 +146,7 @@ export function eachBlock(
 
     const def = definitionOf(fields.definition);
 
-    if (def?.kind === 'table' || def?.kind === 'enum' || def?.kind === 'type') {
+    if (def && def.kind !== 'group' && def.kind !== 'relation') {
       seen.key = key;
       seen.color = fields.color;
       seen.rank = fields.order;

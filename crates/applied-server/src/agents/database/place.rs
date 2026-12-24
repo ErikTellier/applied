@@ -1,7 +1,8 @@
 // Where a database's blocks go (docs/specs/database-diagram.md, items 15 and 19). What edit_database adds
 // without a place goes below what the page holds, and nothing over anything else: what the person placed
-// stays where it is, but for one case, a group that takes a table more and whose frame would then cover
-// another table, which is moved whole below the rest. Arrange places all of them again, but what is
+// stays where it is. What a group takes more goes under what it has, or, when its frame would then cover
+// something, wherever in it or beside it the frame grows the least and covers nothing; only when there is no
+// such place is the group moved whole below the rest. Arrange places all of them again, but what is
 // locked, where they were as far as the page's free objects (notes, texts) leave the room. Both find the
 // places the same way (arrange.rs).
 
@@ -19,13 +20,17 @@ use super::{Free, Model};
 // The room between what is placed and what was there
 const GAP: f64 = 64.0;
 
+// How many blocks and objects a group holds at most for a place among them to be looked for: each gives four
+// lines a side, and every crossing is tried
+const MAX_AMONG: usize = 60;
+
 // How much an enum's tie to a table counts beside a relation: no line shows it
 const TYPED: f64 = 0.35;
 
 // A block's place in the model: a table, an enum or a named type; a group moved as it is; or a free
 // object a group holds
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-enum At {
+pub(super) enum At {
     Table(usize),
     Type(usize),
     Whole(usize),
@@ -68,17 +73,30 @@ pub(super) fn place(model: &mut Model, sizes: &[TableSize], region: &Region) -> 
         if !fresh.is_empty() {
             let held = around(settled.iter().map(|at| box_of(model, *at)));
             let corner = (held.x, held.y + held.height + GAP);
-            lay_out(model, sizes, &[(None, fresh)], |_, _| corner);
-        }
+            let was = frame_box(model, at);
+            let under = |model: &mut Model| {
+                lay_out(model, sizes, &[(None, fresh.clone())], |_, _| corner);
+                framed(model, at, members) && covers(model, at, members)
+            };
 
-        if !framed(model, at, members) {
+            if !under(model) {
+                continue;
+            }
+
+            set_frame(model, at, &was);
+
+            if among(model, sizes, at, &settled, &fresh) {
+                continue;
+            }
+
+            // Nowhere: under it all the same, to be moved whole
+            set_frame(model, at, &was);
+            under(model);
+        } else if !framed(model, at, members) {
             continue;
         }
 
-        let frame = frame_box(model, at);
-        let covers = others(model, at, members)
-            .iter()
-            .any(|other| overlap(&frame, other));
+        let covers = covers(model, at, members);
         let locked = members
             .iter()
             .any(|at| brick_of(model, *at).is_some_and(|brick| brick.locked));
@@ -104,6 +122,155 @@ pub(super) fn place(model: &mut Model, sizes: &[TableSize], region: &Region) -> 
     }
 
     moved
+}
+
+// Whether a group's frame is over something that is not its own
+fn covers(model: &Model, group: usize, members: &[At]) -> bool {
+    let frame = frame_box(model, group);
+
+    others(model, group, members)
+        .iter()
+        .any(|other| overlap(&frame, other))
+}
+
+fn set_frame(model: &mut Model, group: usize, at: &LayoutBox) {
+    let frame = &mut model.groups[group].brick;
+    (frame.x, frame.y, frame.width, frame.height) = (at.x, at.y, at.width, at.height);
+}
+
+// What a group has new put where its frame grows the least and covers nothing: together, else one by one, each
+// then being of what it has. Whether all found a place
+fn among(
+    model: &mut Model,
+    sizes: &[TableSize],
+    group: usize,
+    settled: &[At],
+    fresh: &[At],
+) -> bool {
+    let now = with_title(frame_box(model, group));
+    let members: Vec<At> = settled.iter().chain(fresh).copied().collect();
+    let frames = (0..model.groups.len())
+        .filter(|at| *at != group && !model.groups[*at].deleted && model.groups[*at].id.is_some())
+        .map(|at| with_title(frame_box(model, at)));
+    // What is over it already, a note of its own or a table left there, is gone round and does not hold it back
+    let (within, beside): (Vec<LayoutBox>, Vec<LayoutBox>) = others(model, group, &members)
+        .into_iter()
+        .chain(frames)
+        .chain(model.free.iter().map(|free| free.at))
+        .partition(|other| overlap(&now, other));
+    let mut one_by_one: Vec<Vec<At>> = fresh.iter().map(|at| vec![*at]).collect();
+
+    // The highest first: the others then fit in what it opens
+    one_by_one.sort_by(|a, b| {
+        let height = |set: &[At]| box_of(model, set[0]).height;
+        height(b).total_cmp(&height(a))
+    });
+
+    for sets in [vec![fresh.to_vec()], one_by_one] {
+        let frame = frame_box(model, group);
+        let mut held: Vec<LayoutBox> = settled.iter().map(|at| box_of(model, *at)).collect();
+        held.extend(&within);
+
+        let all = held.len() + fresh.len() <= MAX_AMONG
+            && sets.into_iter().all(|set| {
+                let now = frame_box(model, group);
+                let mut found = None;
+                lay_out(model, sizes, &[(None, set.clone())], |width, height| {
+                    found = corner_among((width, height), &now, &held, &beside);
+                    found.unwrap_or((now.x, now.y))
+                });
+
+                if found.is_none() {
+                    return false;
+                }
+
+                let placed: Vec<LayoutBox> = set.iter().map(|at| box_of(model, *at)).collect();
+                let grown = grown(&now, &around(placed.iter().copied()));
+                set_frame(model, group, &grown);
+                held.extend(placed);
+                true
+            });
+
+        if all {
+            return true;
+        }
+
+        set_frame(model, group, &frame);
+    }
+
+    false
+}
+
+// A frame around what it held and something more
+fn grown(now: &LayoutBox, more: &LayoutBox) -> LayoutBox {
+    let inside = LayoutBox {
+        x: now.x + MARGIN,
+        y: now.y + MARGIN,
+        width: now.width - MARGIN * 2.0,
+        height: now.height - MARGIN * 2.0,
+    };
+
+    if holds(&inside, more) {
+        return *now;
+    }
+
+    around([*now, room_around(more, MARGIN)].into_iter())
+}
+
+fn room_around(at: &LayoutBox, room: f64) -> LayoutBox {
+    LayoutBox {
+        x: at.x - room,
+        y: at.y - room,
+        width: at.width + room * 2.0,
+        height: at.height + room * 2.0,
+    }
+}
+
+// The corner, on the lines of what a frame holds, where a box of this size is clear of it and makes the frame
+// grow the least without reaching what is beside; the highest, then the leftmost of those alike
+fn corner_among(
+    (width, height): (f64, f64),
+    now: &LayoutBox,
+    held: &[LayoutBox],
+    beside: &[LayoutBox],
+) -> Option<(f64, f64)> {
+    let lines = |from: f64, to: f64, size: f64| [to + GAP, from, to - size, from - GAP - size];
+    let xs = held
+        .iter()
+        .flat_map(|one| lines(one.x, one.x + one.width, width));
+    let ys: Vec<f64> = held
+        .iter()
+        .flat_map(|one| lines(one.y, one.y + one.height, height))
+        .collect();
+    let mut best: Option<(f64, f64, f64)> = None;
+
+    for x in xs {
+        for &y in &ys {
+            let at = LayoutBox {
+                x,
+                y,
+                width,
+                height,
+            };
+            let grown = grown(now, &at);
+            let growth = grown.width * grown.height - now.width * now.height;
+            let better = best.is_none_or(|(least, left, top)| (growth, y, x) < (least, top, left));
+
+            if better
+                && !held
+                    .iter()
+                    .any(|one| overlap(&room_around(&at, GAP / 2.0), one))
+                && !beside.iter().any(|one| {
+                    overlap(&with_title(grown), one)
+                        || overlap(&room_around(&at, MARGIN + GAP / 2.0), one)
+                })
+            {
+                best = Some((growth, x, y));
+            }
+        }
+    }
+
+    best.map(|(_, x, y)| (x, y))
 }
 
 /// place_again
@@ -281,7 +448,7 @@ fn lay_out(
     model: &mut Model,
     sizes: &[TableSize],
     sets: &[Set],
-    corner: impl Fn(f64, f64) -> (f64, f64),
+    corner: impl FnOnce(f64, f64) -> (f64, f64),
 ) {
     let going: Vec<(At, usize)> = sets
         .iter()
@@ -319,7 +486,7 @@ fn lay_out(
     }
 }
 
-// What ties the blocks placed: the relations, and the types of the columns
+// What ties the blocks placed: the relations, the types of the columns, and what the views read
 fn ties(model: &Model, sizes: &[TableSize], going: &[(At, usize)]) -> Vec<Tie> {
     let mut index: HashMap<At, usize> = HashMap::new();
 
@@ -366,6 +533,22 @@ fn ties(model: &Model, sizes: &[TableSize], going: &[(At, usize)]) -> Vec<Tie> {
     let names = model.type_names();
 
     for (&at, &from) in &index {
+        if let At::Type(one) = at
+            && let Some(view) = model.types[one].def.view()
+        {
+            for read in super::behaviour::reads_of(model, view) {
+                if let Some(&to) = index.get(&read).filter(|to| **to != from) {
+                    ties.push(Tie {
+                        from,
+                        from_y: f64::from(HEADER),
+                        to,
+                        to_y: f64::from(HEADER),
+                        weight: TYPED,
+                    });
+                }
+            }
+        }
+
         let At::Table(table) = at else { continue };
 
         for column in &model.tables[table].def.columns {

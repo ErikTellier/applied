@@ -1,6 +1,8 @@
 // What a database page holds (docs/specs/database-diagram.md): its tables, its enums and
 // named types, its groups and its relations, read whole through the two small indexes that find the definitions, whatever the
-// board holds beside them; and the marks, what is surely a slip in them.
+// board holds beside them; and what it holds that is no block (docs/specs/database-behaviour.md), its roles, its
+// functions, the rights on its schemas, its extensions. The marks, what is surely a slip in them, are in
+// database_marks.rs.
 //
 // The front reads it when a database page opens (GET /v1/pages/{id}/database), since the chunks it
 // holds are those in view alone, and the agents' tools read and change it (agents/database.rs).
@@ -11,8 +13,8 @@ use applied_contracts::arrow::ArrowFields;
 use applied_contracts::brick::{INSIDE_ORIGIN, INSIDE_PAD, INSIDE_SIDE, inside_origin};
 use applied_contracts::change::{BrickFields, MAX_BATCH, parse_changes};
 use applied_contracts::database::{
-    Column, Definition, Group, Level, Relation, Table, TypeDef, TypeWhat, full_name, named_at,
-    read_definition, same_type, write_definition,
+    Definition, Group, Level, PageDef, Relation, Table, TypeDef, read_definition, read_page_def,
+    write_definition, write_page_def,
 };
 use applied_contracts::database_layout::{
     Placed, RelationEnd, TableSize, relation_ends, table_size, type_size,
@@ -23,8 +25,9 @@ use serde_json::{Value, json};
 
 use crate::arrows::{ARROW_COLUMNS, fields_of};
 use crate::changes::{BRICK_COLUMNS, apply_changes, brick_of_row};
+use crate::database_marks::{Mark, NO_PURPOSE, NOT_FILTERED, marks_of};
 use crate::db::DbError;
-use crate::notebook::page_level;
+use crate::notebook::{page_definition, page_level};
 
 /// Block
 ///
@@ -52,10 +55,13 @@ pub struct Link {
 /// Database
 ///
 /// Usage:  all a page holds of a database, each list in the order things were made, and the page's
-///         level of detail.
+///         level of detail; `types` holds the views too, drawn by the same kind of block; `page` is
+///         what it holds that is no block, `page_rev` how many times that was written.
 #[derive(Clone, Debug, Default)]
 pub struct Database {
     pub level: Level,
+    pub page: PageDef,
+    pub page_rev: i64,
     pub tables: Vec<Block<Table>>,
     pub types: Vec<Block<TypeDef>>,
     pub groups: Vec<Block<Group>>,
@@ -84,8 +90,11 @@ pub fn read_database(connection: &Connection, page: i64) -> Result<Option<Databa
     let Some((region, level)) = page_level(connection, page)? else {
         return Ok(None);
     };
+    let (definition, page_rev) = page_definition(connection, page)?;
     let mut found = Database {
         level,
+        page: read_page_def(&definition).unwrap_or_default(),
+        page_rev,
         ..Database::default()
     };
     let (min, max) = if region == 0 {
@@ -394,157 +403,11 @@ fn around_lock(arrow: bool, id: i64, locked: bool, fields: Value) -> Vec<Value> 
     }
 }
 
-/// Mark
-///
-/// Usage:  what is surely a slip on a page (item 18), told and never refused: its rule, the brick and
-///         the column, or the arrow, it is on, and a sentence that says it. All are listed, and all but
-///         a purpose not said are underlined on the board.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Mark {
-    pub rule: &'static str,
-    pub brick: Option<i64>,
-    pub column: Option<u32>,
-    pub arrow: Option<i64>,
-    pub text: String,
-}
-
-/// The rules of the marks: two tables of the same name, a table without a key, a column without a
-/// type, a relation between two different types, a table nothing says the purpose of.
-pub const SAME_NAME: &str = "sameName";
-pub const NO_KEY: &str = "noKey";
-pub const NO_TYPE: &str = "noType";
-pub const TYPES_DIFFER: &str = "typesDiffer";
-pub const NO_PURPOSE: &str = "noPurpose";
-
-/// marks_of
-///
-/// Args:    database: a page's
-/// Returns: its marks, table by table, then the relations'
-pub fn marks_of(database: &Database) -> Vec<Mark> {
-    let mut names: HashMap<String, usize> = HashMap::new();
-    let mut marks = Vec::new();
-
-    for table in &database.tables {
-        *names.entry(called(&table.def)).or_default() += 1;
-    }
-
-    for table in &database.tables {
-        let name = full_name(&table.def.schema, &table.def.name);
-        let mut mark = |rule: &'static str, column: Option<u32>, text: String| {
-            marks.push(Mark {
-                rule,
-                brick: Some(table.id),
-                column,
-                arrow: None,
-                text,
-            });
-        };
-
-        if names[&called(&table.def)] > 1 {
-            mark(
-                SAME_NAME,
-                None,
-                format!("Another table is named {name} too"),
-            );
-        }
-
-        if !table.def.columns.iter().any(|column| column.key) {
-            mark(NO_KEY, None, format!("{name} has no primary key"));
-        }
-
-        for column in table.def.columns.iter().filter(|c| c.kind.is_empty()) {
-            let text = format!("{name}.{} has no type", column.name);
-            mark(NO_TYPE, Some(column.id), text);
-        }
-
-        if table.def.purpose.is_empty() {
-            mark(NO_PURPOSE, None, format!("Nothing says what {name} is for"));
-        }
-    }
-
-    let types: Vec<(&str, &str)> = database
-        .types
-        .iter()
-        .map(|one| (one.def.schema.as_str(), one.def.name.as_str()))
-        .collect();
-    // A named type points at what it is made of as well as at itself
-    let base = |kind: &str| base_type(kind, &database.types, &types);
-    let joined = database
-        .links
-        .iter()
-        .flat_map(|link| link.def.pairs.iter().map(move |pair| (link, *pair)));
-
-    for (link, (from, to)) in joined {
-        let ends = (
-            column_of(database, link.from, from),
-            column_of(database, link.to, to),
-        );
-
-        if let (Some((from, a)), Some((to, b))) = ends
-            && !a.kind.is_empty()
-            && !b.kind.is_empty()
-            && !same_type(&a.kind, &b.kind)
-            && !same_type(&base(&a.kind), &base(&b.kind))
-        {
-            marks.push(Mark {
-                rule: TYPES_DIFFER,
-                brick: None,
-                column: None,
-                arrow: Some(link.id),
-                text: format!(
-                    "{}.{} is {} and {}.{} is {}",
-                    full_name(&from.schema, &from.name),
-                    a.name,
-                    a.kind,
-                    full_name(&to.schema, &to.name),
-                    b.name,
-                    b.kind
-                ),
-            });
-        }
-    }
-
-    marks
-}
-
-// A table's name as two of the same are told: its schema with it, so that two schemas may each have one
-fn called(table: &Table) -> String {
-    full_name(&table.schema, &table.name).to_lowercase()
-}
-
-// What a column's type is in the end: a named type's own, an enum by its whole name, else the word itself
-fn base_type(kind: &str, types: &[Block<TypeDef>], names: &[(&str, &str)]) -> String {
-    let mut word = kind.to_owned();
-
-    // One made of another, and so on; as many steps as there are types, as two may name each other
-    for _ in 0..types.len() {
-        let Some(at) = named_at(&word, names) else {
-            break;
-        };
-        let def = &types[at].def;
-
-        match &def.what {
-            TypeWhat::Named { kind, .. } if !kind.is_empty() => word.clone_from(kind),
-            _ => return full_name(&def.schema, &def.name),
-        }
-    }
-
-    word
-}
-
-// A table of a page and one of its columns, by their numbers
-fn column_of(database: &Database, table: i64, column: u32) -> Option<(&Table, &Column)> {
-    let table = database.table(table)?;
-    let column = table.columns.iter().find(|found| found.id == column)?;
-
-    Some((table, column))
-}
-
 /// database_json
 ///
 /// Args:    connection: in one reading of the file; page: a page's id
-/// Returns: what the front reads when a database page opens: `{ seq, level, tables, types, groups,
-///          relations, marks }`, each block with its brick's id, its box on the board and its
+/// Returns: what the front reads when a database page opens: `{ seq, level, page, pageRev, tables, types,
+///          views, groups, relations, marks }`, `page` its own definition as it is stored; each block with its brick's id, its box on the board and its
 ///          definition as it is stored, a group with its frame's title, a relation with its arrow's id
 ///          and its two tables' bricks; `seq` the last change it was read after. None when there is no
 ///          such page
@@ -561,11 +424,23 @@ pub fn database_json(connection: &Connection, page: i64) -> Result<Option<Value>
         .optional()?
         .unwrap_or(0);
 
+    let blocks = |views: bool| -> Vec<Value> {
+        database
+            .types
+            .iter()
+            .filter(|one| one.def.view().is_some() == views)
+            .map(block_json)
+            .collect()
+    };
+
     Ok(Some(json!({
         "seq": seq,
         "level": database.level.name(),
         "tables": database.tables.iter().map(block_json).collect::<Vec<_>>(),
-        "types": database.types.iter().map(block_json).collect::<Vec<_>>(),
+        "page": write_page_def(&database.page),
+        "pageRev": database.page_rev,
+        "types": blocks(false),
+        "views": blocks(true),
         "groups": database.groups.iter().map(|group| {
             let mut value = block_json(group);
             value["name"] = json!(group.brick.text);
@@ -599,8 +474,12 @@ fn mark_json(mark: &Mark) -> Value {
     let mut value = json!({
         "rule": mark.rule,
         "text": mark.text,
-        "underlined": mark.rule != NO_PURPOSE,
+        "underlined": mark.rule != NO_PURPOSE && mark.rule != NOT_FILTERED,
     });
+
+    if !mark.name.is_empty() {
+        value["name"] = json!(mark.name);
+    }
 
     if let Some(brick) = mark.brick {
         value["brick"] = json!(brick);

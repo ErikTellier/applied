@@ -19,6 +19,7 @@ mod colours;
 mod containers;
 mod controller;
 mod database;
+mod database_behaviour;
 mod every_layout;
 mod formula_agents;
 mod formulas_set;

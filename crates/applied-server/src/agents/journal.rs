@@ -857,7 +857,11 @@ fn undo_page(connection: &Connection, page: &Value) -> Result<(), ToolError> {
                 set.iter()
                     .any(|(name, value)| settings.get(name) != Some(value))
             }) {
-                return refuse(format!("Page {id}'s style was changed since."));
+                let what = match set.is_some_and(|set| set.contains_key("database")) {
+                    true => "roles, functions, schemas or extensions were",
+                    false => "style was",
+                };
+                return refuse(format!("Page {id}'s {what} changed since."));
             }
 
             update_page(connection, id, page.get("settings").unwrap_or(&Value::Null))?

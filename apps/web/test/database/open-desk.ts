@@ -86,6 +86,9 @@ export async function opened(): Promise<OpenDesk> {
         groups: [],
         relations: [],
         marks: [],
+        views: [],
+        page: '',
+        pageRev: 0,
       }),
     ),
   );
@@ -103,6 +106,7 @@ export async function opened(): Promise<OpenDesk> {
   const tables = new BoardDatabase({
     editor,
     live,
+    history,
     apply: (changes) => {
       history.apply(changes);
     },
@@ -129,12 +133,14 @@ export async function opened(): Promise<OpenDesk> {
   const notices: string[] = [];
   const selection = {
     selected,
+    version: 0,
     get alone(): string | undefined {
       return selected.size === 1 ? [...selected][0] : undefined;
     },
     selectOnly: (keys: string[]): void => {
       selected.clear();
       keys.forEach((key) => selected.add(key));
+      selection.version += 1;
       tell();
     },
     busy: false,

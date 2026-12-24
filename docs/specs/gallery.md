@@ -50,6 +50,7 @@ One made-up product, so that every page has a reason to be there, and the pages 
 10. **Its data** (a database page): nine tables in three groups, with their enums; one tie whose foreign key was left out
     on purpose; what is planned, what is to be removed, and what each thing is for. Beside it, **The workshop's data**: the
     workshop's own database, on a page of its own, five tables in two groups, with no tie between the two.
+    It also says what that database does and who may touch it: views, triggers, functions, roles and rules on rows.
 11. **In flight**: the states of the drone and the decisions of a landing (layers, figures, labels on the arrows).
 12. **The plan**: a board in columns, the team as a tree, what is late.
 13. **The handbook**: a written page: titles, lists, links, highlights, formulas in the sentences.

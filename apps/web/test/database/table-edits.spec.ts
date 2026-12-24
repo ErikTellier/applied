@@ -18,6 +18,7 @@ const add = (table: TableDef, name: string): TableDef => addColumn(table, { name
 const INDEX = {
   name: '',
   unique: false,
+  constraint: false,
   columns: [],
   descending: [],
   condition: '',
@@ -64,6 +65,7 @@ describe('table edits', () => {
     const table = setIndex(add(newTable('orders'), 'total'), 0, {
       name: '',
       unique: false,
+      constraint: false,
       columns: [2],
       descending: [],
       condition: 'total > 0',

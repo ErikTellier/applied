@@ -103,6 +103,25 @@ export function whenText(iso: string, now: Date): string {
 export const countText = (count: number): string =>
   String(count).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
 
+/** What a database page holds, each by its key. */
+type Held = Record<'tables' | 'views' | 'types', { readonly size: number }>;
+
+/**
+ * holdsOf
+ *
+ * Args:    held: a database page's model
+ * Returns: "40 tables, 18 views, 6 types", the views and the types left out when there are none
+ */
+export const holdsOf = ({ tables, views, types }: Held): string =>
+  [
+    { count: tables.size, one: 'table' },
+    { count: views.size, one: 'view' },
+    { count: types.size, one: 'type' },
+  ]
+    .filter(({ count, one }) => count > 0 || one === 'table')
+    .map(({ count, one }) => `${String(count)} ${one}${count === 1 ? '' : 's'}`)
+    .join(', ');
+
 /**
  * pageInfo
  *

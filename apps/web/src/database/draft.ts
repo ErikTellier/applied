@@ -2,7 +2,8 @@
 // told what to become with the definitions the edits give (table-edits.ts), then read as the changes of
 // bricks and arrows that make it so, for one step of the history. Whatever was asked, what it gives
 // holds together: a block has the size its definition calls for, a relation ends on its columns' rows and
-// goes with them, a column typed with an enum follows its name. Pure: no board, no server.
+// goes with them, a column typed with an enum follows its name, as a view does that of a table it reads and a
+// trigger that of its function. Pure: no board, no server.
 //
 // The server does the same for the agents (Model, crates/applied-server/src/agents/database.rs).
 import { ORDER_TOP, SHAPE_ENUM, SHAPE_TABLE } from '@applied/contracts/brick';
@@ -11,15 +12,21 @@ import {
   drawnPair,
   holdsOnce,
   linkingColumn,
+  renamedFunction,
   renamedWord,
   writeDefinition,
+  type BlockDef,
   type ColumnDef,
   type ColumnPair,
   type TypeDef,
   type GroupDef,
   type Named,
+  type PageDef,
   type RelationDef,
+  type RightDef,
+  type TriggerDef,
   type TableDef,
+  type ViewDef,
 } from '@applied/contracts/database';
 import { relationEnds, type TableLayout } from '@applied/contracts/database-layout';
 import type { PageArrangement } from '../api/database.js';
@@ -27,6 +34,7 @@ import type { PageArrow } from '../board/arrows.js';
 import type { EditChange } from '../board/board-editor.js';
 import type { Point } from '../board/camera.js';
 import { keyOf } from '../board/live-layer.js';
+import { recalledRights } from './behaviour-edits.js';
 import {
   layoutOf,
   linkedColumns,
@@ -69,11 +77,11 @@ const drafted = <D>(blocks: ReadonlyMap<string, Block<D>>): Map<string, Drafted<
 /**
  * blockBrick
  *
- * Args:    def: a table or an enum; at: its place and its size; color: its header's
+ * Args:    def: a table, an enum, a named type or a view; at: its place and its size; color: its header's
  * Returns: the brick that is one, on top of the board: all it says is in its definition
  */
 function blockBrick(
-  def: TableDef | TypeDef,
+  def: BlockDef,
   at: { x: number; y: number; width: number; height: number },
   color: number,
 ): BrickFields {
@@ -111,7 +119,9 @@ function blockBrick(
 export class DatabaseDraft {
   private readonly tables: Map<string, Drafted<TableDef>>;
   private readonly types: Map<string, Drafted<TypeDef>>;
+  private readonly views: Map<string, Drafted<ViewDef>>;
   private readonly groups: Map<string, Drafted<GroupDef>>;
+  private held: PageDef;
   // What the page's relations were, and are; a relation left out is deleted
   private readonly links: Map<string, Relation>;
   // The tables whose relations' ends are set again though nothing else of them changed
@@ -130,7 +140,9 @@ export class DatabaseDraft {
   ) {
     this.tables = drafted(model.tables);
     this.types = drafted(model.types);
+    this.views = drafted(model.views);
     this.groups = drafted(model.groups);
+    this.held = model.page;
     this.links = new Map(model.relations);
   }
 
@@ -144,15 +156,25 @@ export class DatabaseDraft {
     return this.types.get(key)?.now.def;
   }
 
+  /** A view's, the same way. */
+  viewOf(key: string): ViewDef | undefined {
+    return this.views.get(key)?.now.def;
+  }
+
+  /** What the page holds that is no block, as the draft has it now. */
+  get page(): PageDef {
+    return this.held;
+  }
+
   /** The relations as the draft has them now, by key. */
   get relations(): ReadonlyMap<string, Relation> {
     return this.links;
   }
 
-  /** The names of the page's tables in a schema, and of its enums and named types together (a column's
+  /** The names of the page's tables and views in a schema, named in one place, and of its enums and named types together (a column's
    * type is one word for both), for a new one's to be free (freeName). */
   tableNames(schema = ''): string[] {
-    return namesIn(this.tables, schema);
+    return [...namesIn(this.tables, schema), ...namesIn(this.views, schema)];
   }
 
   typeNames(schema = ''): string[] {
@@ -160,7 +182,7 @@ export class DatabaseDraft {
   }
 
   /**
-   * addTable, addType
+   * addTable, addType, addView
    *
    * Args:    def: what it is; at: its top left corner; color: its header's
    * Returns: its key, the reference it is made by
@@ -173,16 +195,22 @@ export class DatabaseDraft {
     return this.add(this.types, def, at, color);
   }
 
+  addView(def: ViewDef, at: Point, color = TABLE_COLOR): string {
+    return this.add(this.views, def, at, color);
+  }
+
   /**
    * setTable
    *
    * Args:    key: a table's; def: what it becomes, as an edit gives it
-   * Purpose: the relations of the columns it no longer has are deleted, the others stay on theirs. One
+   * Purpose: the views that read it follow its name. The relations of the columns it no longer has are deleted, the others stay on theirs. One
    *          of several pairs goes whole, as the database drops the constraint: what is left of it would
    *          say something else
    */
   setTable(key: string, def: TableDef): void {
-    this.set(this.tables, key, { def });
+    this.recall(key, () => {
+      this.set(this.tables, key, { def });
+    });
     const columns = new Set(def.columns.map(({ id }) => id));
 
     for (const [link, { from, to, def: ends }] of [...this.links]) {
@@ -195,6 +223,134 @@ export class DatabaseDraft {
         this.unrelate(link);
       }
     }
+  }
+
+  /** A view changed; those that read it follow its name. */
+  setView(key: string, def: ViewDef): void {
+    this.recall(key, () => {
+      this.set(this.views, key, { def });
+    });
+  }
+
+  // A table or a view changed: the views that read it name it as it is called by then
+  private recall(key: string, change: () => void): void {
+    const called = (): Named[] =>
+      [...this.tables.values(), ...this.views.values()].map(({ now }) => now.def);
+    const at = [...this.tables.keys(), ...this.views.keys()].indexOf(key);
+    const before = called();
+    change();
+    const after = called();
+    const [was, now] = [before[at], after[at]];
+
+    if (!was || !now || (was.name === now.name && was.schema === now.schema)) {
+      return;
+    }
+
+    for (const [view, { now: block }] of this.views) {
+      const reads = block.def.reads.map((word) => renamedWord(word, at, before, after) ?? word);
+
+      if (reads.some((word, i) => word !== block.def.reads[i])) {
+        this.set(this.views, view, { def: { ...block.def, reads: [...new Set(reads)] } });
+      }
+    }
+  }
+
+  /**
+   * setPage
+   *
+   * Args:    page: what it holds that is no block, as an edit gives it (behaviour-edits.ts)
+   * Purpose: what names a role or a function called otherwise follows it: the rights and the rules on the rows,
+   *          the triggers
+   */
+  setPage(page: PageDef): void {
+    const { roles, functions } = this.held;
+    this.held = page;
+
+    for (const { id, name } of page.roles) {
+      const was = roles.find((role) => role.id === id)?.name;
+
+      if (was !== undefined && was !== name) {
+        this.recallRole(was, name);
+      }
+    }
+
+    functions.forEach((was, at) => {
+      const now = page.functions.find(({ id }) => id === was.id);
+
+      if (now && (was.name !== now.name || was.schema !== now.schema || was.takes !== now.takes)) {
+        const after = functions.map((one) => (one === was ? now : one));
+
+        const called = <D extends { triggers: TriggerDef[] }>(def: D): D => {
+          const triggers = def.triggers.map((trigger) => {
+            const word = renamedFunction(trigger.function, at, functions, after);
+            return word === null || word === trigger.function
+              ? trigger
+              : { ...trigger, function: word };
+          });
+
+          return triggers.some((trigger, i) => trigger !== def.triggers[i])
+            ? { ...def, triggers }
+            : def;
+        };
+
+        for (const [key, { now: block }] of this.tables) {
+          const def = called(block.def);
+
+          if (def !== block.def) {
+            this.set(this.tables, key, { def });
+          }
+        }
+
+        for (const [key, { now: block }] of this.views) {
+          const def = called(block.def);
+
+          if (def !== block.def) {
+            this.set(this.views, key, { def });
+          }
+        }
+      }
+    });
+  }
+
+  private recallRole(was: string, name: string): void {
+    const recalled = <A extends string, H extends { rights: RightDef<A>[] }>(held: H): H => {
+      const rights = recalledRights(held.rights, was, name);
+      return rights === held.rights ? held : { ...held, rights };
+    };
+
+    for (const [key, { now }] of this.tables) {
+      const policies = now.def.policies.map((policy) =>
+        policy.roles.some((role) => sameName(role, was))
+          ? {
+              ...policy,
+              roles: [...new Set(policy.roles.map((role) => (sameName(role, was) ? name : role)))],
+            }
+          : policy,
+      );
+      const def = recalled(
+        policies.some((policy, i) => policy !== now.def.policies[i])
+          ? { ...now.def, policies }
+          : now.def,
+      );
+
+      if (def !== now.def) {
+        this.set(this.tables, key, { def });
+      }
+    }
+
+    for (const [key, { now }] of this.views) {
+      const def = recalled(now.def);
+
+      if (def !== now.def) {
+        this.set(this.views, key, { def });
+      }
+    }
+
+    this.held = {
+      ...this.held,
+      functions: this.held.functions.map((one) => recalled(one)),
+      schemas: this.held.schemas.map((one) => recalled(one)),
+    };
   }
 
   /**
@@ -260,6 +416,7 @@ export class DatabaseDraft {
     delete block.height;
     this.set(this.tables, key, block);
     this.set(this.types, key, block);
+    this.set(this.views, key, block);
     this.set(this.groups, key, to);
   }
 
@@ -277,7 +434,7 @@ export class DatabaseDraft {
     for (const at of to.blocks) {
       const key = keyOf(at.id);
 
-      if (this.tables.has(key) || this.types.has(key)) {
+      if (this.tables.has(key) || this.types.has(key) || this.views.has(key)) {
         this.place(key, { x: at.x, y: at.y });
       } else {
         this.free.set(key, at);
@@ -288,10 +445,10 @@ export class DatabaseDraft {
   /** The page's other objects moved with their group, each with its box as it was. */
   readonly free = new Map<string, PageArrangement['blocks'][number]>();
 
-  /** A table or an enum deleted, with the relations of a table; the columns typed with an enum keep the
+  /** A table, an enum or a view deleted, with the relations of a table; the columns typed with an enum keep the
    * word. */
   remove(key: string): void {
-    if (this.tables.delete(key) || this.types.delete(key)) {
+    if (this.tables.delete(key) || this.types.delete(key) || this.views.delete(key)) {
       this.deleted.add(key);
 
       for (const [link, { from, to }] of [...this.links]) {
@@ -414,6 +571,7 @@ export class DatabaseDraft {
         toEnd: 'one',
         onDelete: '',
         unenforced: false,
+        name: '',
         purpose: '',
         state: 'inPlace',
         ...given,
@@ -474,7 +632,12 @@ export class DatabaseDraft {
 
     this.holdMembers(linked);
 
-    for (const [key, { was, now }] of [...this.tables, ...this.types, ...this.groups]) {
+    for (const [key, { was, now }] of [
+      ...this.tables,
+      ...this.types,
+      ...this.views,
+      ...this.groups,
+    ]) {
       const { def } = now;
       const size = def.kind === 'group' ? now : sizeOf(def, level, linked.get(key));
       const at = { x: now.x, y: now.y, width: size.width, height: size.height };
@@ -572,7 +735,8 @@ export class DatabaseDraft {
     }
 
     for (const key of this.deleted) {
-      const was = this.model.tables.get(key) ?? this.model.types.get(key);
+      const was =
+        this.model.tables.get(key) ?? this.model.types.get(key) ?? this.model.views.get(key);
 
       if (was?.locked === true) {
         return undefined;
@@ -588,7 +752,7 @@ export class DatabaseDraft {
 
   // A group whose table grew, its frame made to hold it still: the person's own room around it is kept
   private holdMembers(linked: ReadonlyMap<string, ReadonlySet<number>>): void {
-    for (const [key, { was, now }] of [...this.tables, ...this.types]) {
+    for (const [key, { was, now }] of [...this.tables, ...this.types, ...this.views]) {
       const group = now.parent === undefined ? undefined : this.groups.get(now.parent);
 
       if (!was || !group || group.now.locked || now.def === was.def) {
@@ -619,7 +783,7 @@ export class DatabaseDraft {
     return [...this.types.values()].map(({ now }) => now.def);
   }
 
-  private add<D extends TableDef | TypeDef>(
+  private add<D extends BlockDef>(
     blocks: Map<string, Drafted<D>>,
     def: D,
     { x, y }: Point,
@@ -645,10 +809,7 @@ export class DatabaseDraft {
   }
 }
 
-const namesIn = (
-  blocks: ReadonlyMap<string, Drafted<TableDef | TypeDef>>,
-  schema: string,
-): string[] =>
+const namesIn = (blocks: ReadonlyMap<string, Drafted<BlockDef>>, schema: string): string[] =>
   [...blocks.values()]
     .filter(({ now }) => sameName(now.def.schema, schema))
     .map(({ now }) => now.def.name);
@@ -662,8 +823,8 @@ const arrowUpdate = (id: string, fields: Partial<PageArrow>): EditChange => ({
 
 // What a block's brick changes in, `at` where it is and the size it takes
 function brickDifference(
-  was: Block<TableDef | TypeDef | GroupDef>,
-  now: Block<TableDef | TypeDef | GroupDef>,
+  was: Block<BlockDef | GroupDef>,
+  now: Block<BlockDef | GroupDef>,
   at: { x: number; y: number; width: number; height: number },
 ): Partial<BrickFields> {
   const fields: Partial<BrickFields> = {};

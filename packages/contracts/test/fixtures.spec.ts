@@ -20,19 +20,26 @@ import {
 import {
   type Definition,
   type Named,
+  type PageDef,
   type RelationDef,
   type TypeDef,
   type Level,
   drawnPair,
+  functionAt,
+  type FunctionDef,
   holdsOnce,
   linkingColumn,
   namedAt,
   nextTint,
+  renamedFunction,
   renamedWord,
   readDefinition,
   sameType,
+  readPageDef,
   type TableDef,
+  type ViewDef,
   writeDefinition,
+  writePageDef,
 } from '../src/board.database.js';
 import { arrangeGraph, type GraphLink, type GraphPlaced } from '../src/board.graph.js';
 import {
@@ -281,6 +288,7 @@ describe('the shared fixtures', () => {
   it('reads each definition of a database page, and lays its blocks out, as recorded', () => {
     interface Cases {
       definitions: { text: string; read: Definition | null; valid: boolean }[];
+      pages: { text: string; read: PageDef | null; valid: boolean }[];
       layouts: {
         definition: string;
         level: Level;
@@ -296,6 +304,14 @@ describe('the shared fixtures', () => {
       }[];
       names: { word: string; at: number }[];
       renames: { word: string; at: number; before: Named[]; after: Named[]; now: string | null }[];
+      called: { word: string; functions: FunctionDef[]; at: number }[];
+      recalled: {
+        word: string;
+        at: number;
+        before: FunctionDef[];
+        after: FunctionDef[];
+        now: string | null;
+      }[];
       tints: { used: number[]; next: number }[];
       types: { definition: string; level: Level; layout: TypeLayout }[];
       ends: { name: string; from: PlacedCase; to: PlacedCase; ends: unknown }[];
@@ -312,13 +328,34 @@ describe('the shared fixtures', () => {
       }[];
     }
     const [
-      { definitions, layouts, types, names, renames, tints, ends, drawn, once, widths, links },
+      {
+        definitions,
+        pages,
+        layouts,
+        types,
+        names,
+        renames,
+        called,
+        recalled,
+        tints,
+        ends,
+        drawn,
+        once,
+        widths,
+        links,
+      },
     ] = read('database') as [Cases];
 
     for (const { text, read: recorded, valid } of definitions) {
       const got = readDefinition(text);
       expect(got, text).toEqual(recorded);
       expect(got !== null && writeDefinition(got) === text, text).toBe(valid);
+    }
+
+    for (const { text, read: recorded, valid } of pages) {
+      const got = readPageDef(text);
+      expect(got, text).toEqual(recorded);
+      expect(got !== null && writePageDef(got) === text, text).toBe(valid);
     }
 
     for (const { definition, level, linked, layout, parts } of layouts) {
@@ -333,7 +370,7 @@ describe('the shared fixtures', () => {
     }
 
     for (const { definition, level, layout } of types) {
-      expect(typeLayout(readDefinition(definition) as TypeDef, level)).toEqual(layout);
+      expect(typeLayout(readDefinition(definition) as TypeDef | ViewDef, level)).toEqual(layout);
     }
 
     for (const { word, at } of names) {
@@ -342,6 +379,14 @@ describe('the shared fixtures', () => {
 
     for (const { word, at, before, after, now } of renames) {
       expect(renamedWord(word, at, before, after), word).toBe(now);
+    }
+
+    for (const { word, functions, at } of called) {
+      expect(functionAt(word, functions), word).toBe(at);
+    }
+
+    for (const { word, at, before, after, now } of recalled) {
+      expect(renamedFunction(word, at, before, after), word).toBe(now);
     }
 
     for (const { used, next } of tints) {

@@ -145,6 +145,9 @@ export interface NotebookPage extends Partial<PageSettings> {
   /** A whiteboard, a page of variables (docs/specs/variables-pages.md) or a database's (docs/specs/
    * database-diagram.md), a board too; a whiteboard when absent. */
   kind?: PageKind;
+  /** How many times what a database page holds that is no block was written (docs/specs/database-behaviour.md):
+   * its text is read with its database. */
+  databaseRev?: number;
 }
 
 /** What a page is. */
@@ -190,7 +193,7 @@ export interface NotebookOrder {
  * Usage:  thrown by a change the API refused, `status` and `message` saying why (409 for the last
  * section or page, which stay).
  */
-class NotebookRefused extends Error {
+export class NotebookRefused extends Error {
   constructor(
     readonly status: number,
     message: string,
@@ -273,6 +276,8 @@ export function updatePage(
     title?: string;
     view?: PageView;
     folded?: boolean;
+    database?: string;
+    databaseRev?: number;
   } & Partial<PageSettings>,
 ): Promise<NotebookPage> {
   return send('PATCH', `/v1/pages/${String(id)}`, body);

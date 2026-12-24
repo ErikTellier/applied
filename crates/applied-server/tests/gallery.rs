@@ -475,10 +475,42 @@ fn shows_the_drone_s_data_as_a_database_with_all_a_page_of_it_holds() {
     // One database a page: what one knows of the other is an ordinary column, never a relation
     assert!(!workshop.to_string().contains("\"enforced\":false"));
 
-    // The example has no slip, and says what every table is for; each type is with the tables of its group
-    for page in [own, workshop] {
-        assert_eq!(page["marks"], json!([]));
+    // What a page says the database does and who may touch it, on the workshop's (docs/specs/database-behaviour.md)
+    let named = |what: &str| {
+        let list = workshop[what].as_array().expect("a list").iter();
+        list.filter_map(|one| one["name"].as_str())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(named("views"), ["open_orders", "late_orders", "to_buy"]);
+    assert_eq!(named("roles"), ["mechanic", "storekeeper", "office"]);
+    assert_eq!(named("functions").len(), 5);
+    assert_eq!(workshop["extensions"], json!(["citext", "pg_trgm"]));
+    let shown = workshop.to_string();
 
+    for said in [
+        "\"keyOrder\":[\"part_no\",\"order_id\"]",
+        "\"name\":\"order_parts_spare_fkey\"",
+        "\"function\":\"refuse_deletion\"",
+        "\"update(due_on)\"",
+        "\"revoked\":[\"delete\"]",
+        "\"filtered\":true",
+        "\"state\":\"planned\"",
+    ] {
+        assert!(shown.contains(said), "nothing of it {said}");
+    }
+
+    // Each page says what every table is for, and each type is with the tables of its group. No page has a
+    // slip but one on purpose, listed under To check: of the three tables with a site, one is not filtered
+    assert_eq!(own["marks"], json!([]));
+    assert_eq!(
+        workshop["marks"].as_array().map(Vec::len),
+        Some(1),
+        "{}",
+        workshop["marks"]
+    );
+    assert!(workshop["marks"][0].to_string().contains("machines"));
+
+    for page in [own, workshop] {
         for one in ["enums", "types"]
             .iter()
             .flat_map(|what| page[*what].as_array().expect("types"))

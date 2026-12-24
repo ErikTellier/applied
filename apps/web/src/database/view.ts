@@ -17,10 +17,21 @@ import { exactBox, lineWidth, type CssRect, type Outline } from '../board/overla
 import { isDark } from '../board/page-look.js';
 import type { Rect } from '../board/rect.js';
 import type { Selection } from '../board/selection.js';
+import { readsOf } from './access.js';
 import { BlockLayer, type PictureFrame } from './block-picture.js';
 import { eachBlock, type SeenBlock } from './blocks.js';
 import { FarTitles } from './far-titles.js';
-import { focusOf, keptLit, typesOf, type Focus, type Target, type TypeOf } from './focus.js';
+import {
+  focusOf,
+  keptLit,
+  lightingKept,
+  lightingOf,
+  typesOf,
+  type Focus,
+  type Lighting,
+  type Target,
+  type TypeOf,
+} from './focus.js';
 import {
   columnOf,
   HANDLES_FROM,
@@ -36,6 +47,7 @@ import { HoverLayer, type Marked } from './hover-picture.js';
 import type { DatabaseModel } from './model.js';
 import { cardOf, PurposeCard } from './purpose-card.js';
 import type { Slips } from './slips.js';
+import { ViewLines } from './view-lines.js';
 import { inState, type Shown } from './states.js';
 import { cornerAt, detailAt } from './table-paint.js';
 
@@ -58,6 +70,9 @@ export interface DatabaseStage {
   viewport: () => Viewport;
   upload: (source: ImageSource) => void;
 }
+
+/** A block's box on the board. */
+type Rectangle = Readonly<Record<'x' | 'y' | 'width' | 'height', number>>;
 
 /** What the view needs of the page's database. */
 export interface ViewHost {
@@ -85,9 +100,18 @@ export class DatabaseView {
   private readonly listeners = new Set<() => void>();
   private stage: DatabaseStage | undefined;
   private card: PurposeCard | undefined;
+  private lines: ViewLines | undefined;
   /** The one state shown, undefined for the whole page, and how many things there are of each. */
   only: Shown | undefined;
   states: Readonly<Record<Shown, number>> = { planned: 0, remove: 0 };
+  /** The role or the function whose tables are lit, undefined for none. */
+  lighting: Lighting | undefined;
+  /** The selection's version when it was asked: one made since ends it (editing/desk.ts). */
+  lightingSince = -1;
+  // What that lights, undefined too for a function that no trigger calls
+  private lights: Focus | undefined;
+  // The page's own part as last seen, to follow a role by its number when it is called otherwise
+  private pageSeen: DatabaseModel['page'] | undefined;
   private readonly abort = new AbortController();
   // Where the pointer is on the canvas, in CSS pixels, undefined away from it; whether a button is held
   private pointer: { x: number; y: number } | undefined;
@@ -251,6 +275,7 @@ export class DatabaseView {
     this.stage = stage;
     this.blocks.attach({ upload: stage.upload, redraw: this.host.redraw });
     const { canvas } = stage;
+    this.lines = new ViewLines(canvas);
     const options = { signal: this.abort.signal, passive: true };
 
     if (canvas.parentElement) {
@@ -325,6 +350,20 @@ export class DatabaseView {
       this.only = undefined;
     }
 
+    const { page } = this.host.model();
+
+    if (this.lighting && this.pageSeen && this.pageSeen !== page) {
+      this.lighting = lightingKept(this.lighting, this.pageSeen, page);
+    }
+
+    this.pageSeen = page;
+    this.refocus();
+  }
+
+  /** What a role may touch, or the tables whose triggers call a function, lit alone; undefined for neither. */
+  lightUp(lighting: Lighting | undefined): void {
+    this.lighting = lighting;
+    this.lightingSince = this.stage?.selection.version ?? -1;
     this.refocus();
   }
 
@@ -384,6 +423,11 @@ export class DatabaseView {
     }
 
     this.mark();
+
+    if (stage && view && this.lines?.none === false) {
+      this.lines.draw(view, stage.viewport(), this.boxOf);
+    }
+
     this.titles.draw(host.model(), live.origin, frame.scale, ratio, this.pressed);
 
     return count;
@@ -394,6 +438,7 @@ export class DatabaseView {
     clearTimeout(this.lightTimer);
     clearTimeout(this.cardTimer);
     this.card?.destroy();
+    this.lines?.destroy();
     this.listeners.clear();
     this.blocks.destroy();
     this.marks.destroy();
@@ -401,7 +446,32 @@ export class DatabaseView {
     this.layer.destroy({ children: true });
   }
 
+  // A block as it is drawn, else as the model has it: one end of a line may be out of view
+  private readonly boxOf = (key: string): Rectangle | undefined => {
+    const { tables, views } = this.host.model();
+    return this.blocks.placedAt(key)?.block ?? tables.get(key) ?? views.get(key);
+  };
+
+  // The views whose lines are shown: those selected, and the one pointed at
+  private linesOf(model: DatabaseModel, selected: readonly Target[]): [string, string][] {
+    const { hoverTarget: hovered } = this;
+    const alone = this.lights !== undefined || this.only !== undefined;
+    const views = new Set(
+      [...selected, ...(hovered && !alone && !this.hushed ? [hovered] : [])].flatMap(({ key }) =>
+        model.views.has(key) ? [key] : [],
+      ),
+    );
+
+    return [...views].flatMap((view) =>
+      [...new Set(readsOf(model, view).map(({ block }) => block?.key))].flatMap(
+        (read): [string, string][] => (read === undefined || read === view ? [] : [[view, read]]),
+      ),
+    );
+  }
+
   private marked: { key: string; marked: Marked }[] = [];
+  // The views whose lines are shown
+  private joined: ReadonlySet<string> = new Set();
   private marksStale = false;
   private markNear = false;
   private level: DatabaseModel['level'] = 'all';
@@ -422,8 +492,8 @@ export class DatabaseView {
 
   // Whether a block is in no group, its name on the page's own background: a group's ground is always pale
   private free(key: string): boolean {
-    const { tables, types, groups } = this.host.model();
-    const parent = (tables.get(key) ?? types.get(key))?.parent;
+    const { tables, types, views, groups } = this.host.model();
+    const parent = (tables.get(key) ?? types.get(key) ?? views.get(key))?.parent;
     return parent === undefined || !groups.has(parent);
   }
 
@@ -495,20 +565,31 @@ export class DatabaseView {
     const model = this.host.model();
     const hovered = this.hoverTarget;
     const selected = this.selectedTargets(model);
-    const { only } = this;
-    this.blocks.faint = only !== undefined;
+    const { only, lighting } = this;
+    const lights = lighting && lightingOf(lighting, model);
+    this.lights = lights;
+    const pairs = this.linesOf(model, selected);
+    this.joined = new Set(pairs.map(([view]) => view));
+
+    if (this.lines) {
+      this.lines.pairs = pairs;
+    }
+
+    this.blocks.faint = only !== undefined && lights === undefined;
     const next = this.hushed
       ? undefined
-      : only !== undefined
-        ? keptLit(inState(model, only), selected)
-        : (keptLit(hovered && focusOf([hovered], model, this.typeOf), selected) ??
-          focusOf(selected, model, this.typeOf));
+      : (lights ??
+        (only !== undefined
+          ? keptLit(inState(model, only), selected)
+          : (keptLit(hovered && focusOf([hovered], model, this.typeOf), selected) ??
+            focusOf(selected, model, this.typeOf))));
 
     if (next === undefined && this.focus === undefined) {
       return;
     }
 
     this.focus = next;
+    this.blocks.may = next?.may;
     this.host.editor.arrows.light(next?.relations);
     this.host.redraw();
   }
@@ -521,7 +602,7 @@ export class DatabaseView {
 
       if (model.relations.has(selected)) {
         targets.push({ kind: 'relation', key: selected });
-      } else if (model.tables.has(key) || model.types.has(key)) {
+      } else if (model.tables.has(key) || model.types.has(key) || model.views.has(key)) {
         const column = this.column?.key === key ? this.column.column : null;
         targets.push({ kind: 'block', key, column });
       }
@@ -585,6 +666,10 @@ export class DatabaseView {
 
     const shown = pressed || this.hushed ? [] : this.shown();
 
+    for (const key of this.joined) {
+      rows.set(key, []);
+    }
+
     for (const { key } of pointed ? [pointed, ...shown] : shown) {
       if (!rows.has(key)) {
         rows.set(key, []);
@@ -606,6 +691,7 @@ export class DatabaseView {
             linked &&
             new Set([...linked].filter((id) => !def?.columns.find((one) => one.id === id)?.key)),
           part: pointed?.key === key ? pointed.part : undefined,
+          reads: this.joined.has(key),
           handles: shown.find((one) => one.key === key),
         },
       });
@@ -637,7 +723,9 @@ export class DatabaseView {
     const placed = under.kind === 'block' ? this.blocks.placedAt(under.key) : undefined;
     const view = stage.view();
     const near = detailAt(view.scale) === 'full';
-    const card = cardOf(under, this.host.model(), near);
+    const may = under.kind === 'block' ? this.focus?.may?.get(under.key) : undefined;
+    const role = this.lighting?.kind === 'role' ? this.lighting.role : '';
+    const card = cardOf(under, this.host.model(), near, may && { role, may });
 
     if (!card) {
       return;

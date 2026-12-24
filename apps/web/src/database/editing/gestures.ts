@@ -130,7 +130,7 @@ export function freePlace(
   middle: Point,
   size: { width: number; height: number },
 ): Point {
-  const blocks = [...model.tables.values(), ...model.types.values()];
+  const blocks = [...model.tables.values(), ...model.types.values(), ...model.views.values()];
   const start = { x: middle.x - size.width / 2, y: middle.y - size.height / 2 };
   const height = Math.max(size.height, ROOM);
   const free = ({ x, y }: Point): boolean =>

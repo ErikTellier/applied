@@ -3,10 +3,11 @@
 // counts and what lies under each result, the words matched marked whatever their accents, a result
 // picked by a press or by the arrows and Enter, the results kept after it, the search asked again
 // on another page, the pages given back by Escape and the cross.
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react';
 import type { Notebook, NotebookPage } from '../../src/api/notebook.js';
 import type { FoundInTree, TreeFound } from '../../src/api/project.js';
 import { SEARCH_WAIT_MS } from '../../src/ui/found-text.js';
+import { useOpenLine } from '../../src/ui/inspector/database/open-line.js';
 import { TreeSearch } from '../../src/ui/shell/tree-search.js';
 
 beforeAll(() => {
@@ -186,5 +187,20 @@ describe('TreeSearch', () => {
     expect(screen.getByRole('option', { name: /When it was seen/u }).id).not.toMatch(/\s/u);
     fireEvent.click(row);
     expect(calls.onPick).toHaveBeenCalledWith({ page: 1, object: '#60', box: BOX, column: 2 });
+  });
+
+  it('asks for the line of a role, which has no place on the board', async () => {
+    const role = { kind: 'role', id: 4, text: 'report', page: 3, of: 'role' } as FoundInTree;
+    const calls = await typed('report', { ...FOUND, elsewhere: { found: [role], more: false } });
+    fireEvent.click(screen.getByRole('option', { name: /^report/u }));
+    expect(calls.onPick).toHaveBeenCalledWith({ page: 3, line: { kind: 'role', id: 4 } });
+
+    // Open in the panel of its page, once: not in another's, nor again
+    const opened = (page: number) =>
+      renderHook(() => useOpenLine((place) => 'page' in place && place.page === page)).result
+        .current[0];
+    expect(opened(1)).toBeUndefined();
+    expect(opened(3)).toEqual({ kind: 'role', id: 4 });
+    expect(opened(3)).toBeUndefined();
   });
 });

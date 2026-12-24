@@ -1,10 +1,13 @@
 // What the project's search finds in its databases (docs/specs/database-diagram.md, item 16): the tables,
 // their columns, the enums and their values, the named types, by name and by what is written about them, and
-// what a group or a relation is for. The words are looked for in the definitions as they read, never in their
+// what a group or a relation is for; and its views, its triggers, its row rules, and its page's roles, functions and
+// extensions (docs/specs/database-behaviour.md, item 12). The words are looked for in the definitions as they read, never in their
 // JSON, whose own words ("kind", "purpose") would find every table. Read through the two small indexes of the
 // definitions, so that a board of a million bricks costs no more here than one of a hundred.
 
-use applied_contracts::database::{Definition, Table, TypeDef, TypeWhat, read_definition};
+use applied_contracts::database::{
+    Definition, PageDef, Table, TypeDef, TypeWhat, function_name, read_definition, read_page_def,
+};
 use applied_contracts::fold::fold;
 use rusqlite::Connection;
 
@@ -14,9 +17,12 @@ use crate::db::DbError;
 ///
 /// Usage:  something found: the brick or the arrow it is on, its box, the title of the group it is in;
 ///         `text`, what holds the words; `of`, what that is said of ("auth.session.user_id" for what a
-///         column is for), "" when the text is the name itself; the column to select, if one.
+///         column is for), "" when the text is the name itself; the column to select, if one. A role,
+///         a function or an extension has no place on the board: `held` says which it is and on which
+///         page, `id` being its number there.
 pub struct DatabaseHit {
     pub arrow: bool,
+    pub held: Option<(&'static str, i64)>,
     pub id: i64,
     pub at: [f64; 4],
     pub group: Option<String>,
@@ -81,6 +87,63 @@ fn in_table(table: &Table, holds: &dyn Fn(&str) -> bool) -> Vec<Said> {
         }
     }
 
+    let triggers = table.triggers.iter().map(|one| (&one.name, &one.purpose));
+    let policies = table.policies.iter().map(|one| (&one.name, &one.purpose));
+    found.extend(in_named(&name, triggers.chain(policies), holds));
+
+    found
+}
+
+// The triggers and the row rules of a block, each its name and what it is for
+fn in_named<'a>(
+    of: &str,
+    list: impl Iterator<Item = (&'a String, &'a String)>,
+    holds: &dyn Fn(&str) -> bool,
+) -> Vec<Said> {
+    let mut found = Vec::new();
+
+    for (its, purpose) in list {
+        if holds(its) {
+            found.push((true, its.clone(), of.to_owned(), None));
+        }
+
+        if holds(purpose) {
+            found.push((false, purpose.clone(), format!("{of}.{its}"), None));
+        }
+    }
+
+    found
+}
+
+// What a page holds that is no block: what it is, its number, and what is found in it
+fn in_page(
+    page: &PageDef,
+    holds: &dyn Fn(&str) -> bool,
+) -> Vec<(&'static str, u32, bool, String, String)> {
+    let roles = page
+        .roles
+        .iter()
+        .map(|one| ("role", one.id, one.name.clone(), one.purpose.as_str()));
+    let functions = page
+        .functions
+        .iter()
+        .map(|one| ("function", one.id, function_name(one), one.purpose.as_str()));
+    let extensions = page
+        .extensions
+        .iter()
+        .map(|one| ("extension", 0, one.clone(), ""));
+    let mut found = Vec::new();
+
+    for (kind, id, name, purpose) in roles.chain(functions).chain(extensions) {
+        if holds(&name) {
+            found.push((kind, id, true, name.clone(), kind.to_owned()));
+        }
+
+        if holds(purpose) {
+            found.push((kind, id, false, purpose.to_owned(), name));
+        }
+    }
+
     found
 }
 
@@ -113,6 +176,22 @@ fn in_type(def: &TypeDef, holds: &dyn Fn(&str) -> bool) -> Vec<Said> {
         }
     }
 
+    if let TypeWhat::View(view) = &def.what {
+        for column in &view.columns {
+            if holds(&column.name) {
+                found.push((true, column.name.clone(), name.clone(), None));
+            }
+
+            if holds(&column.purpose) {
+                let whole = format!("{name}.{}", column.name);
+                found.push((false, column.purpose.clone(), whole, None));
+            }
+        }
+
+        let triggers = view.triggers.iter().map(|one| (&one.name, &one.purpose));
+        found.extend(in_named(&name, triggers, holds));
+    }
+
     found
 }
 
@@ -141,15 +220,20 @@ pub fn find_in_databases(
                 Some(Definition::Group(group)) if holds(&group.purpose) => {
                     vec![(false, group.purpose, row.get(6)?, None)]
                 }
-                Some(Definition::Relation(relation)) if holds(&relation.purpose) => {
-                    vec![(false, relation.purpose, String::new(), None)]
-                }
+                Some(Definition::Relation(relation)) => [
+                    (true, relation.name, String::new(), None),
+                    (false, relation.purpose, String::new(), None),
+                ]
+                .into_iter()
+                .filter(|(_, text, _, _)| holds(text))
+                .collect(),
                 _ => continue,
             };
 
             for (named, text, of, column) in said {
                 let hit = DatabaseHit {
                     arrow,
+                    held: None,
                     id: row.get(0)?,
                     at: [row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?],
                     group: row.get(7)?,
@@ -159,6 +243,28 @@ pub fn find_in_databases(
                 };
                 (if named { &mut names } else { &mut written }).push(hit);
             }
+        }
+    }
+
+    let mut statement =
+        connection.prepare_cached("SELECT id, database FROM page WHERE database <> ''")?;
+    let mut rows = statement.query([])?;
+
+    while let Some(row) = rows.next()? {
+        let page = read_page_def(row.get_ref(1)?.as_str().unwrap_or("")).unwrap_or_default();
+
+        for (kind, id, named, text, of) in in_page(&page, &holds) {
+            let hit = DatabaseHit {
+                arrow: false,
+                held: Some((kind, row.get(0)?)),
+                id: i64::from(id),
+                at: [0.0; 4],
+                group: None,
+                text,
+                of,
+                column: None,
+            };
+            (if named { &mut names } else { &mut written }).push(hit);
         }
     }
 

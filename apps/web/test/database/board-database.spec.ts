@@ -1,10 +1,11 @@
 // A page's database on the board's own editor and history (src/database/board-database.ts), the server
 // answered for: what the page holds follows the bricks whoever changes them, each edit is one step, and
 // a table deleted takes its relations and gets them back.
-import { writeDefinition } from '@applied/contracts/database';
+import { NO_PAGE, writeDefinition, writePageDef } from '@applied/contracts/database';
 import { BoardEditor } from '../../src/board/board-editor.js';
 import { History } from '../../src/board/history.js';
 import { LiveLayer } from '../../src/board/live-layer.js';
+import { addRole, changeRole, grant, setExtensions } from '../../src/database/behaviour-edits.js';
 import { BoardDatabase } from '../../src/database/board-database.js';
 import type { DatabaseModel } from '../../src/database/model.js';
 import { changeColumn, newTable } from '../../src/database/table-edits.js';
@@ -17,6 +18,9 @@ const read = (tables: object[] = []) => ({
   groups: [],
   relations: [],
   marks: [],
+  views: [],
+  page: '',
+  pageRev: 0,
 });
 
 function shown(tables?: object[]) {
@@ -30,6 +34,7 @@ function shown(tables?: object[]) {
   const database = new BoardDatabase({
     editor,
     live,
+    history,
     apply: (changes) => {
       history.apply(changes);
     },
@@ -199,5 +204,60 @@ describe('a page changed elsewhere', () => {
     database.described(5);
     await new Promise((resolve) => setTimeout(resolve));
     expect(names(database.model)).toEqual(['orders']);
+  });
+
+  it('undoes and redoes what is of the page itself with the blocks it changed, one step', async () => {
+    const { database, history, revert } = shown();
+    await database.ready;
+    const sent: unknown[] = [];
+    vi.stubGlobal('fetch', (_: string, init?: { body?: string }) => {
+      sent.push(init?.body === undefined ? undefined : JSON.parse(init.body));
+      return Promise.resolve(Response.json({ ...read(), databaseRev: sent.length }));
+    });
+    await database.edit((draft) => {
+      draft.setPage(addRole(draft.page, { name: 'desk' })?.page ?? draft.page);
+      draft.addTable(grant(newTable('loan'), 'desk', 'select', 'given'), { x: 0, y: 0 });
+      return true;
+    });
+    expect(history.undoCount).toBe(1);
+    // The role called otherwise: the page and the table in one step
+    await database.edit((draft) => {
+      draft.setPage(changeRole(draft.page, 1, { name: 'counter' }));
+      return true;
+    });
+    const roles = (): unknown[] => [
+      ...database.model.page.roles.map(({ name }) => name),
+      ...[...database.model.tables.values()].flatMap(({ def }) => def.rights[0]?.role),
+    ];
+    expect(roles()).toEqual(['counter', 'counter']);
+    expect(history.undoCount).toBe(2);
+    revert('undo');
+    expect(roles()).toEqual(['desk', 'desk']);
+    revert('undo');
+    expect(roles()).toEqual([]);
+    revert('redo');
+    revert('redo');
+    expect(roles()).toEqual(['counter', 'counter']);
+    // Of the page alone, a step too
+    await database.edit((draft) => {
+      draft.setPage(setExtensions(draft.page, ['pgcrypto']));
+      return true;
+    });
+    expect(history.undoCount).toBe(3);
+    revert('undo');
+    expect(database.model.page.extensions).toEqual([]);
+    expect(roles()).toEqual(['counter', 'counter']);
+    expect(sent[0]).toMatchObject({ databaseRev: 0 });
+  });
+
+  it('reads the page again when its own part was written elsewhere', async () => {
+    const { database } = shown();
+    await database.ready;
+    const page = writePageDef(addRole(NO_PAGE, { name: 'desk' })?.page ?? NO_PAGE);
+    vi.stubGlobal('fetch', () => Promise.resolve(Response.json({ ...read(), page, pageRev: 3 })));
+    database.show({ id: 1, region: 0, databaseRev: 3 });
+    await vi.waitFor(() => {
+      expect(database.model.page.roles).toHaveLength(1);
+    });
   });
 });

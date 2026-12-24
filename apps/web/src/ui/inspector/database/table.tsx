@@ -1,18 +1,23 @@
 // A table's panel (docs/specs/database-diagram.md, item 8 and step DB6): its columns, a press on one
 // selecting it on the board; its description; its schema, how much of it is shown, its state and its
 // colour; its indexes with their order, the condition of those that hold not every row and what they are for;
-// its rules. A condition and a rule are kept as they are written: nothing reads them.
+// its rules; the order of its key when several columns are of it; and what docs/specs/database-behaviour.md adds,
+// its triggers, who may touch it and which rows each may see. A condition and a rule are kept as they are written:
+// nothing reads them.
 import { useState, type ReactElement } from 'react';
 import type { IndexDef, TableDef, TypeDef } from '@applied/contracts/database';
 import { typeLabel } from '@applied/contracts/database-layout';
 import type { DatabaseDesk } from '../../../database/editing/desk.js';
 import { columnIcon, ownKind } from '../../../database/icons.js';
 import type { DatabaseModel, TableBlock } from '../../../database/model.js';
-import { setIndex, setRule } from '../../../database/table-edits.js';
+import { keyOf, moveKey, setIndex, setRule } from '../../../database/table-edits.js';
 import { IconButton, IconChoices, MinusIcon, PlusIcon, Section, Switch } from '../controls.js';
 import { colourOf } from '../shared.js';
 import { Swatches } from '../swatches.js';
+import { AccessSection } from './access.js';
+import { useOpenLine } from './open-line.js';
 import {
+  Arrow,
   DescriptionSection,
   Glyph,
   Item,
@@ -22,6 +27,8 @@ import {
   StateRow,
   TextRow,
 } from './parts.js';
+import { Rows } from './rows.js';
+import { Triggers } from './triggers.js';
 
 const LEVELS = levels('Name alone');
 
@@ -61,10 +68,15 @@ export function TablePanel({
   named: readonly TypeDef[];
 }): ReactElement {
   const { key, def } = block;
+  const [open, toggle] = useOpenLine(
+    (place) => 'block' in place && desk.keyOf(place.block) === desk.keyOf(key),
+  );
+  const lines = { desk, table: key, def, model, open, toggle };
 
   return (
     <>
       <Columns desk={desk} block={block} named={named} />
+      <KeyOrder desk={desk} table={key} def={def} />
       <DescriptionSection
         value={def.purpose}
         set={(purpose) => {
@@ -109,6 +121,16 @@ export function TablePanel({
       </Section>
       <Indexes desk={desk} table={key} def={def} />
       <Rules desk={desk} table={key} def={def} />
+      <Triggers {...lines} />
+      <AccessSection
+        desk={desk}
+        of={{ block: key }}
+        rights={def.rights}
+        columns={def.columns.map(({ id, name }) => ({ value: id, name }))}
+        open={open}
+        toggle={toggle}
+      />
+      <Rows {...lines} />
     </>
   );
 }
@@ -174,6 +196,54 @@ function Columns({
   );
 }
 
+// The order of a primary key of several columns, which is not always theirs in the table
+function KeyOrder({
+  desk,
+  table,
+  def,
+}: {
+  desk: DatabaseDesk;
+  table: string;
+  def: TableDef;
+}): ReactElement | null {
+  const order = keyOf(def);
+  const move = (column: number, to: number) => () => {
+    desk.setTable(table, (now) => moveKey(now, column, to));
+  };
+
+  return order.length < 2 ? null : (
+    <Section title="Primary key">
+      <ol className="db-insp-list" aria-label="Primary key">
+        {order.map((id, at) => {
+          const name = def.columns.find((column) => column.id === id)?.name ?? '';
+
+          return (
+            <li key={id} className="db-insp-key">
+              <span className="db-insp-rank">{at + 1}</span>
+              <span className="db-insp-words" title={name}>
+                {name}
+              </span>
+              <span className="insp-grow" />
+              <IconButton
+                label={`Move ${name} up in the key`}
+                icon={<Arrow />}
+                disabled={at === 0 ? 'It is the first' : undefined}
+                press={move(id, at - 1)}
+              />
+              <IconButton
+                label={`Move ${name} down in the key`}
+                icon={<Arrow down />}
+                disabled={at === order.length - 1 ? 'It is the last' : undefined}
+                press={move(id, at + 1)}
+              />
+            </li>
+          );
+        })}
+      </ol>
+    </Section>
+  );
+}
+
 function Indexes({
   desk,
   table,
@@ -205,6 +275,7 @@ function Indexes({
               set(def.indexes.length, {
                 name: '',
                 unique: false,
+                constraint: false,
                 columns: [first.id],
                 descending: [],
                 condition: '',
@@ -236,6 +307,7 @@ function Indexes({
                   .join(', ')}
               </span>
             }
+            said={index.constraint ? <span className="db-insp-said">constraint</span> : undefined}
             remove={() => {
               set(at, null);
             }}
@@ -277,6 +349,17 @@ function Indexes({
                 change({ unique });
               }}
             />
+            {/* A constraint holds every row, in no order said */}
+            {index.unique && index.condition === '' && index.descending.length === 0 && (
+              <Switch
+                label="Constraint"
+                tip="A unique constraint of the table, rather than a unique index alone"
+                value={index.constraint}
+                set={(constraint) => {
+                  change({ constraint });
+                }}
+              />
+            )}
             <TextRow
               label="Description"
               of="the index"

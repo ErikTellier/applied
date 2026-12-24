@@ -8,7 +8,15 @@
 // The letters' widths are a table written here rather than a font measured: the two sides then agree
 // to the unit, whatever font a computer draws with.
 import { SIDE_E, SIDE_W } from './board.arrow.js';
-import type { ColumnDef, Level, Named, State, TableDef, TypeDef } from './board.database.js';
+import type {
+  ColumnDef,
+  Level,
+  Named,
+  State,
+  TableDef,
+  TypeDef,
+  ViewDef,
+} from './board.database.js';
 
 /** The parts' heights, the least and the most width, in board units, from the approved drawing (step
  * DB6). A block is its name, `HEADER` high, then its card: `EDGE` of line and room, its rows, `EDGE`
@@ -30,16 +38,20 @@ export const NOTE_SIZE = 11;
 export const ICON = 14;
 export const ONCE = 12;
 
+/** The room between a row's type and its marks, and the width of the "may be empty" one, a letter. */
+export const MARK_GAP = 5;
+export const EMPTY = 6;
+
 // The room at a row's sides, its card's line included; between its icon and its name; between its
-// name and its type; between its type and its marks, the "may be empty" one being a letter; between a
-// name's icon and the name; the line the name is written on, over the card
+// name and its type; between a name's icon and the name; the line the name is written on, over the card
 const PAD = 11;
 const GAP = 8;
 const APART = 16;
-const MARK_GAP = 5;
-const EMPTY = 6;
 const NAME_GAP = 5;
 const NAME_LINE = 18;
+// Between the signs at the right of a name (its triggers', its row rules'); before a key column's rank
+const SIGN_GAP = 3;
+const RANK_GAP = 4;
 const MAX_TYPE = 240;
 // The most room a schema takes before a name
 const MAX_SCHEMA = 160;
@@ -102,7 +114,8 @@ export interface Handles {
 }
 
 /** A column's row: its box and its parts' boxes. `empty` and `unique` are the marks', null for a column
- * without: the "held once" one before the type, the "?" after it. */
+ * without: the "held once" one before the type, the "?" after it. `rank` is its place in the primary key,
+ * after its name, null when the table says no order for its key. */
 export interface RowLayout {
   column: number;
   box: Box;
@@ -111,6 +124,7 @@ export interface RowLayout {
   type: Box;
   empty: Box | null;
   unique: Box | null;
+  rank: Box | null;
   handles: Handles;
 }
 
@@ -128,16 +142,21 @@ interface BlockLayout {
   state: Box | null;
 }
 
-/** A table's block: its rows, the two handles of the whole table, at its card's middle, and `add`, the
+/** A table's block: at the right of its name, the signs that it has triggers and that its rows are filtered,
+ * null for a table without (their room is then no part of its width); its rows, the two handles of the whole table, at its card's middle, and `add`, the
  * button that adds a column, across the bottom side. */
 export interface TableLayout extends BlockLayout {
+  triggers: Box | null;
+  filtered: Box | null;
   rows: RowLayout[];
   handles: Handles;
   add: Box;
 }
 
-/** An enum's or a named type's block, and its rows (typeRows). */
+/** An enum's, a named type's or a view's block, and its rows (typeRows); at the right of a view's name, the sign
+ * that it has triggers, null without any. */
 export interface TypeLayout extends BlockLayout {
+  triggers: Box | null;
   rows: Box[];
 }
 
@@ -188,6 +207,7 @@ export function tableLayout(
   const shown = table.columns.filter(
     (column) => own === 'all' || (own === 'keys' && (column.key || linked.has(column.id))),
   );
+  const signs = Number(table.triggers.length > 0) + Number(table.filtered);
   const block = blockLayout(
     table,
     shown.map(
@@ -196,24 +216,56 @@ export function tableLayout(
         ICON +
         GAP +
         textWidth(column.name, NAME_SIZE, column.key) +
+        rankWidth(table, column) +
         APART +
         typeWidth(column) +
         (column.empty ? MARK_GAP + EMPTY : 0) +
         (column.unique ? MARK_GAP + ONCE : 0),
     ),
+    signs,
   );
   const { width, height, card } = block;
 
   return {
     ...block,
-    rows: shown.map((column, at) => rowLayout(column, rowTop(at), width)),
+    triggers: table.triggers.length > 0 ? signAt(block, 0) : null,
+    filtered: table.filtered ? signAt(block, signs - 1) : null,
+    rows: shown.map((column, at) => rowLayout(column, rowTop(at), width, rankWidth(table, column))),
     handles: handlesAt(card.y + card.height / 2, width),
     add: { x: (width - ADD) / 2, y: height - ADD / 2, width: ADD, height: ADD },
   };
 }
 
-// A block's card and the line of its name, for its rows' widths, one a row
-function blockLayout(called: Named & { state: State }, wanted: readonly number[]): BlockLayout {
+// The box of a sign at the right of a block's name, by its place among them
+const signAt = ({ name, header, card }: BlockLayout, at: number): Box =>
+  iconIn(
+    name.x + name.width + GAP + at * (ICON + SIGN_GAP),
+    0,
+    card.y === 0 ? header.height : NAME_LINE,
+  );
+
+/**
+ * keyRank
+ *
+ * Args:    table; column: one of its columns' number
+ * Returns: its place in the primary key, from 1, as its row shows it; 0 when the table says no order
+ */
+export const keyRank = ({ keyOrder }: Pick<TableDef, 'keyOrder'>, column: number): number =>
+  keyOrder.indexOf(column) + 1;
+
+function rankWidth(table: TableDef, { id }: ColumnDef): number {
+  const rank = keyRank(table, id);
+
+  return rank === 0 ? 0 : RANK_GAP + textWidth(String(rank), NOTE_SIZE, false);
+}
+
+// A block's card and the line of its name, for its rows' widths, one a row, and how many signs it has
+function blockLayout(
+  called: Named & { state: State },
+  wanted: readonly number[],
+  count = 0,
+): BlockLayout {
+  const signs = count === 0 ? 0 : GAP + count * (ICON + SIGN_GAP) - SIGN_GAP;
   const bare = wanted.length === 0;
   const schema =
     called.schema === ''
@@ -226,7 +278,7 @@ function blockLayout(called: Named & { state: State }, wanted: readonly number[]
   const nameAt = from + ICON + NAME_GAP + schema;
   // A medium name is counted as a semi-bold one, a little wider
   const header =
-    nameAt + textWidth(called.name, NAME_SIZE, true) + (said === 0 ? 0 : GAP + said) + from;
+    nameAt + textWidth(called.name, NAME_SIZE, true) + signs + (said === 0 ? 0 : GAP + said) + from;
   const width = Math.min(MAX_WIDTH, Math.max(bare ? BARE_MIN_WIDTH : MIN_WIDTH, header, ...wanted));
   const line = bare ? BARE : NAME_LINE;
   const height = bare ? BARE : HEADER + EDGE * 2 + wanted.length * ROW;
@@ -239,7 +291,7 @@ function blockLayout(called: Named & { state: State }, wanted: readonly number[]
     header: { x: 0, y: 0, width, height: bare ? BARE : HEADER },
     icon: iconIn(from, 0, line),
     schema: schema === 0 ? null : box(from + ICON + NAME_GAP, schema),
-    name: box(nameAt, width - nameAt - from - (said === 0 ? 0 : GAP + said)),
+    name: box(nameAt, width - nameAt - from - signs - (said === 0 ? 0 : GAP + said)),
     state: said === 0 ? null : box(width - from - said, said),
   };
 }
@@ -248,7 +300,7 @@ function blockLayout(called: Named & { state: State }, wanted: readonly number[]
 const rowTop = (at: number): number => HEADER + EDGE + at * ROW;
 
 // A column's row, its top at `y`: its type at the right between its marks, the name in what is left
-function rowLayout(column: ColumnDef, y: number, width: number): RowLayout {
+function rowLayout(column: ColumnDef, y: number, width: number, ranked: number): RowLayout {
   const type = typeWidth(column);
   let end = width - PAD;
   let empty: Box | null = null;
@@ -268,15 +320,18 @@ function rowLayout(column: ColumnDef, y: number, width: number): RowLayout {
   }
 
   const nameAt = PAD + ICON + GAP;
+  const room = end - APART - nameAt - ranked;
+  const rankAt = nameAt + Math.min(room, textWidth(column.name, NAME_SIZE, column.key)) + RANK_GAP;
 
   return {
     column: column.id,
     box: { x: 0, y, width, height: ROW },
     icon: iconIn(PAD, y, ROW),
-    name: { x: nameAt, y, width: end - APART - nameAt, height: ROW },
+    name: { x: nameAt, y, width: room, height: ROW },
     type: said,
     empty,
     unique,
+    rank: ranked === 0 ? null : { x: rankAt, y, width: ranked - RANK_GAP, height: ROW },
     handles: handlesAt(y + ROW / 2, width),
   };
 }
@@ -301,42 +356,75 @@ function handlesAt(middle: number, width: number): Handles {
   return { left: box(0), right: box(width) };
 }
 
+/** A row of a block without columns to join: what it says, and at its right, in small, what goes with it;
+ * and what it is: a value of an enum, what a named type is made of, or what a view reads, its condition, one
+ * of its columns; whether that one may be empty. */
+export interface TypeRow {
+  text: string;
+  note: string;
+  empty?: boolean;
+  of: 'value' | 'base' | 'reads' | 'condition' | 'column';
+}
+
 /**
  * typeRows
  *
- * Args:    def: an enum or a named type
- * Returns: what its rows say, and at their right, in small: an enum's values; the type a named type is
- *          made of with the first line of the check it keeps
+ * Args:    def: an enum, a named type or a view
+ * Returns: its rows: an enum's values; the type a named type is made of with the first line of the check
+ *          it keeps; what a view reads, the first line of its condition when it has one, then its own
+ *          columns with their types
  */
-export function typeRows(def: TypeDef): { text: string; note: string }[] {
-  return def.kind === 'enum'
-    ? def.values.map(({ name }) => ({ text: name, note: '' }))
-    : [{ text: typeLabel(def), note: def.check.split('\n')[0] ?? '' }];
+export function typeRows(def: TypeDef | ViewDef): TypeRow[] {
+  const first = (text: string): string => text.split('\n')[0] ?? '';
+
+  switch (def.kind) {
+    case 'enum':
+      return def.values.map(({ name }) => ({ text: name, note: '', of: 'value' }));
+    case 'type':
+      return [{ text: typeLabel(def), note: first(def.check), of: 'base' }];
+    case 'view':
+      return [
+        { text: def.reads.join(', '), note: '', of: 'reads' },
+        ...(def.condition === ''
+          ? []
+          : [{ text: first(def.condition), note: '', of: 'condition' } as const]),
+        ...def.columns.map((column): TypeRow => ({
+          text: column.name,
+          note: typeLabel(column),
+          empty: column.empty,
+          of: 'column',
+        })),
+      ];
+  }
 }
 
 /**
  * typeLayout
  *
- * Args:    def: an enum or a named type; level: its page's level of detail: its rows are shown at "all"
- *          alone
+ * Args:    def: an enum, a named type or a view; level: its page's level of detail: its rows are shown at
+ *          "all" alone
  * Returns: its block's size and its parts' boxes
  */
-export function typeLayout(def: TypeDef, level: Level): TypeLayout {
+export function typeLayout(def: TypeDef | ViewDef, level: Level): TypeLayout {
   const rows = level === 'all' ? typeRows(def) : [];
+  const triggers = def.kind === 'view' && def.triggers.length > 0;
   const block = blockLayout(
     def,
     rows.map(
-      ({ text, note }) =>
+      ({ text, note, empty = false }) =>
         PAD * 2 +
         ICON +
         GAP +
         textWidth(text, NAME_SIZE, false) +
-        (note === '' ? 0 : APART + textWidth(note, NOTE_SIZE, false)),
+        (note === '' ? 0 : APART + textWidth(note, NOTE_SIZE, false)) +
+        (empty ? MARK_GAP + EMPTY : 0),
     ),
+    Number(triggers),
   );
 
   return {
     ...block,
+    triggers: triggers ? signAt(block, 0) : null,
     rows: rows.map((_, at) => ({ x: 0, y: rowTop(at), width: block.width, height: ROW })),
   };
 }

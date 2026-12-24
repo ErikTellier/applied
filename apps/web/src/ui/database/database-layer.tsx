@@ -13,7 +13,7 @@ import {
   type ReactElement,
   type ReactNode,
 } from 'react';
-import type { ColumnDef } from '@applied/contracts/database';
+import type { ColumnDef, Level } from '@applied/contracts/database';
 import {
   BARE,
   EDGE,
@@ -24,13 +24,15 @@ import {
   type Box,
 } from '@applied/contracts/database-layout';
 import { boardToScreen, type Point } from '../../board/camera.js';
+import { newView } from '../../database/behaviour-edits.js';
 import type { DatabaseDesk, DeskState, Drag } from '../../database/editing/desk.js';
 import type { Face, Field, Way } from '../../database/editing/fields.js';
 import { splitType, typesOffered, type TypeChoice } from '../../database/editing/types-offered.js';
-import { ICONS, kindIcon } from '../../database/icons.js';
-import { layoutOf } from '../../database/model.js';
+import { ICONS, kindIcon, type IconName } from '../../database/icons.js';
+import { layoutOf, sizeOf } from '../../database/model.js';
 import { PathIcon } from '../shell/dock-icons.js';
 import { RelationBar } from './relation-bar.js';
+import { TableBar } from './table-bar.js';
 import './database-layer.css';
 
 // What stands around a field's text: its border and its padding, so that the text stays where it is read
@@ -50,10 +52,14 @@ const DOCK_PX = 74;
  */
 export function DatabaseLayer({ desk }: { desk: DatabaseDesk }): ReactElement | null {
   const state = useSyncExternalStore(desk.subscribe, desk.get);
-  const { field, drag, relating } = state;
-  const bar = relating && <RelationBar desk={desk} relating={relating} />;
+  const { field, drag, relating, making, coming } = state;
+  const bar = relating ? (
+    <RelationBar desk={desk} relating={relating} />
+  ) : (
+    making && <TableBar desk={desk} making={making} />
+  );
 
-  if (!field && !drag) {
+  if (!field && !drag && !coming) {
     return bar ?? null;
   }
 
@@ -66,6 +72,7 @@ export function DatabaseLayer({ desk }: { desk: DatabaseDesk }): ReactElement | 
         )}
         {field?.of === 'value' && <NewValue desk={desk} field={field} />}
         {field && <FieldOver key={openedAs(field)} desk={desk} field={field} state={state} />}
+        {coming && <ComingView desk={desk} at={coming} level={state.model.level} />}
         {drag?.kind === 'column' && <MovedColumn desk={desk} drag={drag} state={state} />}
         {drag?.kind === 'relation' && <ComingRelation desk={desk} drag={drag} state={state} />}
       </div>
@@ -513,6 +520,50 @@ function TypeList({
     </div>
   );
 }
+
+// The view a click would make, where it would be: its name, and what its rows are to say
+function ComingView({
+  desk,
+  at,
+  level,
+}: {
+  desk: DatabaseDesk;
+  at: Point;
+  level: Level;
+}): ReactElement {
+  const element = useRef<HTMLDivElement>(null);
+  const { width, height } = sizeOf(NEW_VIEW, level);
+  useFollowing(() => {
+    const corner = { x: at.x - width / 2, y: at.y - height / 2 };
+    moveTo(element.current, boardToScreen(desk.view, desk.viewport, corner), desk.view.scale);
+  });
+  const line = (icon: IconName, text: string, own = ''): ReactElement => (
+    <div className={`db-ghost-row${own}`}>
+      <PathIcon d={ICONS[icon]} size={14} />
+      {text}
+    </div>
+  );
+
+  return (
+    <div ref={element} className="db-over">
+      <div className="db-ghost" data-testid="coming-view" style={{ width }}>
+        {level === 'all' ? (
+          <>
+            {line('view', NEW_VIEW.name, ' name')}
+            <div className="db-ghost-card">
+              {line('table', 'Reads')}
+              {line('filter', 'Only when')}
+            </div>
+          </>
+        ) : (
+          <div className="db-ghost-card alone">{line('view', NEW_VIEW.name, ' name')}</div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+const NEW_VIEW = newView('view');
 
 // A column on its way: the line where it lands, and its row with the pointer
 function MovedColumn({

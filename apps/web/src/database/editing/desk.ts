@@ -8,9 +8,11 @@ import {
   nextTint,
   type GroupDef,
   type Level,
+  type PageDef,
   type RelationDef,
   type TableDef,
   type TypeDef,
+  type ViewDef,
 } from '@applied/contracts/database';
 import { partAt } from '@applied/contracts/database-layout';
 import { isArrowKey } from '../../board/arrows.js';
@@ -22,6 +24,7 @@ import type { ShellStore, Tool } from '../../board/shell-store.js';
 import type { PageMark } from '../../api/database.js';
 import type { BoardDatabase } from '../board-database.js';
 import type { DatabaseDraft, Joined } from '../draft.js';
+import type { Lighting } from '../focus.js';
 import type { BlockPart } from '../hover.js';
 import type { Shown } from '../states.js';
 import {
@@ -31,6 +34,7 @@ import {
   type DatabaseModel,
   type TableBlock,
   type TypeBlock,
+  type ViewBlock,
 } from '../model.js';
 import {
   addColumn,
@@ -43,6 +47,7 @@ import {
   newNamedType,
   newTable,
 } from '../table-edits.js';
+import { newView } from '../behaviour-edits.js';
 import { faceAt, faceOf, fieldAfter, fieldAt, type Face, type Field, type Way } from './fields.js';
 import { freePlace, joiningOf, landingOf, type Joining, type Landing } from './gestures.js';
 import { detailAt } from '../table-paint.js';
@@ -54,7 +59,10 @@ import { splitType } from './types-offered.js';
 export interface DeskHost {
   tables: BoardDatabase;
   editor: Pick<BoardEditor, 'keyNow' | 'arrowRoute'>;
-  selection: Pick<Selection, 'alone' | 'selected' | 'selectOnly' | 'busy' | 'editing' | 'isLocked'>;
+  selection: Pick<
+    Selection,
+    'alone' | 'selected' | 'selectOnly' | 'busy' | 'editing' | 'isLocked' | 'version'
+  >;
   shell: Pick<ShellStore, 'get' | 'subscribe'>;
   history: { begin: () => void; end: () => void };
   view: () => View;
@@ -70,7 +78,7 @@ export interface DeskHost {
 
 /** What is selected alone, when it is of the database. */
 export interface Target {
-  kind: 'table' | 'type' | 'relation' | 'group';
+  kind: 'table' | 'type' | 'view' | 'relation' | 'group';
   key: string;
 }
 
@@ -102,9 +110,18 @@ export interface DeskState {
   marks: readonly PageMark[];
   states: Readonly<Record<Shown, number>>;
   only: Shown | undefined;
+  /** The role or the function whose tables are lit. */
+  lighting?: Lighting | undefined;
   /** What the Relation tool draws next, while it is the tool in use. */
   relating?: Relating | undefined;
+  /** What the Table tool makes, while it is the tool in use; and where a view it would make is shown, its
+   * middle under the pointer. */
+  making?: Making | undefined;
+  coming?: Point | undefined;
 }
+
+/** What the Table tool makes. */
+export type Making = 'table' | 'view';
 
 /** How a relation drawn with its tool is: its counts of rows and whether a foreign key guarantees it. */
 export type Relating = Pick<RelationDef, 'fromEnd' | 'toEnd' | 'unenforced'>;
@@ -223,11 +240,11 @@ export class DatabaseDesk {
     return this.host.tables.keyOf(key);
   }
 
-  /** A table's or a type's block as it is now, by any key it had. */
-  block(key: string): TableBlock | TypeBlock | undefined {
+  /** A table's, a type's or a view's block as it is now, by any key it had. */
+  block(key: string): TableBlock | TypeBlock | ViewBlock | undefined {
     const now = this.host.tables.keyOf(key);
-    const { tables, types } = this.state.model;
-    return tables.get(now) ?? types.get(now);
+    const { tables, types, views } = this.state.model;
+    return tables.get(now) ?? types.get(now) ?? views.get(now);
   }
 
   /**
@@ -277,7 +294,7 @@ export class DatabaseDesk {
   }
 
   // The block there, without what stands past its sides
-  private blockAt({ x, y }: Point): TableBlock | TypeBlock | undefined {
+  private blockAt({ x, y }: Point): TableBlock | TypeBlock | ViewBlock | undefined {
     const under = this.host.tables.view.partAtPoint(x, y, false);
     return under?.kind === 'block' ? this.block(under.key) : undefined;
   }
@@ -369,6 +386,10 @@ export class DatabaseDesk {
   move(input: PointerInput): boolean {
     const { held } = this;
     const { x, y } = input.board;
+
+    if (this.state.making === 'view') {
+      this.set({ coming: { x, y } });
+    }
 
     if (held?.kind === 'place' || held?.kind === 'add' || held?.kind === 'nothing') {
       return true;
@@ -535,6 +556,12 @@ export class DatabaseDesk {
     this.host.focus();
   }
 
+  /** What the Table tool makes next chosen: a table each time the tool is taken up. */
+  setMaking(making: Making): void {
+    this.set({ making, coming: undefined });
+    this.host.focus();
+  }
+
   /** A double click: the text under it opened; whether there was a block of the database there. */
   doubleClick(input: PointerInput): boolean {
     if (this.host.shell.get().tool !== 'select') {
@@ -576,6 +603,8 @@ export class DatabaseDesk {
 
   /** The pointer left the board. */
   leave(): void {
+    this.set({ coming: undefined });
+
     if (!this.held) {
       this.cursor = undefined;
     }
@@ -991,13 +1020,45 @@ export class DatabaseDesk {
     });
   }
 
-  /** What tables, enums and named types all have. */
+  /** A view, the same way. */
+  setView(key: string, change: (def: ViewDef) => ViewDef): void {
+    this.edit((draft) => {
+      const now = this.host.tables.keyOf(key);
+      const def = draft.viewOf(now);
+      const next = def && change(def);
+
+      if (!next || next === def) {
+        return false;
+      }
+
+      draft.setView(now, next);
+      return true;
+    });
+  }
+
+  /** What the page holds that is no block, its roles, its functions, the same way: what names one called
+   * otherwise follows, in the same step. */
+  setPage(change: (page: PageDef) => PageDef): void {
+    this.edit((draft) => {
+      const next = change(draft.page);
+
+      if (next === draft.page) {
+        return false;
+      }
+
+      draft.setPage(next);
+      return true;
+    });
+  }
+
+  /** What tables, enums, named types and views all have. */
   setNamed(
     key: string,
     fields: Partial<Pick<TableDef, 'schema' | 'name' | 'purpose' | 'state'>>,
   ): void {
     this.setTable(key, (def) => ({ ...def, ...fields }));
     this.setType(key, (def) => ({ ...def, ...fields }));
+    this.setView(key, (def) => ({ ...def, ...fields }));
   }
 
   /** A block given another name, its own kept for an empty one. */
@@ -1018,6 +1079,21 @@ export class DatabaseDesk {
   /** One state shown alone; undefined for the whole page. */
   showOnly(state: Shown | undefined): void {
     this.host.tables.showOnly(state);
+  }
+
+  /** What a role may touch, or the tables a function serves, lit alone; undefined for neither. */
+  light(focus: Lighting | undefined): void {
+    this.host.tables.light(focus);
+  }
+
+  /** The page shown, by its id. */
+  get pageId(): number {
+    return this.page;
+  }
+
+  /** Nothing selected: the panel is the page's. */
+  showPage(): void {
+    this.host.selection.selectOnly([]);
   }
 
   /** The view moved to what a mark is on, selected. */
@@ -1049,7 +1125,7 @@ export class DatabaseDesk {
   }
 
   /** The view moved to a table, selected. */
-  goTo({ key, x, y, width, height }: TableBlock | TypeBlock): void {
+  goTo({ key, x, y, width, height }: TableBlock | TypeBlock | ViewBlock): void {
     this.host.go(key, { x, y, width, height });
   }
 
@@ -1099,9 +1175,9 @@ export class DatabaseDesk {
         return false;
       }
 
-      const { onDelete, unenforced, purpose, state } = link.def;
+      const { name, onDelete, unenforced, purpose, state } = link.def;
       draft.unrelate(key);
-      const said = { onDelete, unenforced, purpose, state };
+      const said = { name, onDelete, unenforced, purpose, state };
       return draft.relate({ table: link.from, column }, { table }, said) !== undefined;
     });
   }
@@ -1139,7 +1215,9 @@ export class DatabaseDesk {
     const { tool } = this.host.shell.get();
     const def =
       tool === 'table'
-        ? newTable('table')
+        ? this.state.making === 'view'
+          ? newView('view')
+          : newTable('table')
         : tool === 'enum'
           ? newEnum('enum')
           : newNamedType('type');
@@ -1167,12 +1245,15 @@ export class DatabaseDesk {
     this.host.setTool('select');
     this.edit(
       (draft) => {
-        const names = def.kind === 'table' ? draft.tableNames() : draft.typeNames();
+        const names =
+          def.kind === 'table' || def.kind === 'view' ? draft.tableNames() : draft.typeNames();
         const free = freeName(def.name, names);
         key =
           def.kind === 'table'
             ? draft.addTable({ ...def, name: free }, corner, color)
-            : draft.addType({ ...def, name: free }, corner, color);
+            : def.kind === 'view'
+              ? draft.addView({ ...def, name: free }, corner, color)
+              : draft.addType({ ...def, name: free }, corner, color);
         return true;
       },
       () => {
@@ -1262,12 +1343,24 @@ export class DatabaseDesk {
     if (relating !== this.state.relating) {
       this.set({ relating });
     }
+
+    if ((tool === 'table') !== (this.state.making !== undefined)) {
+      this.set({ making: tool === 'table' ? 'table' : undefined, coming: undefined });
+    }
   }
 
   // The page's database, and what of it is selected, read again
   private sync(): void {
     const { selection, tables } = this.host;
-    const { model } = tables;
+    const { model, view } = tables;
+
+    // Something selected since: the panel that asked for the light has gone, and with it what would end it. Told
+    // of it, the desk is back here
+    if (view.lighting && selection.selected.size > 0 && selection.version !== view.lightingSince) {
+      tables.light(undefined);
+      return;
+    }
+
     const { alone } = selection;
     const was = this.state;
     const now = alone === undefined ? undefined : this.targetOf(alone, model);
@@ -1284,7 +1377,8 @@ export class DatabaseDesk {
     const lost =
       field !== undefined &&
       !model.tables.has(tables.keyOf(field.key)) &&
-      !model.types.has(tables.keyOf(field.key));
+      !model.types.has(tables.keyOf(field.key)) &&
+      !model.views.has(tables.keyOf(field.key));
 
     if (lost) {
       this.endNaming();
@@ -1307,6 +1401,7 @@ export class DatabaseDesk {
       marks: tables.marks,
       states: tables.view.states,
       only: tables.view.only,
+      lighting: tables.view.lighting,
       target,
       several:
         alone === undefined &&
@@ -1328,9 +1423,11 @@ export class DatabaseDesk {
       ? { kind: 'table', key: block }
       : model.types.has(block)
         ? { kind: 'type', key: block }
-        : model.groups.has(block)
-          ? { kind: 'group', key: block }
-          : undefined;
+        : model.views.has(block)
+          ? { kind: 'view', key: block }
+          : model.groups.has(block)
+            ? { kind: 'group', key: block }
+            : undefined;
   }
 
   // What is drawn follows: the ties of the column selected are the ones lit, and nothing is lit, dimmed nor

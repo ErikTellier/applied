@@ -17,6 +17,7 @@ import { Glyph } from './parts.js';
 import { RelationPanel } from './relation.js';
 import { TablePanel } from './table.js';
 import { TypePanel } from './types.js';
+import { ViewPanel } from './view.js';
 import './panel.css';
 
 /**
@@ -46,7 +47,11 @@ export function DatabasePanel({
   const group = target?.kind === 'group' ? model.groups.get(desk.keyOf(target.key)) : undefined;
   const named = [...model.types.values()].map(({ def }) => def);
   const table = block?.def.kind === 'table' ? { ...block, def: block.def } : undefined;
-  const type = block && block.def.kind !== 'table' ? { ...block, def: block.def } : undefined;
+  const type =
+    block?.def.kind === 'enum' || block?.def.kind === 'type'
+      ? { ...block, def: block.def }
+      : undefined;
+  const view = block?.def.kind === 'view' ? { ...block, def: block.def } : undefined;
   const column = table?.def.columns.find(({ id }) => id === state.column);
   // The key it was selected by: saved, a block has another, and what is being written stays there
   const at = target?.key;
@@ -69,15 +74,17 @@ export function DatabasePanel({
             kind: type.def.kind === 'enum' ? 'Enum' : 'Named type',
             icon: type.def.kind,
           }
-        : relation
-          ? {
-              name: `${model.tables.get(relation.from)?.def.name ?? ''} to ${model.tables.get(relation.to)?.def.name ?? ''}`,
-              kind: 'Relation',
-              icon: 'relation',
-            }
-          : group
-            ? { name: group.name, kind: 'Group', icon: 'group' }
-            : { name: `${String(state.several)} objects`, kind: 'Selection' };
+        : view
+          ? { name: view.def.name, kind: 'View', icon: 'view' }
+          : relation
+            ? {
+                name: `${model.tables.get(relation.from)?.def.name ?? ''} to ${model.tables.get(relation.to)?.def.name ?? ''}`,
+                kind: 'Relation',
+                icon: 'relation',
+              }
+            : group
+              ? { name: group.name, kind: 'Group', icon: 'group' }
+              : { name: `${String(state.several)} objects`, kind: 'Selection' };
 
   return (
     <div
@@ -111,6 +118,8 @@ export function DatabasePanel({
         <TablePanel key={at} desk={desk} block={table} model={model} named={named} />
       ) : type ? (
         <TypePanel key={at} desk={desk} block={type} named={named} />
+      ) : view ? (
+        <ViewPanel key={at} desk={desk} block={view} model={model} named={named} />
       ) : relation ? (
         <RelationPanel desk={desk} relation={relation} model={model} />
       ) : group ? (

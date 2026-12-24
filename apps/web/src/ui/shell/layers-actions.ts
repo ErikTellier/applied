@@ -295,17 +295,18 @@ export class LayerActions {
     if (
       database &&
       block !== undefined &&
-      (database.model.tables.has(block) || database.model.types.has(block))
+      (['tables', 'types', 'views'] as const).some((of) => database.model[of].has(block))
     ) {
       if (given !== '') {
         await database.edit((draft) => {
           const table = draft.table(block);
           const type = draft.typeOf(block);
+          const view = draft.viewOf(block);
           // The row says "schema.name": what is written before a dot is the schema, which stays as it is
           // when the name alone is written
           const dot = given.indexOf('.');
           const name = given.slice(dot + 1).trim();
-          const schema = dot < 0 ? (table ?? type)?.schema : given.slice(0, dot).trim();
+          const schema = dot < 0 ? (table ?? type ?? view)?.schema : given.slice(0, dot).trim();
 
           if (name === '' || schema === undefined) {
             return false;
@@ -315,6 +316,8 @@ export class LayerActions {
             draft.setTable(block, { ...table, name, schema });
           } else if (type && (type.name !== name || type.schema !== schema)) {
             draft.setType(block, { ...type, name, schema });
+          } else if (view && (view.name !== name || view.schema !== schema)) {
+            draft.setView(block, { ...view, name, schema });
           } else {
             return false;
           }

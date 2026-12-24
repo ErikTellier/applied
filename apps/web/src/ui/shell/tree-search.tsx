@@ -9,7 +9,15 @@ import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import { DEFAULT_PAGE_TITLE } from '@applied/contracts/title';
 import type { Notebook } from '../../api/notebook.js';
 import { searchTree, type FoundInTree, type TreeFound } from '../../api/project.js';
-import { besideText, lineWith, Marked, SEARCH_WAIT_MS, type Pick } from '../found-text.js';
+import {
+  besideText,
+  lineWith,
+  Marked,
+  pageLine,
+  SEARCH_WAIT_MS,
+  type Pick,
+} from '../found-text.js';
+import { askPicked } from '../inspector/database/open-line.js';
 import './tree-search.css';
 
 /**
@@ -53,7 +61,9 @@ const titled = (title: string | undefined): string =>
 // An object's row: under it its frame on the page shown, its page elsewhere
 function rowOf(found: FoundInTree, words: string, under: string): Row {
   const { kind, id, x, y, width, height, column, of } = found;
-  const object = `${kind === 'arrow' ? 'a#' : '#'}${String(id)}`;
+  const onBoard = kind === 'arrow' || kind === 'brick';
+  const line = pageLine(kind, id);
+  const object = `${kind === 'arrow' ? 'a#' : onBoard ? '#' : kind}${String(id)}`;
 
   return {
     // A table is found by several of its texts
@@ -62,9 +72,9 @@ function rowOf(found: FoundInTree, words: string, under: string): Row {
     under: besideText(of, under),
     pick: {
       page: found.page,
-      object,
-      box: { x, y, width, height },
+      ...(onBoard ? { object, box: { x, y, width, height } } : {}),
       ...(column === undefined ? {} : { column }),
+      ...(line ? { line } : {}),
     },
   };
 }
@@ -118,10 +128,14 @@ export function TreeSearch({
   page,
   asked,
   onTyped,
-  onPick,
+  onPick: picked,
   onClose,
   search = searchTree,
 }: TreeSearchProps): ReactElement {
+  const onPick = (pick: Pick): void => {
+    askPicked(pick);
+    picked(pick);
+  };
   const [words, setWords] = useState('');
   const [answer, setAnswer] = useState<{ words: string; found: TreeFound } | undefined>(undefined);
   const [current, setCurrent] = useState(0);

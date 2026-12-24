@@ -1,0 +1,1964 @@
+[
+  {
+    "op": "set_extensions",
+    "extensions": ["pgcrypto", "unaccent", "btree_gist"]
+  },
+  {
+    "op": "add_role",
+    "name": "desk",
+    "purpose": "Who serves members"
+  },
+  {
+    "op": "add_role",
+    "name": "manager",
+    "purpose": "Who runs a branch"
+  },
+  {
+    "op": "add_role",
+    "name": "report",
+    "purpose": "Counts, for the network"
+  },
+  {
+    "op": "add_role",
+    "name": "auditor",
+    "purpose": "Reads the trail, touches nothing"
+  },
+  {
+    "op": "add_function",
+    "schema": "shared",
+    "name": "touch",
+    "purpose": "The time of the last change is always right"
+  },
+  {
+    "op": "add_function",
+    "schema": "stock",
+    "name": "work_keep_title",
+    "purpose": "A work keeps a title"
+  },
+  {
+    "op": "add_function",
+    "schema": "stock",
+    "name": "work_index_words",
+    "purpose": "A work is found by its words"
+  },
+  {
+    "op": "add_function",
+    "schema": "stock",
+    "name": "edition_check_number",
+    "purpose": "The number of an edition is a valid one"
+  },
+  {
+    "op": "add_function",
+    "schema": "stock",
+    "name": "copy_keep_rows",
+    "purpose": "A copy is withdrawn, never deleted"
+  },
+  {
+    "op": "add_function",
+    "schema": "stock",
+    "name": "copy_one_shelf",
+    "purpose": "A copy stands on a shelf of its branch"
+  },
+  {
+    "op": "add_function",
+    "schema": "stock",
+    "name": "copy_tell_holds",
+    "purpose": "Whoever waits for a copy is told of its return"
+  },
+  {
+    "op": "add_function",
+    "schema": "stock",
+    "name": "subject_no_loop",
+    "purpose": "A subject is never under itself"
+  },
+  {
+    "op": "add_function",
+    "schema": "stock",
+    "name": "author_fold_name",
+    "purpose": "An author is found whatever the accents"
+  },
+  {
+    "op": "add_function",
+    "schema": "lending",
+    "name": "member_one_card",
+    "purpose": "A member has a card from the start"
+  },
+  {
+    "op": "add_function",
+    "schema": "lending",
+    "name": "member_keep_history",
+    "purpose": "A member who borrowed is closed, never deleted"
+  },
+  {
+    "op": "add_function",
+    "schema": "lending",
+    "name": "card_close_former",
+    "purpose": "A new card closes the former one"
+  },
+  {
+    "op": "add_function",
+    "schema": "lending",
+    "name": "card_no_reopen",
+    "purpose": "A closed card stays closed"
+  },
+  {
+    "op": "add_function",
+    "schema": "lending",
+    "name": "loan_limit",
+    "purpose": "A member never holds more copies than their card allows"
+  },
+  {
+    "op": "add_function",
+    "schema": "lending",
+    "name": "loan_mark_copy",
+    "purpose": "A copy's state follows its loan"
+  },
+  {
+    "op": "add_function",
+    "schema": "lending",
+    "name": "loan_keep_rows",
+    "purpose": "A loan is never deleted"
+  },
+  {
+    "op": "add_function",
+    "schema": "lending",
+    "name": "loan_no_empty",
+    "purpose": "The loans are never emptied"
+  },
+  {
+    "op": "add_function",
+    "schema": "lending",
+    "name": "hold_in_turn",
+    "purpose": "Holds are served in their order"
+  },
+  {
+    "op": "add_function",
+    "schema": "lending",
+    "name": "hold_let_go",
+    "purpose": "A hold that ends frees the copy for the next"
+  },
+  {
+    "op": "add_function",
+    "schema": "lending",
+    "name": "fine_cap",
+    "purpose": "A fine never passes the price of the copy"
+  },
+  {
+    "op": "add_function",
+    "schema": "lending",
+    "name": "fine_no_rewrite",
+    "purpose": "A fine paid is never changed"
+  },
+  {
+    "op": "add_function",
+    "schema": "lending",
+    "name": "payment_settle",
+    "purpose": "A payment settles the oldest fines first"
+  },
+  {
+    "op": "add_function",
+    "schema": "lending",
+    "name": "payment_final",
+    "purpose": "A payment is never rewritten nor deleted"
+  },
+  {
+    "op": "add_function",
+    "schema": "lending",
+    "name": "reminder_once_a_day",
+    "purpose": "A member is reminded once a day at most"
+  },
+  {
+    "op": "add_function",
+    "schema": "site",
+    "name": "branch_first_desk",
+    "purpose": "A branch opens with a desk"
+  },
+  {
+    "op": "add_function",
+    "schema": "site",
+    "name": "opening_no_overlap",
+    "purpose": "Two openings of a branch never overlap"
+  },
+  {
+    "op": "add_function",
+    "schema": "site",
+    "name": "closure_push_back",
+    "purpose": "Loans due on a day of closure are pushed back"
+  },
+  {
+    "op": "add_function",
+    "schema": "team",
+    "name": "person_keep_rows",
+    "purpose": "Who left is marked as gone, never deleted"
+  },
+  {
+    "op": "add_function",
+    "schema": "team",
+    "name": "shift_one_place",
+    "purpose": "Nobody is on two shifts at once"
+  },
+  {
+    "op": "add_function",
+    "schema": "team",
+    "name": "duty_known_role",
+    "purpose": "A duty is one the branch has"
+  },
+  {
+    "op": "add_function",
+    "schema": "trail",
+    "name": "event_final",
+    "purpose": "The trail is never rewritten"
+  },
+  {
+    "op": "add_function",
+    "schema": "trail",
+    "name": "event_never_emptied",
+    "purpose": "Nor emptied"
+  },
+  {
+    "op": "add_function",
+    "schema": "trail",
+    "name": "event_chain",
+    "purpose": "Each line of the trail seals the one before",
+    "definer": true
+  },
+  {
+    "op": "add_function",
+    "schema": "intake",
+    "name": "delivery_make_copies",
+    "purpose": "What is received becomes copies"
+  },
+  {
+    "op": "add_function",
+    "schema": "intake",
+    "name": "delivery_no_more",
+    "purpose": "A delivery received is closed"
+  },
+  {
+    "op": "add_function",
+    "schema": "intake",
+    "name": "supplier_told",
+    "purpose": "Purchasing is told of every change"
+  },
+  {
+    "op": "add_function",
+    "schema": "lending",
+    "name": "renew",
+    "takes": "loan uuid",
+    "gives": "date",
+    "purpose": "Pushes a loan back once",
+    "rights": [
+      {
+        "role": "desk",
+        "can": ["execute"]
+      },
+      {
+        "role": "public",
+        "revoked": ["execute"]
+      }
+    ]
+  },
+  {
+    "op": "add_function",
+    "schema": "lending",
+    "name": "renew",
+    "takes": "loan uuid, days integer",
+    "gives": "date",
+    "purpose": "Pushes a loan back by so many days",
+    "definer": true,
+    "rights": [
+      {
+        "role": "manager",
+        "can": ["execute"]
+      },
+      {
+        "role": "public",
+        "revoked": ["execute"],
+        "purpose": "Only a manager says how long"
+      }
+    ]
+  },
+  {
+    "op": "add_function",
+    "schema": "lending",
+    "name": "late",
+    "takes": "branch uuid, since date",
+    "gives": "table(loan_id uuid, member_id uuid, days integer)",
+    "purpose": "The loans late in a branch",
+    "rights": [
+      {
+        "role": "desk",
+        "can": ["execute"]
+      },
+      {
+        "role": "report",
+        "can": ["execute"]
+      }
+    ]
+  },
+  {
+    "op": "add_function",
+    "schema": "stock",
+    "name": "find",
+    "takes": "words text",
+    "gives": "setof stock.work",
+    "purpose": "The works that hold the words, best first",
+    "rights": [
+      {
+        "role": "public",
+        "can": ["execute"]
+      }
+    ]
+  },
+  {
+    "op": "add_function",
+    "schema": "shared",
+    "name": "branch",
+    "gives": "uuid",
+    "purpose": "The branch of who asks",
+    "state": "planned"
+  },
+  {
+    "op": "add_table",
+    "schema": "site",
+    "name": "branch",
+    "purpose": "A library of the network",
+    "columns": [
+      {
+        "name": "id",
+        "type": "uuid",
+        "key": true
+      },
+      {
+        "name": "name",
+        "type": "text"
+      },
+      {
+        "name": "city",
+        "type": "text"
+      }
+    ],
+    "rights": [
+      {
+        "role": "desk",
+        "can": ["select"]
+      },
+      {
+        "role": "manager",
+        "can": ["select", "update(name)"]
+      }
+    ],
+    "triggers": [
+      {
+        "name": "first_desk",
+        "when": "after",
+        "function": "site.branch_first_desk",
+        "purpose": "A branch opens with a desk",
+        "on": ["insert"]
+      }
+    ]
+  },
+  {
+    "op": "add_table",
+    "schema": "site",
+    "name": "desk",
+    "purpose": "Where members are served",
+    "columns": [
+      {
+        "name": "id",
+        "type": "uuid",
+        "key": true
+      },
+      {
+        "name": "branch_id",
+        "references": "site.branch",
+        "onDelete": "restrict"
+      },
+      {
+        "name": "name",
+        "type": "text"
+      }
+    ],
+    "filtered": true,
+    "policies": [
+      {
+        "name": "own_branch",
+        "using": "branch_id = shared.branch()",
+        "purpose": "A desk is seen from its branch"
+      }
+    ]
+  },
+  {
+    "op": "add_table",
+    "schema": "site",
+    "name": "opening",
+    "purpose": "The hours of a branch",
+    "columns": [
+      {
+        "name": "id",
+        "type": "uuid",
+        "key": true
+      },
+      {
+        "name": "branch_id",
+        "references": "site.branch",
+        "onDelete": "restrict"
+      },
+      {
+        "name": "from_hour",
+        "type": "time"
+      },
+      {
+        "name": "to_hour",
+        "type": "time"
+      }
+    ],
+    "filtered": true,
+    "policies": [
+      {
+        "name": "own_branch",
+        "using": "branch_id = shared.branch()"
+      },
+      {
+        "name": "read_all",
+        "using": "true",
+        "purpose": "Anyone may read the hours",
+        "actions": ["select"]
+      }
+    ],
+    "triggers": [
+      {
+        "name": "no_overlap",
+        "when": "before",
+        "function": "site.opening_no_overlap",
+        "purpose": "Two openings of a branch never overlap",
+        "on": ["insert", "update(from_hour, to_hour)"]
+      }
+    ]
+  },
+  {
+    "op": "add_table",
+    "schema": "site",
+    "name": "closure",
+    "purpose": "A day a branch stays closed",
+    "columns": [
+      {
+        "name": "id",
+        "type": "uuid",
+        "key": true
+      },
+      {
+        "name": "branch_id",
+        "references": "site.branch",
+        "onDelete": "restrict"
+      },
+      {
+        "name": "day",
+        "type": "date"
+      }
+    ],
+    "filtered": true,
+    "policies": [
+      {
+        "name": "own_branch",
+        "using": "branch_id = shared.branch()",
+        "roles": ["manager"]
+      }
+    ],
+    "triggers": [
+      {
+        "name": "push_back",
+        "when": "after",
+        "function": "site.closure_push_back",
+        "purpose": "Loans due on a day of closure are pushed back",
+        "on": ["insert", "delete"]
+      }
+    ]
+  },
+  {
+    "op": "add_table",
+    "schema": "stock",
+    "name": "author",
+    "purpose": "Who wrote",
+    "columns": [
+      {
+        "name": "id",
+        "type": "uuid",
+        "key": true
+      },
+      {
+        "name": "name",
+        "type": "text"
+      }
+    ],
+    "triggers": [
+      {
+        "name": "fold_name",
+        "when": "before",
+        "function": "stock.author_fold_name",
+        "purpose": "An author is found whatever the accents",
+        "on": ["insert", "update(name)"]
+      }
+    ]
+  },
+  {
+    "op": "add_table",
+    "schema": "stock",
+    "name": "subject",
+    "purpose": "What works are about",
+    "columns": [
+      {
+        "name": "id",
+        "type": "uuid",
+        "key": true
+      },
+      {
+        "name": "name",
+        "type": "text"
+      },
+      {
+        "name": "parent_id",
+        "references": "stock.subject",
+        "empty": true,
+        "referencesName": "subject_parent_fk"
+      }
+    ],
+    "triggers": [
+      {
+        "name": "no_loop",
+        "when": "before",
+        "function": "stock.subject_no_loop",
+        "purpose": "A subject is never under itself",
+        "on": ["insert", "update(parent_id)"]
+      }
+    ]
+  },
+  {
+    "op": "add_table",
+    "schema": "stock",
+    "name": "work",
+    "purpose": "What was written, whatever its editions",
+    "columns": [
+      {
+        "name": "id",
+        "type": "uuid",
+        "key": true
+      },
+      {
+        "name": "title",
+        "type": "text"
+      },
+      {
+        "name": "summary",
+        "type": "text"
+      }
+    ],
+    "rights": [
+      {
+        "role": "public",
+        "can": ["select"]
+      }
+    ],
+    "triggers": [
+      {
+        "name": "touch",
+        "when": "before",
+        "function": "touch",
+        "purpose": "The time of the last change is always right",
+        "on": ["update"]
+      },
+      {
+        "name": "keep_title",
+        "when": "before",
+        "condition": "new.title = ''",
+        "function": "stock.work_keep_title",
+        "purpose": "A work keeps a title",
+        "on": ["update(title)"]
+      },
+      {
+        "name": "index_words",
+        "when": "after",
+        "function": "stock.work_index_words",
+        "purpose": "A work is found by its words",
+        "on": ["insert", "update(title, summary)"]
+      }
+    ]
+  },
+  {
+    "op": "add_table",
+    "schema": "stock",
+    "name": "work_author",
+    "purpose": "Who wrote what, in the order of the cover",
+    "columns": [
+      {
+        "name": "work_id",
+        "key": true,
+        "references": "stock.work",
+        "onDelete": "cascade",
+        "referencesName": "work_author_work_fk"
+      },
+      {
+        "name": "author_id",
+        "key": true,
+        "references": "stock.author",
+        "referencesName": "work_author_author_fk"
+      },
+      {
+        "name": "rank",
+        "type": "smallint"
+      }
+    ],
+    "keyOrder": ["author_id", "work_id"],
+    "indexes": [
+      {
+        "name": "one_rank",
+        "unique": true,
+        "columns": ["work_id", "rank"],
+        "constraint": true
+      }
+    ]
+  },
+  {
+    "op": "add_table",
+    "schema": "stock",
+    "name": "edition",
+    "purpose": "A work as one publisher printed it",
+    "columns": [
+      {
+        "name": "id",
+        "type": "uuid",
+        "key": true
+      },
+      {
+        "name": "work_id",
+        "references": "stock.work"
+      },
+      {
+        "name": "number",
+        "type": "text"
+      }
+    ],
+    "indexes": [
+      {
+        "name": "edition_number_key",
+        "unique": true,
+        "columns": ["number"],
+        "constraint": true
+      },
+      {
+        "name": "edition_number_low",
+        "unique": true,
+        "columns": ["number"],
+        "condition": "number <> ''"
+      }
+    ],
+    "triggers": [
+      {
+        "name": "touch",
+        "when": "before",
+        "function": "touch",
+        "purpose": "The time of the last change is always right",
+        "on": ["update"]
+      },
+      {
+        "name": "check_number",
+        "when": "before",
+        "function": "stock.edition_check_number",
+        "purpose": "The number of an edition is a valid one",
+        "on": ["insert", "update(number)"]
+      }
+    ]
+  },
+  {
+    "op": "add_table",
+    "schema": "stock",
+    "name": "shelf",
+    "purpose": "Where copies stand",
+    "columns": [
+      {
+        "name": "id",
+        "type": "uuid",
+        "key": true
+      },
+      {
+        "name": "branch_id",
+        "references": "site.branch",
+        "onDelete": "restrict"
+      },
+      {
+        "name": "mark",
+        "type": "text"
+      }
+    ],
+    "filtered": true,
+    "policies": [
+      {
+        "name": "own_branch",
+        "using": "branch_id = shared.branch()"
+      },
+      {
+        "name": "order",
+        "using": "branch_id = shared.branch()",
+        "roles": ["manager"],
+        "actions": ["insert", "update", "delete"],
+        "check": "branch_id = shared.branch()",
+        "purpose": "Only a manager moves the shelves"
+      }
+    ],
+    "triggers": [
+      {
+        "name": "no_orphan",
+        "when": "before",
+        "function": "stock.copy_keep_rows",
+        "purpose": "A shelf that holds copies is not deleted",
+        "on": ["delete"]
+      }
+    ]
+  },
+  {
+    "op": "add_table",
+    "schema": "stock",
+    "name": "copy",
+    "purpose": "One book in hand",
+    "columns": [
+      {
+        "name": "id",
+        "type": "uuid",
+        "key": true
+      },
+      {
+        "name": "branch_id",
+        "references": "site.branch",
+        "onDelete": "restrict"
+      },
+      {
+        "name": "edition_id",
+        "references": "stock.edition"
+      },
+      {
+        "name": "shelf_id",
+        "references": "stock.shelf",
+        "empty": true,
+        "onDelete": "setNull"
+      },
+      {
+        "name": "state",
+        "type": "text"
+      }
+    ],
+    "filtered": true,
+    "forced": true,
+    "policies": [
+      {
+        "name": "own_branch",
+        "using": "branch_id = shared.branch()",
+        "check": "branch_id = shared.branch()"
+      },
+      {
+        "name": "seen_by_all",
+        "using": "state <> 'withdrawn'",
+        "roles": ["public"],
+        "actions": ["select"],
+        "purpose": "Any branch knows where a copy is"
+      }
+    ],
+    "rights": [
+      {
+        "role": "desk",
+        "can": ["select", "update(state, shelf_id)"]
+      },
+      {
+        "role": "manager",
+        "can": ["select", "insert", "update"]
+      },
+      {
+        "role": "report",
+        "can": ["select"]
+      }
+    ],
+    "triggers": [
+      {
+        "name": "touch",
+        "when": "before",
+        "function": "touch",
+        "purpose": "The time of the last change is always right",
+        "on": ["update"]
+      },
+      {
+        "name": "keep_rows",
+        "when": "before",
+        "function": "stock.copy_keep_rows",
+        "purpose": "A copy is withdrawn, never deleted",
+        "on": ["delete"]
+      },
+      {
+        "name": "one_shelf",
+        "when": "before",
+        "function": "stock.copy_one_shelf",
+        "purpose": "A copy stands on a shelf of its branch",
+        "on": ["insert", "update(shelf_id)"]
+      },
+      {
+        "name": "tell_holds",
+        "when": "after",
+        "condition": "old.state = 'lent' and new.state = 'here'",
+        "function": "stock.copy_tell_holds",
+        "purpose": "Whoever waits for a copy is told of its return",
+        "on": ["update(state)"]
+      }
+    ]
+  },
+  {
+    "op": "add_table",
+    "schema": "lending",
+    "name": "member",
+    "purpose": "Who borrows",
+    "columns": [
+      {
+        "name": "id",
+        "type": "uuid",
+        "key": true
+      },
+      {
+        "name": "branch_id",
+        "references": "site.branch",
+        "onDelete": "restrict"
+      },
+      {
+        "name": "name",
+        "type": "text"
+      },
+      {
+        "name": "mail",
+        "type": "text"
+      },
+      {
+        "name": "closed_at",
+        "type": "timestamptz",
+        "empty": true
+      }
+    ],
+    "filtered": true,
+    "forced": true,
+    "policies": [
+      {
+        "name": "own_branch",
+        "using": "branch_id = shared.branch()",
+        "check": "branch_id = shared.branch()"
+      },
+      {
+        "name": "not_closed",
+        "using": "closed_at is null",
+        "roles": ["desk"],
+        "restrictive": true,
+        "purpose": "A desk never sees who left"
+      }
+    ],
+    "rights": [
+      {
+        "role": "desk",
+        "can": ["select", "insert", "update(mail, name)"]
+      },
+      {
+        "role": "manager",
+        "can": ["select", "insert", "update", "delete"]
+      },
+      {
+        "role": "report",
+        "can": ["select(id, branch_id)"],
+        "purpose": "Counts, never names"
+      }
+    ],
+    "triggers": [
+      {
+        "name": "touch",
+        "when": "before",
+        "function": "touch",
+        "purpose": "The time of the last change is always right",
+        "on": ["update"]
+      },
+      {
+        "name": "one_card",
+        "when": "after",
+        "function": "lending.member_one_card",
+        "purpose": "A member has a card from the start",
+        "on": ["insert"]
+      },
+      {
+        "name": "keep_history",
+        "when": "before",
+        "function": "lending.member_keep_history",
+        "purpose": "A member who borrowed is closed, never deleted",
+        "on": ["delete"]
+      }
+    ]
+  },
+  {
+    "op": "add_table",
+    "schema": "lending",
+    "name": "card",
+    "purpose": "What a member borrows with",
+    "columns": [
+      {
+        "name": "id",
+        "type": "uuid",
+        "key": true
+      },
+      {
+        "name": "member_id",
+        "references": "lending.member",
+        "onDelete": "cascade"
+      },
+      {
+        "name": "branch_id",
+        "references": "site.branch",
+        "onDelete": "restrict"
+      },
+      {
+        "name": "closed_at",
+        "type": "timestamptz",
+        "empty": true
+      }
+    ],
+    "filtered": true,
+    "policies": [
+      {
+        "name": "own_branch",
+        "using": "branch_id = shared.branch()",
+        "check": "branch_id = shared.branch()"
+      },
+      {
+        "name": "no_reopen",
+        "check": "closed_at is null",
+        "actions": ["insert"],
+        "purpose": "A card is never made closed"
+      }
+    ],
+    "triggers": [
+      {
+        "name": "close_former",
+        "when": "before",
+        "function": "lending.card_close_former",
+        "purpose": "A new card closes the former one",
+        "on": ["insert"]
+      },
+      {
+        "name": "no_reopen",
+        "when": "before",
+        "condition": "old.closed_at is not null",
+        "function": "lending.card_no_reopen",
+        "purpose": "A closed card stays closed",
+        "on": ["update(closed_at)"]
+      }
+    ]
+  },
+  {
+    "op": "add_table",
+    "schema": "lending",
+    "name": "loan",
+    "purpose": "A copy in the hands of a member",
+    "columns": [
+      {
+        "name": "id",
+        "type": "uuid",
+        "key": true
+      },
+      {
+        "name": "branch_id",
+        "references": "site.branch",
+        "onDelete": "restrict"
+      },
+      {
+        "name": "copy_id",
+        "references": "stock.copy",
+        "referencesName": "loan_copy_fk"
+      },
+      {
+        "name": "member_id",
+        "references": "lending.member",
+        "referencesName": "loan_member_fk"
+      },
+      {
+        "name": "due_on",
+        "type": "date"
+      },
+      {
+        "name": "back_at",
+        "type": "timestamptz",
+        "empty": true
+      }
+    ],
+    "filtered": true,
+    "forced": true,
+    "policies": [
+      {
+        "name": "own_branch",
+        "using": "branch_id = shared.branch()",
+        "check": "branch_id = shared.branch()"
+      },
+      {
+        "name": "lend",
+        "check": "due_on > current_date",
+        "roles": ["desk", "manager"],
+        "actions": ["insert"],
+        "purpose": "Nothing is lent for the past"
+      },
+      {
+        "name": "reports",
+        "using": "back_at is not null",
+        "roles": ["report"],
+        "actions": ["select"],
+        "purpose": "Reports count what is over"
+      }
+    ],
+    "rights": [
+      {
+        "role": "desk",
+        "can": ["select", "insert", "update(due_on, back_at)"]
+      },
+      {
+        "role": "manager",
+        "can": ["select", "insert", "update"]
+      },
+      {
+        "role": "report",
+        "can": ["select"]
+      },
+      {
+        "role": "public",
+        "revoked": ["select", "insert", "update", "delete", "truncate"],
+        "purpose": "Taken back on purpose: loans say what one reads"
+      }
+    ],
+    "triggers": [
+      {
+        "name": "touch",
+        "when": "before",
+        "function": "touch",
+        "purpose": "The time of the last change is always right",
+        "on": ["update"]
+      },
+      {
+        "name": "limit",
+        "when": "before",
+        "function": "lending.loan_limit",
+        "purpose": "A member never holds more copies than their card allows",
+        "on": ["insert"]
+      },
+      {
+        "name": "mark_copy",
+        "when": "after",
+        "function": "lending.loan_mark_copy",
+        "purpose": "A copy's state follows its loan",
+        "on": ["insert", "update(back_at)"]
+      },
+      {
+        "name": "keep_rows",
+        "when": "before",
+        "function": "lending.loan_keep_rows",
+        "purpose": "A loan is never deleted",
+        "on": ["delete"]
+      },
+      {
+        "name": "no_empty",
+        "when": "before",
+        "function": "lending.loan_no_empty",
+        "purpose": "The loans are never emptied",
+        "on": ["truncate"],
+        "statement": true
+      }
+    ]
+  },
+  {
+    "op": "add_table",
+    "schema": "lending",
+    "name": "hold",
+    "purpose": "A member who waits for a copy",
+    "columns": [
+      {
+        "name": "id",
+        "type": "uuid",
+        "key": true
+      },
+      {
+        "name": "branch_id",
+        "references": "site.branch",
+        "onDelete": "restrict"
+      },
+      {
+        "name": "edition_id",
+        "references": "stock.edition"
+      },
+      {
+        "name": "member_id",
+        "references": "lending.member"
+      },
+      {
+        "name": "ended_at",
+        "type": "timestamptz",
+        "empty": true
+      }
+    ],
+    "filtered": true,
+    "policies": [
+      {
+        "name": "own_branch",
+        "using": "branch_id = shared.branch()",
+        "check": "branch_id = shared.branch()"
+      },
+      {
+        "name": "serve",
+        "using": "branch_id = shared.branch()",
+        "roles": ["desk"],
+        "actions": ["update", "delete"]
+      }
+    ],
+    "rights": [
+      {
+        "role": "desk",
+        "can": ["select", "insert", "update", "delete"]
+      }
+    ],
+    "triggers": [
+      {
+        "name": "touch",
+        "when": "before",
+        "function": "touch",
+        "purpose": "The time of the last change is always right",
+        "on": ["update"]
+      },
+      {
+        "name": "in_turn",
+        "when": "before",
+        "function": "lending.hold_in_turn",
+        "purpose": "Holds are served in their order",
+        "on": ["insert"]
+      },
+      {
+        "name": "let_go",
+        "when": "after",
+        "function": "lending.hold_let_go",
+        "purpose": "A hold that ends frees the copy for the next",
+        "on": ["update(ended_at)", "delete"]
+      }
+    ]
+  },
+  {
+    "op": "add_table",
+    "schema": "lending",
+    "name": "fine",
+    "purpose": "What a late member owes",
+    "columns": [
+      {
+        "name": "id",
+        "type": "uuid",
+        "key": true
+      },
+      {
+        "name": "branch_id",
+        "references": "site.branch",
+        "onDelete": "restrict"
+      },
+      {
+        "name": "loan_id",
+        "references": "lending.loan"
+      },
+      {
+        "name": "amount",
+        "type": "numeric",
+        "size": "8,2"
+      },
+      {
+        "name": "paid_at",
+        "type": "timestamptz",
+        "empty": true
+      }
+    ],
+    "filtered": true,
+    "policies": [
+      {
+        "name": "own_branch",
+        "using": "branch_id = shared.branch()"
+      },
+      {
+        "name": "forgive",
+        "using": "paid_at is null",
+        "roles": ["manager"],
+        "actions": ["delete"],
+        "purpose": "A manager may forgive one not paid"
+      }
+    ],
+    "rights": [
+      {
+        "role": "desk",
+        "can": ["select", "insert"]
+      },
+      {
+        "role": "manager",
+        "can": ["select", "delete"]
+      }
+    ],
+    "triggers": [
+      {
+        "name": "cap",
+        "when": "before",
+        "function": "lending.fine_cap",
+        "purpose": "A fine never passes the price of the copy",
+        "on": ["insert", "update(amount)"]
+      },
+      {
+        "name": "no_rewrite",
+        "when": "before",
+        "condition": "old.paid_at is not null",
+        "function": "lending.fine_no_rewrite",
+        "purpose": "A fine paid is never changed",
+        "on": ["update(amount)"]
+      }
+    ]
+  },
+  {
+    "op": "add_table",
+    "schema": "lending",
+    "name": "payment",
+    "purpose": "Money received",
+    "columns": [
+      {
+        "name": "id",
+        "type": "uuid",
+        "key": true
+      },
+      {
+        "name": "branch_id",
+        "references": "site.branch",
+        "onDelete": "restrict"
+      },
+      {
+        "name": "member_id",
+        "references": "lending.member"
+      },
+      {
+        "name": "amount",
+        "type": "numeric",
+        "size": "8,2"
+      }
+    ],
+    "filtered": true,
+    "policies": [
+      {
+        "name": "own_branch",
+        "using": "branch_id = shared.branch()",
+        "check": "branch_id = shared.branch()"
+      },
+      {
+        "name": "sums",
+        "using": "true",
+        "roles": ["report"],
+        "actions": ["select"]
+      }
+    ],
+    "rights": [
+      {
+        "role": "desk",
+        "can": ["insert"]
+      },
+      {
+        "role": "report",
+        "can": ["select(amount, branch_id)"]
+      }
+    ],
+    "triggers": [
+      {
+        "name": "settle",
+        "when": "after",
+        "function": "lending.payment_settle",
+        "purpose": "A payment settles the oldest fines first",
+        "on": ["insert"]
+      },
+      {
+        "name": "final",
+        "when": "before",
+        "function": "lending.payment_final",
+        "purpose": "A payment is never rewritten nor deleted",
+        "on": ["update", "delete"]
+      }
+    ]
+  },
+  {
+    "op": "add_table",
+    "schema": "lending",
+    "name": "reminder",
+    "purpose": "What was sent about a loan",
+    "columns": [
+      {
+        "name": "id",
+        "type": "uuid",
+        "key": true
+      },
+      {
+        "name": "branch_id",
+        "references": "site.branch",
+        "onDelete": "restrict"
+      },
+      {
+        "name": "loan_id",
+        "references": "lending.loan",
+        "onDelete": "cascade"
+      },
+      {
+        "name": "body",
+        "type": "text"
+      }
+    ],
+    "triggers": [
+      {
+        "name": "once_a_day",
+        "when": "before",
+        "function": "lending.reminder_once_a_day",
+        "purpose": "A member is reminded once a day at most",
+        "on": ["insert"]
+      }
+    ]
+  },
+  {
+    "op": "add_table",
+    "schema": "team",
+    "name": "person",
+    "purpose": "Who works in the network",
+    "columns": [
+      {
+        "name": "id",
+        "type": "uuid",
+        "key": true
+      },
+      {
+        "name": "branch_id",
+        "references": "site.branch",
+        "onDelete": "restrict"
+      },
+      {
+        "name": "name",
+        "type": "text"
+      },
+      {
+        "name": "mail",
+        "type": "text"
+      }
+    ],
+    "filtered": true,
+    "policies": [
+      {
+        "name": "own_branch",
+        "using": "branch_id = shared.branch()",
+        "roles": ["manager"]
+      },
+      {
+        "name": "self",
+        "using": "mail = current_user",
+        "actions": ["select", "update"],
+        "purpose": "Everyone reads and corrects their own line"
+      }
+    ],
+    "rights": [
+      {
+        "role": "manager",
+        "can": ["select", "insert", "update"]
+      }
+    ],
+    "triggers": [
+      {
+        "name": "touch",
+        "when": "before",
+        "function": "touch",
+        "purpose": "The time of the last change is always right",
+        "on": ["update"]
+      },
+      {
+        "name": "keep_rows",
+        "when": "before",
+        "function": "team.person_keep_rows",
+        "purpose": "Who left is marked as gone, never deleted",
+        "on": ["delete"]
+      }
+    ]
+  },
+  {
+    "op": "add_table",
+    "schema": "team",
+    "name": "shift",
+    "purpose": "Who is where, when",
+    "columns": [
+      {
+        "name": "id",
+        "type": "uuid",
+        "key": true
+      },
+      {
+        "name": "branch_id",
+        "references": "site.branch",
+        "onDelete": "restrict"
+      },
+      {
+        "name": "person_id",
+        "references": "team.person"
+      },
+      {
+        "name": "day",
+        "type": "date"
+      }
+    ],
+    "filtered": true,
+    "policies": [
+      {
+        "name": "own_branch",
+        "using": "branch_id = shared.branch()"
+      },
+      {
+        "name": "mine",
+        "using": "person_id = shared.me()",
+        "actions": ["select"],
+        "purpose": "Everyone reads their own shifts"
+      }
+    ],
+    "triggers": [
+      {
+        "name": "one_place",
+        "when": "before",
+        "function": "team.shift_one_place",
+        "purpose": "Nobody is on two shifts at once",
+        "on": ["insert", "update"]
+      }
+    ]
+  },
+  {
+    "op": "add_table",
+    "schema": "team",
+    "name": "duty",
+    "purpose": "What a person answers for",
+    "columns": [
+      {
+        "name": "person_id",
+        "key": true,
+        "references": "team.person"
+      },
+      {
+        "name": "branch_id",
+        "references": "site.branch",
+        "onDelete": "restrict",
+        "key": true
+      },
+      {
+        "name": "duty",
+        "type": "text"
+      }
+    ],
+    "filtered": true,
+    "policies": [
+      {
+        "name": "own_branch",
+        "using": "branch_id = shared.branch()",
+        "state": "planned"
+      }
+    ],
+    "triggers": [
+      {
+        "name": "known_role",
+        "when": "before",
+        "function": "team.duty_known_role",
+        "purpose": "A duty is one the branch has",
+        "on": ["insert"],
+        "state": "planned"
+      }
+    ]
+  },
+  {
+    "op": "add_table",
+    "schema": "trail",
+    "name": "event",
+    "purpose": "Everything that was done, for ever",
+    "columns": [
+      {
+        "name": "id",
+        "type": "uuid",
+        "key": true
+      },
+      {
+        "name": "branch_id",
+        "references": "site.branch",
+        "onDelete": "restrict"
+      },
+      {
+        "name": "what",
+        "type": "text"
+      },
+      {
+        "name": "seal",
+        "type": "text"
+      }
+    ],
+    "filtered": true,
+    "policies": [
+      {
+        "name": "read_only",
+        "using": "branch_id = shared.branch()",
+        "roles": ["auditor"],
+        "actions": ["select"],
+        "purpose": "Only auditors read the trail"
+      }
+    ],
+    "rights": [
+      {
+        "role": "auditor",
+        "can": ["select"]
+      },
+      {
+        "role": "desk",
+        "can": ["insert"],
+        "revoked": ["update", "delete", "truncate"],
+        "purpose": "Written, never touched again"
+      }
+    ],
+    "triggers": [
+      {
+        "name": "final",
+        "when": "before",
+        "function": "trail.event_final",
+        "purpose": "The trail is never rewritten",
+        "on": ["update", "delete"]
+      },
+      {
+        "name": "never_emptied",
+        "when": "before",
+        "function": "trail.event_never_emptied",
+        "purpose": "Nor emptied",
+        "on": ["truncate"],
+        "statement": true
+      },
+      {
+        "name": "chain",
+        "when": "before",
+        "function": "trail.event_chain",
+        "purpose": "Each line of the trail seals the one before",
+        "on": ["insert"]
+      }
+    ]
+  },
+  {
+    "op": "add_table",
+    "schema": "trail",
+    "name": "signin",
+    "purpose": "Who came in, and from where",
+    "columns": [
+      {
+        "name": "id",
+        "type": "uuid",
+        "key": true
+      },
+      {
+        "name": "person_id",
+        "references": "team.person",
+        "empty": true,
+        "enforced": false
+      },
+      {
+        "name": "address",
+        "type": "text"
+      }
+    ],
+    "rights": [
+      {
+        "role": "auditor",
+        "can": ["select"]
+      }
+    ],
+    "triggers": [
+      {
+        "name": "final",
+        "when": "before",
+        "function": "trail.event_final",
+        "purpose": "What was signed in is never rewritten",
+        "on": ["update", "delete"]
+      }
+    ]
+  },
+  {
+    "op": "add_table",
+    "schema": "intake",
+    "name": "supplier",
+    "purpose": "Who sells to the network",
+    "columns": [
+      {
+        "name": "id",
+        "type": "uuid",
+        "key": true
+      },
+      {
+        "name": "name",
+        "type": "text"
+      }
+    ],
+    "triggers": [
+      {
+        "name": "told",
+        "when": "after",
+        "function": "intake.supplier_told",
+        "purpose": "Purchasing is told of every change",
+        "on": ["insert", "update", "delete"],
+        "statement": true
+      },
+      {
+        "name": "keep_rows",
+        "when": "before",
+        "function": "intake.delivery_no_more",
+        "purpose": "A supplier who delivered is kept",
+        "on": ["delete"]
+      }
+    ]
+  },
+  {
+    "op": "add_table",
+    "schema": "intake",
+    "name": "delivery",
+    "purpose": "What was ordered and received",
+    "columns": [
+      {
+        "name": "id",
+        "type": "uuid",
+        "key": true
+      },
+      {
+        "name": "branch_id",
+        "references": "site.branch",
+        "onDelete": "restrict"
+      },
+      {
+        "name": "supplier_id",
+        "references": "intake.supplier"
+      },
+      {
+        "name": "received_at",
+        "type": "timestamptz",
+        "empty": true
+      }
+    ],
+    "triggers": [
+      {
+        "name": "make_copies",
+        "when": "after",
+        "condition": "new.received_at is not null",
+        "function": "intake.delivery_make_copies",
+        "purpose": "What is received becomes copies",
+        "on": ["update(received_at)"]
+      },
+      {
+        "name": "no_more",
+        "when": "before",
+        "function": "intake.delivery_no_more",
+        "purpose": "A delivery received is closed",
+        "on": ["update"]
+      }
+    ]
+  },
+  {
+    "op": "add_view",
+    "schema": "stock",
+    "name": "copy_here",
+    "purpose": "The copies one may borrow now",
+    "reads": ["stock.copy"],
+    "condition": "state = 'here'",
+    "caller": true,
+    "rights": [
+      {
+        "role": "desk",
+        "can": ["select"]
+      },
+      {
+        "role": "report",
+        "can": ["select"]
+      }
+    ]
+  },
+  {
+    "op": "add_view",
+    "schema": "stock",
+    "name": "copy_withdrawn",
+    "purpose": "The copies no longer lent",
+    "reads": ["stock.copy"],
+    "condition": "state = 'withdrawn'"
+  },
+  {
+    "op": "add_view",
+    "schema": "stock",
+    "name": "work_full",
+    "purpose": "A work with its authors and its subjects",
+    "reads": ["work", "work_author", "author"],
+    "columns": [
+      {
+        "name": "work_id",
+        "type": "uuid"
+      },
+      {
+        "name": "title",
+        "type": "text"
+      },
+      {
+        "name": "authors",
+        "type": "text[]",
+        "purpose": "In the order of the cover"
+      }
+    ],
+    "rights": [
+      {
+        "role": "public",
+        "can": ["select"]
+      }
+    ]
+  },
+  {
+    "op": "add_view",
+    "schema": "stock",
+    "name": "shelf_load",
+    "purpose": "How full each shelf is",
+    "reads": ["shelf", "copy"],
+    "columns": [
+      {
+        "name": "shelf_id",
+        "type": "uuid"
+      },
+      {
+        "name": "copies",
+        "type": "bigint"
+      }
+    ]
+  },
+  {
+    "op": "add_view",
+    "schema": "lending",
+    "name": "loan_open",
+    "purpose": "The loans not given back",
+    "reads": ["lending.loan"],
+    "condition": "back_at is null",
+    "caller": true,
+    "rights": [
+      {
+        "role": "desk",
+        "can": ["select"]
+      }
+    ]
+  },
+  {
+    "op": "add_view",
+    "schema": "lending",
+    "name": "loan_late",
+    "purpose": "Those that should have been",
+    "reads": ["loan_open"],
+    "condition": "due_on < current_date",
+    "caller": true,
+    "rights": [
+      {
+        "role": "desk",
+        "can": ["select"]
+      },
+      {
+        "role": "report",
+        "can": ["select(due_on, id)"]
+      }
+    ],
+    "columns": [
+      {
+        "name": "id",
+        "type": "uuid"
+      },
+      {
+        "name": "due_on",
+        "type": "date"
+      },
+      {
+        "name": "days",
+        "type": "integer"
+      }
+    ]
+  },
+  {
+    "op": "add_view",
+    "schema": "lending",
+    "name": "member_active",
+    "purpose": "Members who may borrow",
+    "reads": ["member", "card"],
+    "condition": "member.closed_at is null and card.closed_at is null",
+    "caller": true
+  },
+  {
+    "op": "add_view",
+    "schema": "lending",
+    "name": "member_card",
+    "purpose": "A member's card in use",
+    "reads": ["lending.card"],
+    "condition": "closed_at is null"
+  },
+  {
+    "op": "add_view",
+    "schema": "lending",
+    "name": "hold_waiting",
+    "purpose": "Holds not served",
+    "reads": ["hold"],
+    "condition": "ended_at is null"
+  },
+  {
+    "op": "add_view",
+    "schema": "lending",
+    "name": "fine_due",
+    "purpose": "Fines not paid",
+    "reads": ["fine"],
+    "condition": "paid_at is null",
+    "rights": [
+      {
+        "role": "desk",
+        "can": ["select"]
+      }
+    ]
+  },
+  {
+    "op": "add_view",
+    "schema": "lending",
+    "name": "balance",
+    "purpose": "What each member owes",
+    "reads": ["fine", "payment"],
+    "columns": [
+      {
+        "name": "member_id",
+        "type": "uuid"
+      },
+      {
+        "name": "owed",
+        "type": "numeric",
+        "size": "10,2"
+      }
+    ],
+    "rights": [
+      {
+        "role": "manager",
+        "can": ["select"]
+      }
+    ]
+  },
+  {
+    "op": "add_view",
+    "schema": "site",
+    "name": "open_now",
+    "purpose": "The branches open at this hour",
+    "reads": ["opening", "branch", "closure"],
+    "rights": [
+      {
+        "role": "public",
+        "can": ["select"]
+      }
+    ]
+  },
+  {
+    "op": "add_view",
+    "schema": "team",
+    "name": "on_duty",
+    "purpose": "Who is there today",
+    "reads": ["shift", "person"],
+    "condition": "day = current_date",
+    "caller": true
+  },
+  {
+    "op": "add_view",
+    "schema": "team",
+    "name": "colleague",
+    "purpose": "People without their address",
+    "reads": ["person"],
+    "columns": [
+      {
+        "name": "id",
+        "type": "uuid"
+      },
+      {
+        "name": "name",
+        "type": "text"
+      }
+    ]
+  },
+  {
+    "op": "add_view",
+    "schema": "trail",
+    "name": "today",
+    "purpose": "The trail's lines of the day",
+    "reads": ["event"],
+    "condition": "at >= current_date",
+    "rights": [
+      {
+        "role": "auditor",
+        "can": ["select"]
+      }
+    ]
+  },
+  {
+    "op": "add_view",
+    "schema": "trail",
+    "name": "refused",
+    "purpose": "Sign-ins refused",
+    "reads": ["signin"],
+    "condition": "person_id is null"
+  },
+  {
+    "op": "add_view",
+    "schema": "intake",
+    "name": "expected",
+    "purpose": "Deliveries not received",
+    "reads": ["delivery"],
+    "condition": "received_at is null"
+  },
+  {
+    "op": "add_view",
+    "schema": "intake",
+    "name": "supplier_year",
+    "purpose": "What each supplier brought this year",
+    "state": "planned",
+    "reads": ["supplier", "delivery"],
+    "columns": [
+      {
+        "name": "supplier_id",
+        "type": "uuid"
+      },
+      {
+        "name": "deliveries",
+        "type": "bigint"
+      }
+    ]
+  },
+  {
+    "op": "set_schema",
+    "schema": "lending",
+    "rights": [
+      {
+        "role": "desk",
+        "can": ["usage"]
+      },
+      {
+        "role": "manager",
+        "can": ["usage"]
+      },
+      {
+        "role": "report",
+        "can": ["usage"]
+      }
+    ]
+  },
+  {
+    "op": "set_schema",
+    "schema": "trail",
+    "rights": [
+      {
+        "role": "auditor",
+        "can": ["usage"]
+      },
+      {
+        "role": "public",
+        "revoked": ["usage", "create"],
+        "purpose": "The trail is nobody else's"
+      }
+    ]
+  }
+]

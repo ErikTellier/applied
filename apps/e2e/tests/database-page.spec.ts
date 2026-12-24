@@ -214,8 +214,9 @@ test('arranges the tables by their relations in one step, undone in one', async 
   await page.getByRole('button', { name: 'Arrange', exact: true }).click();
   await expect.poll(async () => proportion(await boxes())).toBeGreaterThan(0.9);
   await rest(page);
-  // Seen whole, larger than the column was
-  expect((await readStats(page)).drawn).toBe(12);
+  // Seen whole, larger than the column was. The figure counts the bricks of the chunks, which those just
+  // moved join a moment later
+  await expect.poll(async () => (await readStats(page)).drawn).toBe(12);
   const after = await boxes();
   const over = after.some(([x, y, w, h], i) =>
     after.some(
