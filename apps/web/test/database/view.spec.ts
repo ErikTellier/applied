@@ -2,6 +2,7 @@
 // type or a relation is tied to, the part under the pointer, what the card says, and how a name and a line
 // are fitted in their room.
 import {
+  NO_PAGE,
   readDefinition,
   type Definition,
   type RelationDef,
@@ -87,6 +88,8 @@ const model: DatabaseModel = {
       },
     ],
   ]),
+  views: new Map(),
+  page: NO_PAGE,
   groups: new Map(),
   relations: new Map([
     [

@@ -5,11 +5,25 @@
 // truth: nothing is written here, and what is undone, refused or changed by an agent is seen the same
 // way as an edit.
 import type { BrickFields } from '@applied/contracts/change';
-import { readDefinition, type Level, type RelationDef } from '@applied/contracts/database';
+import {
+  NO_PAGE,
+  readDefinition,
+  type Level,
+  type PageDef,
+  type RelationDef,
+} from '@applied/contracts/database';
 import type { PageBlock, PageDatabase } from '../api/database.js';
 import type { PageArrow } from '../board/arrows.js';
 import { keyOf, type LiveBrick } from '../board/live-layer.js';
-import type { Block, DatabaseModel, TypeBlock, GroupBlock, Relation, TableBlock } from './model.js';
+import type {
+  Block,
+  DatabaseModel,
+  GroupBlock,
+  Relation,
+  TableBlock,
+  TypeBlock,
+  ViewBlock,
+} from './model.js';
 
 /** What the store reads of the board: the live bricks, a brick's fields and saved id by its key, the
  * relations' arrows, how many times they changed, and the region a point is in. */
@@ -32,7 +46,9 @@ export interface StoreBoard {
 export class DatabaseStore {
   private tables = new Map<string, TableBlock>();
   private types = new Map<string, TypeBlock>();
+  private views = new Map<string, ViewBlock>();
   private groups = new Map<string, GroupBlock>();
+  private page: PageDef = NO_PAGE;
   private region = 0;
   private level: Level = 'all';
   // The live bricks read, by the key they had, with the fields they had then: one that has not changed
@@ -51,8 +67,10 @@ export class DatabaseStore {
       level: this.level,
       tables: this.tables,
       types: this.types,
+      views: this.views,
       groups: this.groups,
       relations: new Map([...this.relations].filter(([, { from }]) => this.tables.has(from))),
+      page: this.page,
     };
 
     return this.made;
@@ -74,7 +92,9 @@ export class DatabaseStore {
     this.level = level;
     this.tables = new Map();
     this.types = new Map();
+    this.views = new Map();
     this.groups = new Map();
+    this.page = NO_PAGE;
     this.seen.clear();
     this.arrowsAt = -1;
     this.made = undefined;
@@ -91,6 +111,14 @@ export class DatabaseStore {
     }
 
     return changed;
+  }
+
+  /** What the page holds that is no block changed: page-definition.ts keeps it. */
+  setPage(page: PageDef): void {
+    if (page !== this.page) {
+      this.page = page;
+      this.made = undefined;
+    }
   }
 
   /**
@@ -115,7 +143,7 @@ export class DatabaseStore {
     const met = new Set([...this.seen.values()].map(({ key }) => key));
     let changed = false;
 
-    for (const one of [...read.tables, ...read.types, ...read.groups]) {
+    for (const one of [...read.tables, ...read.types, ...read.views, ...read.groups]) {
       const def = definitionOf(one.definition);
 
       if (def && def.kind !== 'relation' && !met.has(keyOf(one.id))) {
@@ -124,7 +152,7 @@ export class DatabaseStore {
       }
     }
 
-    for (const key of [...this.tables.keys(), ...this.types.keys(), ...this.groups.keys()]) {
+    for (const key of this.blocks.flatMap((blocks) => [...blocks.keys()])) {
       changed = (!met.has(key) && this.drop(key)) || changed;
     }
 
@@ -264,7 +292,8 @@ export class DatabaseStore {
     text: string,
   ): boolean {
     const { key } = block;
-    const was = this.tables.get(key) ?? this.types.get(key) ?? this.groups.get(key);
+    const was =
+      this.tables.get(key) ?? this.types.get(key) ?? this.views.get(key) ?? this.groups.get(key);
 
     if (was?.def === def && sameBlock(was, block) && (!('name' in was) || was.name === text)) {
       return false;
@@ -276,6 +305,8 @@ export class DatabaseStore {
       this.tables.set(key, { ...block, def });
     } else if (def.kind === 'enum' || def.kind === 'type') {
       this.types.set(key, { ...block, def });
+    } else if (def.kind === 'view') {
+      this.views.set(key, { ...block, def });
     } else {
       this.groups.set(key, { ...block, def, name: text });
     }
@@ -284,12 +315,16 @@ export class DatabaseStore {
   }
 
   private drop(key: string): boolean {
-    if (!this.tables.has(key) && !this.types.has(key) && !this.groups.has(key)) {
+    if (!this.blocks.some((blocks) => blocks.has(key))) {
       return false;
     }
 
     this.renew();
-    return [this.tables, this.types, this.groups].some((blocks) => blocks.delete(key));
+    return this.blocks.some((blocks) => blocks.delete(key));
+  }
+
+  private get blocks(): Map<string, Block<unknown>>[] {
+    return [this.tables, this.types, this.views, this.groups];
   }
 
   // Before a change of the blocks: those the last model has are left to it, for who kept it
@@ -297,6 +332,7 @@ export class DatabaseStore {
     if (this.made) {
       this.tables = new Map(this.tables);
       this.types = new Map(this.types);
+      this.views = new Map(this.views);
       this.groups = new Map(this.groups);
       this.made = undefined;
     }

@@ -14,7 +14,7 @@
 
 use applied_contracts::brick::{INSIDE_COLUMNS, INSIDE_ORIGIN, INSIDE_SIDE, MAX_FONT, inside_at};
 use applied_contracts::chunk::cell_of;
-use applied_contracts::database::Level;
+use applied_contracts::database::{Level, is_page_def};
 use applied_contracts::numbers::json_number;
 use applied_contracts::title::{
     DEFAULT_PAGE_TITLE, DEFAULT_SECTION_NAME, DELETED_PAGE_TITLE, MAX_TITLE_LENGTH,
@@ -94,13 +94,15 @@ struct PageRow {
     kind: usize,
     // How much of its tables a database page shows, by its place in LEVELS
     level: usize,
+    // How many times its own definition was written (docs/specs/database-behaviour.md)
+    database_rev: i64,
     colours: Vec<Value>,
     styles: Vec<Value>,
     // Its guides, `{ axis: "x" | "y", at }`, in their order
     guides: Vec<Value>,
 }
 
-const PAGE_COLUMNS: &str = "id, section, parent, ord, title, created, region, view_x, view_y, view_zoom, folded, background, grid, grid_step, snap, dark, kind, mm, level";
+const PAGE_COLUMNS: &str = "id, section, parent, ord, title, created, region, view_x, view_y, view_zoom, folded, background, grid, grid_step, snap, dark, kind, mm, level, database_rev";
 
 // The pages' kinds as the API names them, each at the number the file keeps
 const KINDS: [&str; 3] = ["whiteboard", "variables", "database"];
@@ -140,6 +142,7 @@ fn page_row(row: &Row) -> rusqlite::Result<PageRow> {
         kind: usize::from(row.get::<_, u8>(16)?).min(KINDS.len() - 1),
         mm: row.get(17)?,
         level: usize::from(row.get::<_, u8>(18)?).min(LEVELS.len() - 1),
+        database_rev: row.get(19)?,
         colours: Vec::new(),
         styles: Vec::new(),
         guides: Vec::new(),
@@ -147,7 +150,7 @@ fn page_row(row: &Row) -> rusqlite::Result<PageRow> {
 }
 
 fn page_json(page: &PageRow) -> Value {
-    json!({
+    let mut value = json!({
         "id": page.id,
         "section": page.section,
         "parent": page.parent,
@@ -168,7 +171,30 @@ fn page_json(page: &PageRow) -> Value {
         "colours": page.colours,
         "textStyles": page.styles,
         "guides": page.guides,
-    })
+    });
+
+    // Only where something was ever written there: every page's description would carry it
+    if page.database_rev > 0 {
+        value["databaseRev"] = json!(page.database_rev);
+    }
+
+    value
+}
+
+/// page_definition
+///
+/// Args:    connection; id: a page's
+/// Returns: what it holds of its database that is no block, as it is stored, and how many times that was
+///          written (docs/specs/database-behaviour.md); "" and 0 when there is no such page
+pub fn page_definition(connection: &Connection, id: i64) -> Result<(String, i64), DbError> {
+    Ok(connection
+        .query_row(
+            "SELECT database, database_rev FROM page WHERE id = ?1",
+            [id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?
+        .unwrap_or_default())
 }
 
 fn read_pages(connection: &Connection, filter: &str, id: i64) -> Result<Vec<PageRow>, DbError> {
@@ -394,6 +420,7 @@ struct PageSettings {
     dark: Option<bool>,
     mm: Option<f64>,
     level: Option<i64>,
+    database: Option<String>,
     colours: Option<Vec<(String, i64)>>,
     styles: Option<Vec<(String, i64, i64, i64)>>,
     guides: Option<Vec<(i64, f64)>>,
@@ -408,6 +435,7 @@ impl PageSettings {
             && self.dark.is_none()
             && self.mm.is_none()
             && self.level.is_none()
+            && self.database.is_none()
             && self.colours.is_none()
             && self.styles.is_none()
             && self.guides.is_none()
@@ -557,6 +585,21 @@ fn level_field(body: &Value) -> Result<Option<i64>, Refused> {
     }
 }
 
+// What a page holds of its database that is no block, as its one writing (docs/specs/database-behaviour.md)
+fn database_field(body: &Value) -> Result<Option<String>, Refused> {
+    match body.get("database") {
+        None => Ok(None),
+        Some(text) => text
+            .as_str()
+            .filter(|text| is_page_def(text))
+            .map(|text| Some(text.to_owned()))
+            .ok_or_else(|| Refused {
+                status: 400,
+                message: "database: not a page's definition".into(),
+            }),
+    }
+}
+
 // A page's scale, the board units of a millimetre: 0.001 to 1000 of them
 fn scale_field(body: &Value) -> Result<Option<f64>, Refused> {
     match body.get("mm") {
@@ -587,6 +630,7 @@ fn page_settings(body: &Value) -> Result<PageSettings, Refused> {
         dark: switch_field(body, "dark")?,
         mm: scale_field(body)?,
         level: level_field(body)?,
+        database: database_field(body)?,
         colours: named_list(body, "colours", MAX_PAGE_COLOURS, |entry, name| {
             Ok((name, needed(entry, "rgba", 0, rgba)?))
         })?,
@@ -628,6 +672,14 @@ fn write_settings(
             settings.level
         ],
     )?;
+
+    if let Some(database) = &settings.database {
+        connection.execute(
+            "UPDATE page SET database = ?2, database_rev = database_rev + 1
+             WHERE id = ?1 AND database <> ?2",
+            params![id, database],
+        )?;
+    }
 
     // Its tables are as tall as what they show
     if settings.level.is_some() {
@@ -762,14 +814,19 @@ fn place_section(connection: &Connection, id: i64, parent: i64) -> Result<(), Db
 }
 
 // A page's description as a delete answers it, for its undo: its cards made plain
-fn deleted_json(page: &PageRow, cards: &[i64]) -> Value {
+fn deleted_json(connection: &Connection, page: &PageRow, cards: &[i64]) -> Result<Value, DbError> {
     let mut value = page_json(page);
+    let (database, _) = page_definition(connection, page.id)?;
 
     if let Some(fields) = value.as_object_mut() {
         fields.insert("cards".into(), json!(cards));
+
+        if !database.is_empty() {
+            fields.insert("database".into(), json!(database));
+        }
     }
 
-    value
+    Ok(value)
 }
 
 // A page given back (undo of a delete): its row as the description carried it
@@ -1011,7 +1068,7 @@ fn deleted_section(
 
     for page in read_pages(connection, "section = ?1", id)? {
         let cards = unbind_cards(connection, page.region)?;
-        pages.push(deleted_json(&page, &cards));
+        pages.push(deleted_json(connection, &page, &cards)?);
     }
 
     let mut inner: Vec<Value> = Vec::new();
@@ -1190,10 +1247,13 @@ pub fn page_level(connection: &Connection, id: i64) -> Result<Option<(i64, Level
 /// Returns: its settings alone, as update_page takes them back; null when there is no such page
 /// Purpose: an agent's change of a page's style, and its undo (agents/page_style.rs)
 pub fn read_page_settings(connection: &Connection, id: i64) -> Result<Value, DbError> {
+    let (database, _) = page_definition(connection, id)?;
+
     Ok(read_pages(connection, "id = ?1", id)?
         .first()
         .map_or(Value::Null, |page| {
             json!({
+                "database": database,
                 "background": page.background,
                 "grid": page.grid,
                 "gridStep": page.grid_step,
@@ -1213,7 +1273,9 @@ pub fn read_page_settings(connection: &Connection, id: i64) -> Result<Value, DbE
 /// Args:    connection; id: the page's; body: `{ title?, view?: { x, y, zoom }, folded? }`
 ///          and its settings (docs/specs/page-settings.md), `{ background?, grid?, gridStep?, snap?,
 ///          colours?: [{ name, rgba }], textStyles?: [{ name, font, size, lineHeight }] }`, and its
-///          guides (docs/specs/variables-and-prefabs.md, item 8), `guides?: [{ axis, at }]`
+///          guides (docs/specs/variables-and-prefabs.md, item 8), `guides?: [{ axis, at }]`; and what a
+///          database page holds that is no block (docs/specs/database-behaviour.md), `database?`, with
+///          `databaseRev?`, the one it was made from: 409 when it was written since
 /// Returns: the page as it is now; 404 when there is none. A view kept changes nothing others
 ///          see, so it does not change the description; a fold (docs/specs/page-tree.md) does, as
 ///          the description carries the notebook and a reload must find the tree as it was left
@@ -1247,8 +1309,21 @@ pub fn update_page(connection: &Connection, id: i64, body: &Value) -> Outcome {
         Err(refusal) => return Ok(Err(refusal)),
     };
 
-    if read_pages(connection, "id = ?1", id)?.is_empty() {
+    let Some(was) = read_pages(connection, "id = ?1", id)?.pop() else {
         return refused(404, "No such page.");
+    };
+
+    if settings.database.is_some() {
+        if was.kind != DATABASE as usize {
+            return refused(400, "database: not a database page");
+        }
+
+        if body
+            .get("databaseRev")
+            .is_some_and(|rev| rev.as_i64() != Some(was.database_rev))
+        {
+            return refused(409, "The page's database was changed meanwhile.");
+        }
     }
 
     if let Some(folded) = folded {
@@ -1314,7 +1389,7 @@ pub fn delete_page(connection: &Connection, id: i64) -> Outcome {
     }
 
     let transaction = crate::db::nested(connection)?;
-    let mut value = deleted_json(&page, &[]);
+    let mut value = deleted_json(&transaction, &page, &[])?;
     // A whiteboard's lines, its blocks', go with it too (docs/specs/formulas.md, step 3)
     let lines = if page.kind == VARIABLES || crate::lines::has_lines(&transaction, id)? {
         Some(crate::lines::take_page(&transaction, id)?)

@@ -1,6 +1,6 @@
 // What a database page shows apart (src/database/): the things of one state alone (states.ts), the words that
 // may be a slip (slips.ts), and its relations each in a lane of its own (lanes.ts).
-import { readDefinition, type Definition } from '@applied/contracts/database';
+import { NO_PAGE, readDefinition, type Definition } from '@applied/contracts/database';
 import type { PageMark } from '../../src/api/database.js';
 import { Lanes, LANE_GAP } from '../../src/database/lanes.js';
 import type { DatabaseModel } from '../../src/database/model.js';
@@ -53,6 +53,8 @@ const model: DatabaseModel = {
       { ...place, key: '#6', parent: '#8', def: read({ kind: 'enum', name: 'kinds' }) as TypeDef },
     ],
   ]),
+  views: new Map(),
+  page: NO_PAGE,
   groups: new Map([
     [
       '#8',

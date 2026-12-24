@@ -33,7 +33,7 @@ fn block(x: i64, y: i64, definition: &str) -> Value {
 }
 
 // An agent's call: its answer, or what it was refused for
-async fn call(app: &Arc<App>, name: &str, arguments: Value) -> Result<Value, String> {
+pub async fn call(app: &Arc<App>, name: &str, arguments: Value) -> Result<Value, String> {
     let token = format!("Bearer {}", app.agents.token());
     let message = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call",
         "params": { "name": name, "arguments": arguments } });
@@ -61,14 +61,14 @@ async fn call(app: &Arc<App>, name: &str, arguments: Value) -> Result<Value, Str
     }
 }
 
-async fn ok(app: &Arc<App>, name: &str, arguments: Value) -> Value {
+pub async fn ok(app: &Arc<App>, name: &str, arguments: Value) -> Value {
     call(app, name, arguments)
         .await
         .unwrap_or_else(|refused| panic!("{name} refused: {refused}"))
 }
 
 // A database page, agents let in
-async fn database_page(app: &Arc<App>) -> i64 {
+pub async fn database_page(app: &Arc<App>) -> i64 {
     send_json(app, "PUT", "/v1/agents", &json!({ "mode": "write" })).await;
     ok(
         app,
@@ -80,7 +80,7 @@ async fn database_page(app: &Arc<App>) -> i64 {
         .expect("a page")
 }
 
-async fn undo(app: &Arc<App>) {
+pub async fn undo(app: &Arc<App>) {
     let answer = send_json(app, "POST", "/v1/agents/undo", &json!({})).await;
     assert_eq!(answer.status, StatusCode::OK, "{}", answer.json());
 }
@@ -432,7 +432,7 @@ fn boxes(read: &Value) -> Vec<(String, [f64; 4])> {
         .collect()
 }
 
-fn assert_apart(read: &Value) {
+pub fn assert_apart(read: &Value) {
     let all = boxes(read);
 
     for (i, (name, a)) in all.iter().enumerate() {

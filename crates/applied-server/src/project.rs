@@ -364,10 +364,7 @@ pub fn search(connection: &Connection, query: &str) -> Result<Value, DbError> {
         }
 
         // The arrows are not in this list: what a relation is for is the tree's search's
-        if let (false, Some(page)) = (
-            hit.arrow,
-            page_of(i64::from(inside_at(hit.at[0], hit.at[1]))),
-        ) {
+        if let (false, Some(page)) = (hit.arrow, page_of_hit(&hit, &regions)) {
             bricks.push(hit_json(hit, page));
         }
     }
@@ -375,18 +372,26 @@ pub fn search(connection: &Connection, query: &str) -> Result<Value, DbError> {
     Ok(json!({ "pages": pages, "bricks": bricks }))
 }
 
-// What is found in a database, as a brick found by its text is, with what it is said of and its column
+// The page something found in a database is on: the one that holds it, or that of its place on the board
+fn page_of_hit(hit: &DatabaseHit, regions: &Regions) -> Option<i64> {
+    match hit.held {
+        Some((_, page)) => Some(page),
+        None => page_of(regions, i64::from(inside_at(hit.at[0], hit.at[1]))),
+    }
+}
+
+// What is found in a database, as a brick found by its text is, with what it is said of and its column. What
+// is no block has its `kind` in the place of a box: "role", "function" or "extension"
 fn hit_json(hit: DatabaseHit, page: i64) -> Value {
-    let [x, y, width, height] = hit.at;
-    let mut result = json!({
-        "id": hit.id,
-        "text": hit.text,
-        "x": x,
-        "y": y,
-        "width": width,
-        "height": height,
-        "page": page,
-    });
+    let mut result = json!({ "id": hit.id, "text": hit.text, "page": page });
+
+    if let Some((kind, _)) = hit.held {
+        result["kind"] = kind.into();
+    } else {
+        for (name, value) in ["x", "y", "width", "height"].into_iter().zip(hit.at) {
+            result[name] = json!(value);
+        }
+    }
 
     if !hit.of.is_empty() {
         result["of"] = hit.of.into();
@@ -575,10 +580,14 @@ pub fn search_from(connection: &Connection, query: &str, page: i64) -> Result<Va
     }
 
     for hit in find_in_databases(connection, &wanted)? {
-        let Some(on) = page_of(&regions, i64::from(inside_at(hit.at[0], hit.at[1]))) else {
+        let Some(on) = page_of_hit(&hit, &regions) else {
             continue;
         };
-        let kind = if hit.arrow { "arrow" } else { "brick" };
+        let kind = match hit.held {
+            Some((kind, _)) => kind,
+            None if hit.arrow => "arrow",
+            None => "brick",
+        };
         let group = hit.group.clone();
         let mut result = hit_json(hit, on);
         result["kind"] = kind.into();

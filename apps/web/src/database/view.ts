@@ -422,8 +422,8 @@ export class DatabaseView {
 
   // Whether a block is in no group, its name on the page's own background: a group's ground is always pale
   private free(key: string): boolean {
-    const { tables, types, groups } = this.host.model();
-    const parent = (tables.get(key) ?? types.get(key))?.parent;
+    const { tables, types, views, groups } = this.host.model();
+    const parent = (tables.get(key) ?? types.get(key) ?? views.get(key))?.parent;
     return parent === undefined || !groups.has(parent);
   }
 
@@ -521,7 +521,7 @@ export class DatabaseView {
 
       if (model.relations.has(selected)) {
         targets.push({ kind: 'relation', key: selected });
-      } else if (model.tables.has(key) || model.types.has(key)) {
+      } else if (model.tables.has(key) || model.types.has(key) || model.views.has(key)) {
         const column = this.column?.key === key ? this.column.column : null;
         targets.push({ kind: 'block', key, column });
       }

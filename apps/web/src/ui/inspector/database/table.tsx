@@ -205,6 +205,7 @@ function Indexes({
               set(def.indexes.length, {
                 name: '',
                 unique: false,
+                constraint: false,
                 columns: [first.id],
                 descending: [],
                 condition: '',

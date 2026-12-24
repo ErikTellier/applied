@@ -25,7 +25,7 @@ const TYPED: f64 = 0.35;
 // A block's place in the model: a table, an enum or a named type; a group moved as it is; or a free
 // object a group holds
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-enum At {
+pub(super) enum At {
     Table(usize),
     Type(usize),
     Whole(usize),
@@ -319,7 +319,7 @@ fn lay_out(
     }
 }
 
-// What ties the blocks placed: the relations, and the types of the columns
+// What ties the blocks placed: the relations, the types of the columns, and what the views read
 fn ties(model: &Model, sizes: &[TableSize], going: &[(At, usize)]) -> Vec<Tie> {
     let mut index: HashMap<At, usize> = HashMap::new();
 
@@ -366,6 +366,22 @@ fn ties(model: &Model, sizes: &[TableSize], going: &[(At, usize)]) -> Vec<Tie> {
     let names = model.type_names();
 
     for (&at, &from) in &index {
+        if let At::Type(one) = at
+            && let Some(view) = model.types[one].def.view()
+        {
+            for read in super::behaviour::reads_of(model, view) {
+                if let Some(&to) = index.get(&read).filter(|to| **to != from) {
+                    ties.push(Tie {
+                        from,
+                        from_y: f64::from(HEADER),
+                        to,
+                        to_y: f64::from(HEADER),
+                        weight: TYPED,
+                    });
+                }
+            }
+        }
+
         let At::Table(table) = at else { continue };
 
         for column in &model.tables[table].def.columns {

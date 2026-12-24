@@ -22,6 +22,7 @@ export function GroupPanel({
   const { key, def, name } = group;
   const held = [
     { title: 'Tables', blocks: [...model.tables.values()] },
+    { title: 'Views', blocks: [...model.views.values()] },
     { title: 'Types', blocks: [...model.types.values()] },
   ].map(({ title, blocks }) => ({ title, blocks: blocks.filter(({ parent }) => parent === key) }));
 
@@ -62,13 +63,16 @@ export function GroupPanel({
                   <li key={block.key}>
                     <button
                       type="button"
-                      className={`db-insp-line${block.def.kind === 'table' ? '' : ' own'}`}
+                      className={`db-insp-line${block.def.kind === 'table' || block.def.kind === 'view' ? '' : ' own'}`}
                       title={block.def.purpose === '' ? undefined : block.def.purpose}
                       onClick={() => {
                         desk.goTo(block);
                       }}
                     >
-                      <Glyph name={block.def.kind} size={14} />
+                      <Glyph
+                        name={block.def.kind === 'view' ? 'table' : block.def.kind}
+                        size={14}
+                      />
                       <span className="db-insp-words">{fullName(block.def)}</span>
                     </button>
                   </li>

@@ -8,6 +8,7 @@ import type {
   EnumValueDef,
   IndexDef,
   NamedTypeDef,
+  RightDef,
   RuleDef,
   TableDef,
 } from '@applied/contracts/database';
@@ -79,8 +80,14 @@ export function newTable(name: string, taken: Iterable<string> = []): TableDef {
     level: null,
     next: 2,
     columns: [{ ...PLAIN_COLUMN, id: 1, name: 'id', type: 'bigint', key: true, increment: true }],
+    keyOrder: [],
     indexes: [],
     rules: [],
+    triggers: [],
+    filtered: false,
+    forced: false,
+    policies: [],
+    rights: [],
   };
 }
 
@@ -131,7 +138,10 @@ export function addColumn(
   const columns = [...table.columns];
   columns.splice(at, 0, { ...PLAIN_COLUMN, ...given, name, id: table.next });
 
-  return { table: { ...table, columns, next: table.next + 1 }, column: table.next };
+  return {
+    table: settledKey({ ...table, columns, next: table.next + 1 }),
+    column: table.next,
+  };
 }
 
 /**
@@ -150,12 +160,12 @@ export function changeColumn(
     fields.key === true ? { empty: false } : fields.empty === true ? { key: false } : {};
 
   return table.columns.some(({ id }) => id === column)
-    ? {
+    ? settledKey({
         ...table,
         columns: table.columns.map((one) =>
           one.id === column ? { ...one, ...exclusive, ...fields } : one,
         ),
-      }
+      })
     : table;
 }
 
@@ -182,11 +192,11 @@ export function moveColumn(table: TableDef, column: number, to: number): TableDe
  * deleteColumn
  *
  * Args:    table; column: its number
- * Returns: the table without it, nor in its indexes, an index left with none gone too; its number is
- *          not given again. Its relations go with it in the draft
+ * Returns: the table without it, nor in its indexes, an index left with none gone too, nor in its key's order,
+ *          its triggers and its rights (withoutColumn); its number is not given again. Its relations go with it in the draft
  */
 export function deleteColumn(table: TableDef, column: number): TableDef {
-  return {
+  const without: TableDef = {
     ...table,
     columns: table.columns.filter(({ id }) => id !== column),
     indexes: table.indexes
@@ -197,6 +207,8 @@ export function deleteColumn(table: TableDef, column: number): TableDef {
       }))
       .filter((index) => index.columns.length > 0),
   };
+
+  return withoutColumn(without, column);
 }
 
 /**
@@ -204,7 +216,8 @@ export function deleteColumn(table: TableDef, column: number): TableDef {
  *
  * Args:    table; at: the place of the index among the table's, its length for a new one; index: what
  *          it is, null to delete it
- * Returns: the table with it, its descending columns those it has, in their order; the same one for an
+ * Returns: the table with it, its descending columns those it has, in their order, a constraint only while it can
+ *          be one (unique, without a condition nor a descending column); the same one for an
  *          index of no column of the table, or one too many
  */
 export function setIndex(table: TableDef, at: number, index: IndexDef | null): TableDef {
@@ -218,15 +231,17 @@ export function setIndex(table: TableDef, at: number, index: IndexDef | null): T
   }
 
   const indexes = [...table.indexes];
-  indexes.splice(
-    at,
-    1,
-    ...(index
-      ? [{ ...index, descending: index.columns.filter((id) => index.descending.includes(id)) }]
-      : []),
-  );
+  indexes.splice(at, 1, ...(index ? [settledIndex(index)] : []));
 
   return { ...table, indexes };
+}
+
+function settledIndex(index: IndexDef): IndexDef {
+  const descending = index.columns.filter((id) => index.descending.includes(id));
+  const constraint =
+    index.constraint && index.unique && index.condition === '' && descending.length === 0;
+
+  return { ...index, descending, constraint };
 }
 
 /**
@@ -306,3 +321,92 @@ export function moveValue(list: EnumDef, at: number, to: number): EnumDef {
 
   return { ...list, values };
 }
+
+// ---- A table's key
+
+/**
+ * settledKey
+ *
+ * Args:    table: one whose columns changed
+ * Returns: the table with the order said of its key kept to the columns that are of it: one that joins it comes
+ *          last, and a key of one column has none; the same one when it already is so
+ */
+function settledKey(table: TableDef): TableDef {
+  if (table.keyOrder.length === 0) {
+    return table;
+  }
+
+  const keys = table.columns.filter(({ key }) => key).map(({ id }) => id);
+  const kept = table.keyOrder.filter((id) => keys.includes(id));
+  const order = [...kept, ...keys.filter((id) => !kept.includes(id))];
+  const same =
+    order.length === table.keyOrder.length && order.every((id, at) => id === table.keyOrder[at]);
+
+  return same ? table : { ...table, keyOrder: order.length < 2 ? [] : order };
+}
+
+/**
+ * keyOf
+ *
+ * Args:    table
+ * Returns: the numbers of the columns of its primary key, in the key's order: that said, else the columns'
+ */
+export const keyOf = (table: TableDef): number[] =>
+  table.keyOrder.length > 0
+    ? table.keyOrder
+    : table.columns.filter(({ key }) => key).map(({ id }) => id);
+
+/**
+ * moveKey
+ *
+ * Args:    table; column: one of its key's; to: the place it takes in the key, kept within it
+ * Returns: the table with the order of its key said; none said when it is that of the columns
+ */
+export function moveKey(table: TableDef, column: number, to: number): TableDef {
+  const plain = table.columns.filter(({ key }) => key).map(({ id }) => id);
+
+  if (plain.length < 2 || !plain.includes(column)) {
+    return table;
+  }
+
+  const order = keyOf(table).filter((id) => id !== column);
+  order.splice(Math.min(Math.max(to, 0), order.length), 0, column);
+
+  return { ...table, keyOrder: order.every((id, at) => id === plain[at]) ? [] : order };
+}
+
+/**
+ * withoutColumn
+ *
+ * Args:    table: one a column was taken from; column: its number
+ * Returns: the table where nothing names it. A trigger set off by it alone goes, as one left would be set off by
+ *          any column; so does a right that was on it alone
+ */
+function withoutColumn(table: TableDef, column: number): TableDef {
+  return settledKey({
+    ...table,
+    triggers: table.triggers
+      .filter(({ columns }) => !(columns.length === 1 && columns[0] === column))
+      .map((one) =>
+        one.columns.includes(column)
+          ? { ...one, columns: one.columns.filter((id) => id !== column) }
+          : one,
+      ),
+    rights: rightsWithout(table.rights, column),
+  });
+}
+
+/** The rights without a column, one that was on it alone left out. */
+export const rightsWithout = (rights: readonly RightDef[], column: number): RightDef[] =>
+  rights
+    .map((right) => ({
+      ...right,
+      partly: right.partly
+        .map(({ action, columns }) => ({ action, columns: columns.filter((id) => id !== column) }))
+        .filter(({ columns }) => columns.length > 0),
+    }))
+    .filter(saysSomething);
+
+/** Whether a right gives or takes something: one that does not is no line. */
+export const saysSomething = ({ given, partly, taken }: RightDef<string>): boolean =>
+  given.length + partly.length + taken.length > 0;

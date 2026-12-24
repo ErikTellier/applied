@@ -78,6 +78,9 @@ export interface Found {
     width: number;
     height: number;
     page: number;
+    /** Of a database page, what has no place on it, a "role", a "function", an "extension": it has no box, and its
+     * `id` is its number in the page. */
+    kind?: string;
     /** What a database's text is said of ("auth.session"), and the column it is about. */
     of?: string;
     column?: number;
@@ -91,7 +94,8 @@ export interface Found {
  * page, its box and, on the page shown, the title of the frame it is in, if any.
  */
 export interface FoundInTree {
-  kind: 'brick' | 'arrow';
+  /** A "role", a "function" or an "extension" of a database page has no place on it: neither box nor frame. */
+  kind: 'brick' | 'arrow' | 'role' | 'function' | 'extension';
   id: number;
   text: string;
   x: number;

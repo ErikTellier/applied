@@ -10,14 +10,18 @@ import {
 } from '../dist/board.database-layout.js';
 import {
   drawnPair,
+  functionAt,
   holdsOnce,
   linkingColumn,
   namedAt,
   nextTint,
   readDefinition,
+  readPageDef,
+  renamedFunction,
   renamedWord,
   sameType,
   writeDefinition,
+  writePageDef,
 } from '../dist/board.database.js';
 
 const column = (id, name, type, more = {}) => ({
@@ -46,6 +50,12 @@ const table = (name, columns, more = {}) => ({
   columns,
   indexes: [],
   rules: [],
+  keyOrder: [],
+  triggers: [],
+  filtered: false,
+  forced: false,
+  policies: [],
+  rights: [],
   ...more,
 });
 
@@ -71,10 +81,19 @@ const orders = table(
     state: 'planned',
     level: 'keys',
     indexes: [
-      { name: '', unique: false, columns: [2, 3], descending: [], condition: '', purpose: '' },
+      {
+        name: '',
+        unique: false,
+        constraint: false,
+        columns: [2, 3],
+        descending: [],
+        condition: '',
+        purpose: '',
+      },
       {
         name: 'orders_once',
         unique: true,
+        constraint: false,
         columns: [4],
         descending: [],
         condition: "état <> 'closed'",
@@ -128,6 +147,7 @@ const far = table('a_name_that_is_long_enough_to_be_the_widest_part', [], {
 const group = { kind: 'group', purpose: 'All that is sold', state: 'planned' };
 const relation = {
   kind: 'relation',
+  name: '',
   pairs: [[2, 1]],
   fromEnd: 'many',
   toEnd: 'one',
@@ -146,15 +166,214 @@ const ordered = table(
       {
         name: 'last_first',
         unique: false,
+        constraint: false,
         columns: [3, 1, 2],
         descending: [3, 2],
         condition: '',
         purpose: 'The list of the last visits\nof a day',
       },
-      { name: '', unique: true, columns: [1], descending: [1], condition: 'c2 > 0', purpose: '' },
+      {
+        name: '',
+        unique: true,
+        constraint: false,
+        columns: [1],
+        descending: [1],
+        condition: 'c2 > 0',
+        purpose: '',
+      },
     ],
   },
 );
+
+// What a table does and who may touch it (docs/specs/database-behaviour.md): the order of its key, its
+// triggers, its row rules and its rights
+const trigger = (id, name, events, more = {}) => ({
+  id,
+  name,
+  after: false,
+  events,
+  statement: false,
+  columns: [],
+  condition: '',
+  function: '',
+  purpose: '',
+  state: 'inPlace',
+  ...more,
+});
+const policy = (id, name, more = {}) => ({
+  id,
+  name,
+  roles: [],
+  actions: [],
+  restrictive: false,
+  using: '',
+  check: '',
+  purpose: '',
+  state: 'inPlace',
+  ...more,
+});
+const right = (id, role, given, more = {}) => ({
+  id,
+  role,
+  given,
+  partly: [],
+  taken: [],
+  purpose: '',
+  ...more,
+});
+const guarded = table(
+  'parcels',
+  [
+    column(1, 'code', 'text', { key: true }),
+    column(2, 'depot_id', 'uuid', { key: true }),
+    column(3, 'weight', 'numeric', { size: '8,3' }),
+  ],
+  {
+    next: 20,
+    keyOrder: [2, 1],
+    indexes: [
+      {
+        name: 'parcels_weight_key',
+        unique: true,
+        constraint: true,
+        columns: [3, 1],
+        descending: [],
+        condition: '',
+        purpose: '',
+      },
+    ],
+    triggers: [
+      trigger(4, 'parcels_stamp', ['insert', 'update'], { function: 'ops.stamp' }),
+      trigger(9, 'parcels_weighed', ['update'], {
+        after: true,
+        columns: [3, 1],
+        condition: 'old.weight is distinct\nfrom new.weight',
+        function: 'log_weight',
+        purpose: 'Every weight is kept',
+        state: 'planned',
+      }),
+      trigger(10, 'parcels_kept', ['delete', 'truncate'], { statement: true }),
+    ],
+    filtered: true,
+    forced: true,
+    policies: [
+      policy(5, 'own depot', {
+        roles: ['clerk', 'driver'],
+        actions: ['select', 'update'],
+        using: 'depot_id = my_depot()',
+        check: 'depot_id = my_depot()\nand weight > 0',
+      }),
+      policy(11, 'open hours', { restrictive: true, purpose: 'Closed at night', state: 'remove' }),
+    ],
+    rights: [
+      right(6, 'clerk', ['select', 'delete'], {
+        partly: [
+          { action: 'insert', columns: [2, 1] },
+          { action: 'update', columns: [3] },
+        ],
+        taken: ['truncate'],
+        purpose: 'The counter',
+      }),
+      right(12, 'public', [], { taken: ['select', 'insert', 'update', 'delete', 'truncate'] }),
+    ],
+  },
+);
+const signed = table('signed', [column(1, 'id', 'uuid')], {
+  next: 3,
+  state: 'planned',
+  triggers: [trigger(2, 'signed_once', ['insert'])],
+});
+const view = {
+  kind: 'view',
+  schema: '',
+  name: 'open_parcels',
+  purpose: '',
+  state: 'inPlace',
+  next: 1,
+  reads: ['parcels'],
+  condition: '',
+  caller: false,
+  columns: [],
+  rights: [],
+};
+const wideView = {
+  ...view,
+  schema: 'report',
+  name: 'weights',
+  purpose: 'What a depot holds',
+  state: 'planned',
+  next: 6,
+  reads: ['parcels', 'open_parcels', 'ops.depot'],
+  condition: 'weight > 0\nand not lost',
+  caller: true,
+  columns: [
+    column(1, 'depot', 'text', { purpose: 'Its name', state: 'planned' }),
+    column(3, 'held', 'numeric', { size: '12,3' }),
+    column(2, 'since', ''),
+  ],
+  rights: [
+    right(4, 'clerk', ['select']),
+    right(5, 'driver', [], { partly: [{ action: 'select', columns: [1, 3] }] }),
+  ],
+};
+
+// A page's own: its roles, its functions, the rights on its schemas, its extensions
+const page = {
+  next: 9,
+  roles: [
+    { id: 1, name: 'clerk', purpose: 'Whoever is\nat the counter', state: 'inPlace' },
+    { id: 4, name: 'driver', purpose: '', state: 'planned' },
+  ],
+  functions: [
+    {
+      id: 2,
+      schema: 'ops',
+      name: 'stamp',
+      takes: '',
+      gives: '',
+      definer: false,
+      purpose: '',
+      state: 'inPlace',
+      rights: [],
+    },
+    {
+      id: 3,
+      schema: '',
+      name: 'held_by',
+      takes: 'depot uuid, since date',
+      gives: 'table(code text, weight numeric)',
+      definer: true,
+      purpose: 'What a depot holds since a day',
+      state: 'remove',
+      rights: [right(5, 'clerk', ['execute']), right(6, 'public', [], { taken: ['execute'] })],
+    },
+  ],
+  schemas: [{ name: 'ops', rights: [right(7, 'driver', ['usage'], { taken: ['create'] })] }],
+  extensions: ['pgcrypto', 'btree_gist'],
+};
+const NOTHING = { next: 1, roles: [], functions: [], schemas: [], extensions: [] };
+const pages = [
+  NOTHING,
+  page,
+  { ...NOTHING, next: 4 },
+  { ...NOTHING, extensions: ['pgcrypto'] },
+].map(writePageDef);
+const otherPages = [
+  '{}',
+  '{"kind":"page","next":1}',
+  '{"kind":"table","next":1}',
+  '{"kind":"page","next":2,"roles":[]}',
+  '{"kind":"page","next":2,"roles":[{"id":2,"name":"a"}]}',
+  '{"kind":"page","next":3,"roles":[{"id":1,"name":"a"}],"functions":[{"id":1,"name":"b"}]}',
+  '{"kind":"page","next":3,"roles":[{"id":1,"name":""}]}',
+  '{"kind":"page","next":3,"schemas":[{"name":"a"}]}',
+  '{"kind":"page","next":3,"schemas":[{"name":"a","rights":[{"id":1,"role":"b","given":["select"]}]}]}',
+  '{"kind":"page","next":3,"schemas":[{"name":"a","rights":[{"id":1,"role":"b","given":["usage"]}]},{"name":"a","rights":[{"id":2,"role":"b","given":["usage"]}]}]}',
+  '{"kind":"page","next":3,"functions":[{"id":1,"name":"a","rights":[{"id":2,"role":"b","partly":[{"action":"select","columns":[1]}]}]}]}',
+  '{"kind":"page","next":1,"extensions":["a","a"]}',
+  '{"kind":"page","next":1,"extensions":[""]}',
+  '{"kind":"page","next":1,"extensions":["a"],"colour":1}',
+];
 
 // A key of two columns, a unique one, a unique index of two, and one that holds a part of the rows
 const ONCE = readDefinition(
@@ -187,7 +406,19 @@ const definitions = [
   },
   { ...relation, pairs: Array.from({ length: 32 }, (_, i) => [i + 1, 40 - i]) },
   ordered,
+  guarded,
+  signed,
+  view,
+  wideView,
+  { ...relation, name: 'orders_customer_fkey' },
 ].map(writeDefinition);
+
+// Wrong in what a table does or who may touch it: each beside two columns, 2 and 3, 2 of the key
+const inTable = (more) =>
+  `{"kind":"table","name":"a","next":9,"columns":[{"id":2,"name":"b","key":true},{"id":3,"name":"c"}],${more}}`;
+const inTrigger = (more) => inTable(`"triggers":[{"id":4,"name":"t",${more}}]`);
+const inPolicy = (more) => inTable(`"policies":[{"id":4,"name":"p",${more}}]`);
+const inRight = (more) => inTable(`"rights":[{"id":4,"role":"r",${more}}]`);
 
 // Read, but not as they are written: the server refuses them; or not definitions at all
 const others = [
@@ -195,6 +426,50 @@ const others = [
   'text',
   '[]',
   '{"kind":"view","name":"a"}',
+  '{"kind":"view","name":"a","next":1,"reads":[]}',
+  '{"kind":"view","name":"a","next":1,"reads":["b","b"]}',
+  '{"kind":"view","name":"a","next":1,"reads":["b\\nc"]}',
+  '{"kind":"view","name":"a","next":1,"reads":[""]}',
+  '{"kind":"view","name":"a","next":3,"columns":[{"id":2,"name":"b","key":true}]}',
+  '{"kind":"view","name":"a","next":3,"columns":[{"id":2,"name":"b"}],"rights":[{"id":2,"role":"r","given":["select"]}]}',
+  '{"kind":"page","next":2}',
+  inTable('"keyOrder":[2]'),
+  inTable('"keyOrder":[2,3]'),
+  inTable('"keyOrder":[]'),
+  inTable('"forced":true'),
+  inTable('"filtered":false'),
+  inTrigger('"events":[]'),
+  inTrigger('"after":true'),
+  inTrigger('"events":["update","insert"]'),
+  inTrigger('"events":["insert","insert"]'),
+  inTrigger('"events":["select"]'),
+  inTrigger('"events":["insert"],"columns":[2]'),
+  inTrigger('"events":["update"],"columns":[2,2]'),
+  inTrigger('"events":["update"],"columns":[4]'),
+  inTrigger('"events":["update"],"columns":[]'),
+  inTable('"triggers":[{"id":2,"name":"t","events":["insert"]}]'),
+  inTable('"triggers":[{"id":9,"name":"t","events":["insert"]}]'),
+  inTable('"triggers":[{"id":4,"name":"","events":["insert"]}]'),
+  inTable('"triggers":[{"id":4,"name":"t","events":["insert"]}],"policies":[{"id":4,"name":"p"}]'),
+  inPolicy('"actions":["select","insert","update","delete"]'),
+  inPolicy('"actions":["truncate"]'),
+  inPolicy('"roles":["a","a"]'),
+  inPolicy('"check":"a","using":"b"'),
+  inRight('"purpose":"nothing given"'),
+  inRight('"given":["select"],"taken":["select"]'),
+  inRight('"given":["select"],"partly":[{"action":"select","columns":[2]}]'),
+  inRight('"partly":[{"action":"select","columns":[2]},{"action":"select","columns":[3]}]'),
+  inRight('"partly":[{"action":"update","columns":[2]},{"action":"insert","columns":[3]}]'),
+  inRight('"partly":[{"action":"delete","columns":[2]}]'),
+  inRight('"partly":[{"action":"select","columns":[]}]'),
+  inRight('"partly":[{"action":"select","columns":[4]}]'),
+  inRight('"given":["execute"]'),
+  inTable('"rights":[{"id":4,"role":"","given":["select"]}]'),
+  inTable(
+    '"rights":[{"id":4,"role":"r","given":["select"]},{"id":5,"role":"r","given":["insert"]}]',
+  ),
+  '{"kind":"relation","name":"","pairs":[[1,2]],"fromEnd":"many","toEnd":"one"}',
+  '{"kind":"relation","name":"a\\nb","pairs":[[1,2]],"fromEnd":"many","toEnd":"one"}',
   '{"kind":"table","name":"a","next":1}',
   '{"kind":"table","name":"a","purpose":"","next":1,"columns":[]}',
   '{"kind":"table","next":1,"name":"a","columns":[]}',
@@ -228,6 +503,9 @@ const others = [
     '{"columns":[2],"descending":[4]}',
     '{"columns":[2],"descending":true}',
     '{"columns":[2],"purpose":1}',
+    '{"constraint":true,"columns":[2]}',
+    '{"unique":true,"constraint":true,"columns":[2],"descending":[2]}',
+    '{"unique":true,"constraint":true,"columns":[2],"condition":"b > 0"}',
     // Read, but not as they are written
     '{"columns":[2],"descending":[]}',
     '{"descending":[2],"columns":[2]}',
@@ -262,6 +540,15 @@ const NAMES = [
   { schema: '', name: 'word' },
 ];
 
+// Functions, two of the same name that take otherwise
+const FUNCTIONS = [
+  ['ops', 'held', 'depot uuid'],
+  ['ops', 'held', ''],
+  ['', 'stamp', ''],
+  ['web', 'stamp', ''],
+  ['web', 'count_all', 'since date'],
+].map(([schema, name, takes], at) => ({ ...page.functions[0], id: at + 1, schema, name, takes }));
+
 const layouts = [
   [customers, 'all', [1, 7]],
   [customers, 'keys', [1, 7]],
@@ -276,6 +563,14 @@ const layouts = [
   [{ ...orders, level: null }, 'all', [2]],
   [{ ...orders, level: 'names' }, 'all', [2]],
   [{ ...customers, schema: 'shop', state: 'remove' }, 'all', []],
+  [guarded, 'all', []],
+  [guarded, 'names', []],
+  [signed, 'all', []],
+  [
+    { ...signed, filtered: true, name: 'a_table_whose_name_alone_would_be_the_widest_part' },
+    'all',
+    [],
+  ],
 ].map(([definition, level, linked]) => {
   const layout = tableLayout(definition, level, new Set(linked));
   // What is under a few points, with the handles of the whole table, then with its first column's, then
@@ -350,8 +645,21 @@ export const DATABASE_CASES = [
         valid: read !== null && writeDefinition(read) === text,
       };
     }),
+    pages: [...pages, ...otherPages].map((text) => {
+      const read = readPageDef(text);
+
+      return { text, read, valid: read !== null && writePageDef(read) === text };
+    }),
     layouts,
-    types: [status, { ...status, values: [] }, amount, { ...amount, check: '' }].flatMap((def) =>
+    types: [
+      status,
+      { ...status, values: [] },
+      amount,
+      { ...amount, check: '' },
+      view,
+      { ...view, reads: [] },
+      wideView,
+    ].flatMap((def) =>
       ['all', 'keys', 'names'].map((level) => ({
         definition: writeDefinition(def),
         level,
@@ -373,6 +681,28 @@ export const DATABASE_CASES = [
     ].map(([word, at, to]) => {
       const after = NAMES.map((one, i) => (i === at ? to : one));
       return { word, at, before: NAMES, after, now: renamedWord(word, at, NAMES, after) };
+    }),
+    called: ['held', 'OPS.held(depot uuid)', 'ops.held', 'stamp', 'count_all', 'ops.stamp', ''].map(
+      (word) => ({ word, functions: FUNCTIONS, at: functionAt(word, FUNCTIONS) }),
+    ),
+    recalled: [
+      ['held', 1, { name: 'kept' }],
+      ['ops.held', 1, { name: 'kept' }],
+      ['ops.held(depot uuid)', 0, { takes: 'depot text' }],
+      ['ops.held(depot uuid)', 0, { name: 'kept' }],
+      ['count_all', 4, { name: 'stamp' }],
+      ['count_all', 4, { name: 'held', schema: 'ops', takes: '' }],
+      ['count_all', 4, {}],
+      ['count_all', 3, { name: 'other' }],
+    ].map(([word, at, fields]) => {
+      const after = FUNCTIONS.map((one, i) => (i === at ? { ...one, ...fields } : one));
+      return {
+        word,
+        at,
+        before: FUNCTIONS,
+        after,
+        now: renamedFunction(word, at, FUNCTIONS, after),
+      };
     }),
     tints: [[], [7], [7, 2, 3], [7, 2, 3, 4, 5, 6], [7, 7, 2, 3, 4, 5, 6, 1, 0], [2, 2]].map(
       (used) => ({ used, next: nextTint(used) }),

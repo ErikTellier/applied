@@ -3,7 +3,12 @@
 // relation dragged joins, where a table made by the keyboard goes; then the desk itself over a real
 // editor and its history, the selection and the shell answered for.
 import { SHAPE_FRAME, SHAPE_TABLE } from '@applied/contracts/brick';
-import { writeDefinition, type ColumnDef, type TableDef } from '@applied/contracts/database';
+import {
+  NO_PAGE,
+  writeDefinition,
+  type ColumnDef,
+  type TableDef,
+} from '@applied/contracts/database';
 import type { BrickFields } from '@applied/contracts/change';
 import { EDGE, ROW, tableLayout, typeLabel } from '@applied/contracts/database-layout';
 import { newBrick } from '../../src/board/creation.js';
@@ -50,6 +55,8 @@ const modelOf = (...tables: TableBlock[]): DatabaseModel => ({
   level: 'all',
   tables: new Map(tables.map((one) => [one.key, one])),
   types: new Map(),
+  views: new Map(),
+  page: NO_PAGE,
   groups: new Map(),
   relations: new Map(),
 });

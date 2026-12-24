@@ -86,6 +86,9 @@ export async function opened(): Promise<OpenDesk> {
         groups: [],
         relations: [],
         marks: [],
+        views: [],
+        page: '',
+        pageRev: 0,
       }),
     ),
   );
@@ -103,6 +106,7 @@ export async function opened(): Promise<OpenDesk> {
   const tables = new BoardDatabase({
     editor,
     live,
+    history,
     apply: (changes) => {
       history.apply(changes);
     },

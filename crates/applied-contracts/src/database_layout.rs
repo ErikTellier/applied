@@ -37,6 +37,9 @@ const APART: u32 = 16;
 const MARK_GAP: u32 = 5;
 const EMPTY: u32 = 6;
 const NAME_GAP: u32 = 5;
+// Between the signs at the right of a name (its triggers', its row rules'); before a key column's rank
+const SIGN_GAP: u32 = 3;
+const RANK_GAP: u32 = 4;
 const MAX_TYPE: u32 = 240;
 // The most room a schema takes before a name
 const MAX_SCHEMA: u32 = 160;
@@ -158,6 +161,7 @@ pub fn table_size(table: &Table, level: Level, linked: &[u32]) -> TableSize {
                 + ICON
                 + GAP
                 + text_width(&column.name, NAME_SIZE, column.key)
+                + rank_width(table, column.id)
                 + APART
                 + text_width(&type_label(&column.kind, &column.size), NOTE_SIZE, false)
                     .min(MAX_TYPE)
@@ -165,7 +169,14 @@ pub fn table_size(table: &Table, level: Level, linked: &[u32]) -> TableSize {
                 + if column.unique { MARK_GAP + ONCE } else { 0 }
         })
         .collect();
-    let (width, height) = block_size(&table.schema, &table.name, table.state, &rows);
+    // The signs that it has triggers, and that its rows are filtered
+    let signs = u32::from(!table.triggers.is_empty()) + u32::from(table.filtered);
+    let signs = if signs == 0 {
+        0
+    } else {
+        GAP + signs * (ICON + SIGN_GAP) - SIGN_GAP
+    };
+    let (width, height) = block_size(&table.schema, &table.name, table.state, &rows, signs);
 
     TableSize {
         width,
@@ -174,35 +185,54 @@ pub fn table_size(table: &Table, level: Level, linked: &[u32]) -> TableSize {
     }
 }
 
+// The room of a column's place in the primary key, none when the table says no order for it
+fn rank_width(table: &Table, column: u32) -> u32 {
+    match table.key_order.iter().position(|id| *id == column) {
+        Some(at) => RANK_GAP + text_width(&(at + 1).to_string(), NOTE_SIZE, false),
+        None => 0,
+    }
+}
+
 /// type_size
 ///
-/// Args:    def: an enum or a named type; level: its page's level of detail: its rows are shown at "all"
-///          alone
+/// Args:    def: an enum, a named type or a view; level: its page's level of detail: its rows are shown at
+///          "all" alone
 /// Returns: its block's width and height
 pub fn type_size(def: &TypeDef, level: Level) -> (u32, u32) {
     let room = |text: &str| PAD * 2 + ICON + GAP + text_width(text, NAME_SIZE, false);
-    // An enum's values; a named type's own type, with the first line of the check it keeps
+    let first = |text: &str| text.split('\n').next().unwrap_or("").to_owned();
+    let with = |text: &str, note: &str| {
+        room(text)
+            + if note.is_empty() {
+                0
+            } else {
+                APART + text_width(note, NOTE_SIZE, false)
+            }
+    };
+    // An enum's values; a named type's own type, with the first line of the check it keeps; what a view
+    // reads, the first line of its condition, its own columns
     let rows: Vec<u32> = match &def.what {
         _ if level != Level::All => Vec::new(),
         TypeWhat::Enum(values) => values.iter().map(|value| room(&value.name)).collect(),
         TypeWhat::Named { kind, size, check } => {
-            let note = check.split('\n').next().unwrap_or("");
-            let said = if note.is_empty() {
-                0
-            } else {
-                APART + text_width(note, NOTE_SIZE, false)
-            };
-
-            vec![room(&type_label(kind, size)) + said]
+            vec![with(&type_label(kind, size), &first(check))]
         }
+        TypeWhat::View(view) => std::iter::once(room(&view.reads.join(", ")))
+            .chain((!view.condition.is_empty()).then(|| room(&first(&view.condition))))
+            .chain(
+                view.columns
+                    .iter()
+                    .map(|column| with(&column.name, &type_label(&column.kind, &column.size))),
+            )
+            .collect(),
     };
 
-    block_size(&def.schema, &def.name, def.state, &rows)
+    block_size(&def.schema, &def.name, def.state, &rows, 0)
 }
 
 // A block's size from the width each of its rows wants: its name over its card, or in it when there is
-// no row. A medium name is counted as a semi-bold one, a little wider
-fn block_size(schema: &str, name: &str, state: State, rows: &[u32]) -> (u32, u32) {
+// no row, with the room of its signs. A medium name is counted as a semi-bold one, a little wider
+fn block_size(schema: &str, name: &str, state: State, rows: &[u32], signs: u32) -> (u32, u32) {
     let schema = if schema.is_empty() {
         0
     } else {
@@ -213,7 +243,7 @@ fn block_size(schema: &str, name: &str, state: State, rows: &[u32]) -> (u32, u32
         State::Planned => GAP + text_width("Planned", NOTE_SIZE, false),
         State::Remove => GAP + text_width("To remove", NOTE_SIZE, false),
     };
-    let header = ICON + NAME_GAP + schema + text_width(name, NAME_SIZE, true) + word;
+    let header = ICON + NAME_GAP + schema + text_width(name, NAME_SIZE, true) + signs + word;
 
     if rows.is_empty() {
         ((header + PAD * 2).clamp(BARE_MIN_WIDTH, MAX_WIDTH), BARE)

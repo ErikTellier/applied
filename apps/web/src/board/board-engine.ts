@@ -733,6 +733,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       tables = new code.BoardDatabase({
         editor,
         live: renderer.live,
+        history,
         apply: (changes) => {
           history.apply(changes);
         },

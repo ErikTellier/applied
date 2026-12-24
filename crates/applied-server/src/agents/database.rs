@@ -7,7 +7,7 @@
 // each block and each relation that differs, once: the blocks with the size their definition gives
 // (the contracts' database_layout.rs, as the front has it), the relations with their ends on their
 // columns' rows. It is one batch and one step of the journal, whatever its size. What is surely a slip
-// is told in the answer and refuses nothing (database.rs, marks_of); a change is refused only when it
+// is told in the answer and refuses nothing (database_marks.rs); a change is refused only when it
 // cannot be made: a name that is not there, or one already taken, since names are how the tools point.
 // All that cannot be made is told at once, but what only follows from it.
 
@@ -18,9 +18,9 @@ use applied_contracts::brick::{SHAPE_ENUM, SHAPE_FRAME, SHAPE_TABLE};
 use applied_contracts::change::{BrickFields, BrickRef};
 use applied_contracts::chunk::cell_of;
 use applied_contracts::database::{
-    Column, Definition, EnumValue, Group, Index, MAX_LINE, MAX_PAIRS, ON_DELETE, Relation, Rule,
-    State, Table, TypeDef, TypeWhat, full_name, holds_once, linking_column, named_at, next_tint,
-    read_definition, renamed_word, write_definition, write_table,
+    Column, Definition, EnumValue, Group, Index, MAX_LINE, MAX_PAIRS, ON_DELETE, PageDef, Relation,
+    Rule, State, Table, TypeDef, TypeWhat, full_name, holds_once, linking_column, named_at,
+    next_tint, read_definition, renamed_word, write_definition, write_page_def, write_table,
 };
 use applied_contracts::database_layout::{
     Placed, RelationEnd, TableSize, relation_ends, table_size, type_size,
@@ -35,10 +35,13 @@ use super::{
     Page, Region, ToolError, ToolResult, flag_arg, number_arg, page_of, refuse, required_integer,
     required_text, text_arg,
 };
-use crate::database::{Database, marks_of, read_database};
+use crate::database::{Database, read_database};
+use crate::database_marks::marks_of;
+use crate::notebook::update_page;
 use crate::store::arrow_json;
 
 mod arrange;
+mod behaviour;
 mod place;
 
 /// The most changes one call holds.
@@ -91,8 +94,8 @@ fn database_page(connection: &Connection, args: &Value) -> Result<(Page, Databas
 ///
 /// Args:    connection; args: `{ page, tables? }`: a database page's id, and the names of the tables
 ///          wanted, all of them when left out
-/// Returns: its tables with their columns, its enums, its groups, its relations and its marks, what has
-///          its usual value left out
+/// Returns: its tables with their columns, its enums, its views, its groups, its relations, what it holds
+///          that is no block (behaviour.rs) and its marks, what has its usual value or is empty left out
 pub fn read_database_tool(connection: &Connection, args: &Value) -> ToolResult {
     let (page, found) = database_page(connection, args)?;
     let model = Model::new(&found);
@@ -109,11 +112,18 @@ pub fn read_database_tool(connection: &Connection, args: &Value) -> ToolResult {
     let region = Region::of(page.region);
     let marks = marks_of(&found);
     let shown_id = |id: i64| model.at_id(id).is_none_or(shown);
-    let type_list = |is_enum: bool| -> Vec<Value> {
+    // Of some tables alone, the views that read them
+    let read = |one: &Item<TypeDef>| match (&wanted, one.def.view()) {
+        (Some(wanted), Some(view)) => behaviour::reads_of(&model, view)
+            .iter()
+            .any(|at| matches!(at, place::At::Table(at) if wanted.contains(at))),
+        _ => true,
+    };
+    let type_list = |kind: &str| -> Vec<Value> {
         let own = model
             .types
             .iter()
-            .filter(|one| one.def.is_enum() == is_enum);
+            .filter(|one| one.def.kind() == kind && read(one));
         own.map(|one| {
             let mut value = type_view(one, &region);
             value.insert("color".into(), color_view(one.brick.color));
@@ -127,7 +137,7 @@ pub fn read_database_tool(connection: &Connection, args: &Value) -> ToolResult {
         .collect()
     };
 
-    Ok(json!({
+    let mut answer = json!({
         "page": page.id,
         "title": page.title,
         "tables": model.tables.iter().enumerate().filter(|(at, _)| shown(*at)).map(|(_, table)| {
@@ -142,22 +152,30 @@ pub fn read_database_tool(connection: &Connection, args: &Value) -> ToolResult {
 
             value
         }).collect::<Vec<_>>(),
-        "enums": type_list(true),
-        "types": type_list(false),
+        "enums": type_list("enum"),
+        "types": type_list("type"),
         "groups": model.groups.iter().enumerate().map(|(at, group)| {
             let mut value = told(&[("name", &group.brick.text), ("purpose", &group.def.purpose)], group.def.state);
             value.insert("color".into(), color_view(group.brick.color));
             value.insert("tables".into(), model.members(at).iter().map(|at| json!(model.table_name(*at))).collect());
             let types = model.type_members(at);
 
-            if !types.is_empty() {
-                value.insert("types".into(), types.iter().map(|at| json!(model.type_name(*at))).collect());
+            for (name, views) in [("types", false), ("views", true)] {
+                let own: Vec<String> = types
+                    .iter()
+                    .filter(|at| model.types[**at].def.view().is_some() == views)
+                    .map(|at| model.type_name(*at))
+                    .collect();
+
+                if !own.is_empty() {
+                    value.insert(name.into(), json!(own));
+                }
             }
 
             value
         }).collect::<Vec<_>>(),
         "relations": model.links.iter().filter(|link| shown(link.from) || shown(link.to)).map(|link| {
-            let mut value = told(&[("purpose", &link.def.purpose), ("onDelete", &link.def.on_delete)], link.def.state);
+            let mut value = told(&[("name", &link.def.name), ("purpose", &link.def.purpose), ("onDelete", &link.def.on_delete)], link.def.state);
             let (from, to) = link.def.drawn();
 
             if link.def.pairs.len() == 1 {
@@ -180,7 +198,17 @@ pub fn read_database_tool(connection: &Connection, args: &Value) -> ToolResult {
             value
         }).collect::<Vec<_>>(),
         "marks": marks.iter().filter(|mark| mark.brick.is_none_or(shown_id)).map(|mark| &mark.text).collect::<Vec<_>>(),
-    }))
+    });
+    let views = type_list("view");
+
+    if !views.is_empty() {
+        answer["views"] = json!(views);
+    }
+
+    let only: Option<Vec<usize>> = wanted.map(|wanted| wanted.into_iter().collect());
+    behaviour::page_more(&model, only.as_deref(), &mut answer);
+
+    Ok(answer)
 }
 
 // A column's name, without its table's
@@ -192,7 +220,7 @@ fn plain_name(table: &Table, id: u32) -> &str {
         .map_or("", |column| column.name.as_str())
 }
 
-// An enum with its values, or a named type with what it is made of, as the agents read it
+// An enum with its values, a named type with what it is made of, or a view, as the agents read it
 fn type_view(one: &Item<TypeDef>, region: &Region) -> Map<String, Value> {
     let def = &one.def;
     let mut texts = vec![
@@ -216,6 +244,10 @@ fn type_view(one: &Item<TypeDef>, region: &Region) -> Map<String, Value> {
             }
         });
         value.insert("values".into(), values.collect());
+    }
+
+    if let TypeWhat::View(view) = &def.what {
+        behaviour::view_more(view, &mut value);
     }
 
     value.extend(box_view(&one.brick, region));
@@ -285,6 +317,10 @@ fn table_view(table: &Table) -> Map<String, Value> {
                     let mut value =
                         json!({ "name": index.name, "unique": index.unique, "columns": columns });
 
+                    if index.constraint {
+                        value["constraint"] = json!(true);
+                    }
+
                     for (field, text) in
                         [("condition", &index.condition), ("purpose", &index.purpose)]
                     {
@@ -313,6 +349,7 @@ fn table_view(table: &Table) -> Map<String, Value> {
         value.insert("rules".into(), rules.map(Value::Object).collect());
     }
 
+    behaviour::table_more(table, &mut value);
     value
 }
 
@@ -410,7 +447,9 @@ struct Tie {
 struct Model {
     level: applied_contracts::database::Level,
     tables: Vec<Item<Table>>,
-    // The enums and the named types
+    // What the page holds that is no block: its roles, its functions...
+    page: PageDef,
+    // The enums, the named types and the views
     types: Vec<Item<TypeDef>>,
     groups: Vec<Item<Group>>,
     links: Vec<Tie>,
@@ -515,6 +554,7 @@ impl Model {
                 })
                 .collect(),
             tables,
+            page: found.page.clone(),
             types: items(&found.types),
             groups: items(&found.groups),
             beside: None,
@@ -604,12 +644,13 @@ impl Model {
         full_name(&def.schema, &def.name)
     }
 
-    // The names of the enums and the named types, one deleted named by nothing
+    // The names of the enums and the named types, one deleted named by nothing, nor a view: no column is
+    // typed with one
     fn type_names(&self) -> Vec<(&str, &str)> {
         self.types
             .iter()
-            .map(|one| match one.deleted {
-                true => ("", ""),
+            .map(|one| match one.deleted || one.def.view().is_some() {
+                true => ("", "\0"),
                 false => (one.def.schema.as_str(), one.def.name.as_str()),
             })
             .collect()
@@ -667,7 +708,7 @@ impl Model {
             .collect()
     }
 
-    // And its enums and named types
+    // And its enums, its named types and its views
     fn type_members(&self, group: usize) -> Vec<usize> {
         (0..self.types.len())
             .filter(|one| !self.types[*one].deleted)
@@ -852,7 +893,7 @@ pub fn edit_database_tool(connection: &Connection, args: &Value) -> ToolResult {
     refusals.told()?;
     let ends = model.settle();
 
-    write(connection, &page, &region, model, ends)
+    write(connection, &page, &region, &found.page, model, ends)
 }
 
 // The changes of a call that cannot be made: all are told, so that the next call is right, but those that
@@ -950,6 +991,9 @@ fn named_in(change: &Value) -> Vec<String> {
         "group",
         "enum",
         "type",
+        "view",
+        "function",
+        "role",
         "from",
         "to",
         "references",
@@ -1191,6 +1235,10 @@ fn apply(
 ) -> Result<(), ToolError> {
     let op = required_text(change, "op")?;
 
+    if behaviour::apply_to_page(model, &op, change)? {
+        return Ok(());
+    }
+
     match op.as_str() {
         "add_table" => {
             let name = name_arg(change, "name")?;
@@ -1234,7 +1282,9 @@ fn apply(
             };
             let (schema, name) = called_arg(change, (was_schema, was))?;
             free_table(model, (&schema, &name), Some(at))?;
-            (model.tables[at].def.schema, model.tables[at].def.name) = (schema, name);
+            behaviour::rename_read(model, |model| {
+                (model.tables[at].def.schema, model.tables[at].def.name) = (schema, name);
+            });
 
             unlocked(&model.tables[at])?;
             set_table(connection, &mut model.tables[at], change)?;
@@ -1256,7 +1306,9 @@ fn apply(
             let at = model.table_at(change.get("table").unwrap_or(&Value::Null), "table")?;
             unlocked(&model.tables[at])?;
             let after = place_after(model, at, change)?;
-            add_column(&mut model.tables[at].def, at, change, after, later, i)
+            add_column(&mut model.tables[at].def, at, change, after, later, i)?;
+            behaviour::settle_key(&mut model.tables[at].def);
+            Ok(())
         }
         "update_column" => {
             let (at, column) = column_arg(model, change)?;
@@ -1270,6 +1322,7 @@ fn apply(
             }
 
             set_column(&mut def.columns[column], change)?;
+            behaviour::settle_key(def);
             let id = def.columns[column].id;
 
             if let Some(after) = after {
@@ -1291,6 +1344,7 @@ fn apply(
             }
 
             def.indexes.retain(|index| !index.columns.is_empty());
+            behaviour::column_gone(def, id);
             // A relation of several pairs goes whole, as the database drops the constraint: what is left
             // of it would say something else
             drop_links(model, |link| {
@@ -1345,6 +1399,39 @@ fn apply(
         }
         "delete_enum" | "delete_type" => {
             let at = type_arg(model, &op, change)?;
+            model.types[at].deleted = true;
+            Ok(())
+        }
+        "add_view" => {
+            let name = name_arg(change, "name")?;
+            let schema = schema_arg(change)?.unwrap_or_default();
+            free_table(model, (&schema, &name), None)?;
+            let def = behaviour::new_view(schema, name);
+            let mut item = Item::made(def, SHAPE_ENUM, TABLE_COLOR);
+            set_type(&mut item.def, change)?;
+            set_color(connection, &mut item, change)?;
+            set_place(&mut item, region, change)?;
+            join_group(model, &mut item.brick, change)?;
+            model.types.push(item);
+            Ok(())
+        }
+        "update_view" => {
+            let at = view_arg(model, change)?;
+            let was = &model.types[at].def;
+            let (schema, name) = called_arg(change, (was.schema.clone(), was.name.clone()))?;
+            free_name(model, (&schema, &name), (None, Some(at)))?;
+            behaviour::rename_read(model, |model| {
+                (model.types[at].def.schema, model.types[at].def.name) = (schema, name);
+            });
+            set_type(&mut model.types[at].def, change)?;
+            set_color(connection, &mut model.types[at], change)?;
+            let mut brick = model.types[at].brick.clone();
+            join_group(model, &mut brick, change)?;
+            move_type(model, at, brick.parent);
+            set_place(&mut model.types[at], region, change)
+        }
+        "delete_view" => {
+            let at = view_arg(model, change)?;
             model.types[at].deleted = true;
             Ok(())
         }
@@ -1427,6 +1514,7 @@ fn apply(
                 ..Relation::default()
             };
             set_relation(&mut def, change)?;
+            def.name = line_arg(change, "name")?.unwrap_or_default();
             // Said, the ends are as they are said
             relate(model, from, to, def, text_arg(change, "ends")?.is_none())
         }
@@ -1442,6 +1530,11 @@ fn apply(
             }
 
             model.links[at].unsaid &= text_arg(change, "ends")?.is_none();
+
+            if let Some(name) = line_arg(change, "name")? {
+                model.links[at].def.name = name;
+            }
+
             set_relation(&mut model.links[at].def, change)
         }
         "unrelate" => {
@@ -1520,12 +1613,18 @@ fn called_arg(
     Ok((schema_arg(given)?.unwrap_or(schema), name))
 }
 
-// Refused: a name the page has already for a table (`but` aside), in the same schema
-fn free_table(
+// Refused: a name the page has already for a table (`but` aside) or a view, in the same schema
+fn free_table(model: &Model, called: (&str, &str), but: Option<usize>) -> Result<(), ToolError> {
+    free_name(model, called, (but, None))
+}
+
+// The same, the block that has the name being a table or a view: the two are named in one place
+fn free_name(
     model: &Model,
     (schema, name): (&str, &str),
-    but: Option<usize>,
+    (but, view): (Option<usize>, Option<usize>),
 ) -> Result<(), ToolError> {
+    behaviour::free_view(model, (schema, name), view)?;
     let name = full_name(schema, name);
 
     if (0..model.tables.len()).any(|at| {
@@ -1591,6 +1690,7 @@ fn reference_of(
         // The column's own purpose and state are its own: the relation's purpose has a field of its own
         set_ends(&mut def, given)?;
         set_text(&mut def.purpose, given, "referencesPurpose")?;
+        def.name = line_arg(given, "referencesName")?.unwrap_or_default();
         let unsaid = text_arg(given, "ends")?.is_none();
 
         later.push(Reference {
@@ -1672,8 +1772,10 @@ fn set_table(
                 let mut made = Index {
                     name: line_arg(index, "name")?.unwrap_or_default(),
                     unique: flag_arg(index, "unique")?.unwrap_or(false),
+                    constraint: flag_arg(index, "constraint")?.unwrap_or(false),
                     ..Index::default()
                 };
+                made.unique |= made.constraint;
                 set_text(&mut made.condition, index, "condition")?;
                 set_text(&mut made.purpose, index, "purpose")?;
 
@@ -1695,6 +1797,12 @@ fn set_table(
                     if one.is_object() && flag_arg(one, "descending")? == Some(true) {
                         made.descending.push(column.id);
                     }
+                }
+
+                if made.constraint && !(made.descending.is_empty() && made.condition.is_empty()) {
+                    return refuse(
+                        "indexes: a constraint has no condition and no descending column: such an index is unique alone",
+                    );
                 }
 
                 Ok(made)
@@ -1723,7 +1831,7 @@ fn set_table(
             .collect::<Result<_, ToolError>>()?;
     }
 
-    Ok(())
+    behaviour::set_behaviour(&mut item.def, given)
 }
 
 // Its colour, when one is given: it is then its own, whatever its group's
@@ -1780,6 +1888,18 @@ fn type_arg(model: &Model, op: &str, change: &Value) -> Result<usize, ToolError>
     Ok(at)
 }
 
+fn view_arg(model: &Model, change: &Value) -> Result<usize, ToolError> {
+    let name = required_text(change, "view")?;
+    let at = behaviour::view_named(model, &name).ok_or_else(|| {
+        ToolError(format!(
+            "there is no view \"{name}\" on this page, or two schemas have one: say its schema, \"schema.name\""
+        ))
+    })?;
+    unlocked(&model.types[at])?;
+
+    Ok(at)
+}
+
 // Refused: a name an enum or a named type of the page has already (`but` aside), in the same schema: a
 // column's type could then be either
 fn free_type(
@@ -1790,6 +1910,7 @@ fn free_type(
     let wanted = full_name(schema, name);
     let taken = model.types.iter().enumerate().find(|(at, one)| {
         !one.deleted
+            && one.def.view().is_none()
             && Some(*at) != but
             && same(&full_name(&one.def.schema, &one.def.name), &wanted)
     });
@@ -1837,7 +1958,7 @@ fn rename_type(model: &mut Model, at: usize, schema: String, name: String) {
                 .iter_mut()
                 .filter_map(|one| match &mut one.def.what {
                     TypeWhat::Named { kind, .. } => Some(kind),
-                    TypeWhat::Enum(_) => None,
+                    _ => None,
                 }),
         );
 
@@ -1853,6 +1974,7 @@ fn set_type(def: &mut TypeDef, given: &Value) -> Result<(), ToolError> {
     set_state(&mut def.state, given)?;
 
     match &mut def.what {
+        TypeWhat::View(view) => behaviour::set_view(view, given),
         TypeWhat::Named { kind, size, check } => {
             if let Some(base) = line_arg(given, "base")? {
                 set_kind(kind, size, base);
@@ -1948,14 +2070,21 @@ fn set_group(
         }
     }
 
-    if let Some(names) = names_arg(given, "types")? {
+    for (field, views) in [("types", false), ("views", true)] {
+        let Some(names) = names_arg(given, field)? else {
+            continue;
+        };
         let wanted = names
             .iter()
-            .map(|name| model.type_at(name, None))
+            .map(|name| match views {
+                true => behaviour::view_named(model, name)
+                    .ok_or_else(|| ToolError(format!("there is no view \"{name}\" on this page"))),
+                false => model.type_at(name, None),
+            })
             .collect::<Result<BTreeSet<_>, _>>()?;
 
         for one in model.type_members(at) {
-            if !wanted.contains(&one) {
+            if !wanted.contains(&one) && model.types[one].def.view().is_some() == views {
                 move_type(model, one, BrickRef::None);
             }
         }
@@ -2129,6 +2258,7 @@ fn write(
     connection: &Connection,
     page: &Page,
     region: &Region,
+    was: &PageDef,
     mut model: Model,
     ends: Vec<String>,
 ) -> ToolResult {
@@ -2250,6 +2380,8 @@ fn write(
         }
     }
 
+    behaviour::count_page(was, &model.page, (&mut added, &mut changed, &mut deleted));
+
     for (id, (x, y)) in moved_free(&model.free) {
         changes.push(json!({ "op": "update", "id": id, "fields": { "x": x, "y": y } }));
     }
@@ -2273,9 +2405,28 @@ fn write(
 
     let mut recorder = Recorder::start(connection)?;
     save_changes_json(connection, Some(&mut recorder), changes)?;
+    // What is no block is the page's own, written and undone with the blocks
+    let (was, now) = (write_page_def(was), behaviour::page_text(&model.page)?);
+    let paged = was != now;
 
-    if !recorder.is_empty() {
-        let undo = json!({ "board": recorder.undo(connection)? });
+    if paged && let Err(refused) = update_page(connection, page.id, &json!({ "database": now }))? {
+        return refuse(refused.message);
+    }
+
+    if !recorder.is_empty() || paged {
+        let mut undo = json!({});
+
+        if !recorder.is_empty() {
+            undo["board"] = recorder.undo(connection)?;
+        }
+
+        if paged {
+            undo["pages"] = json!([{
+                "op": "page_style", "id": page.id,
+                "settings": { "database": was }, "now": { "database": now },
+            }]);
+        }
+
         let summary = format!(
             "Edited the database “{}”: {}",
             page.title,
@@ -2428,9 +2579,13 @@ pub fn arranged_json(connection: &Connection, page: i64) -> Result<Option<Value>
     })))
 }
 
-// What a call's answer counts an enum or a named type under
+// What a call's answer counts an enum, a named type or a view under
 fn type_word(one: &Item<TypeDef>) -> &'static str {
-    if one.def.is_enum() { "enums" } else { "types" }
+    match one.def.what {
+        TypeWhat::Enum(_) => "enums",
+        TypeWhat::Named { .. } => "types",
+        TypeWhat::View(_) => "views",
+    }
 }
 
 fn summed(added: &Counts, changed: &Counts, deleted: &Counts) -> String {
@@ -2568,13 +2723,17 @@ fn arrow_difference(was: &Value, now: &Value) -> Map<String, Value> {
 /// database_block
 ///
 /// Args:    brick: any brick's values
-/// Returns: "table", "enum" or "named type" with its name for one of these, None for another
+/// Returns: "table", "enum", "named type" or "view" with its name for one of these, None for another
 /// Purpose: read_whiteboard names them, and sends the agent to read_database
 pub fn database_block(brick: &BrickFields) -> Option<(&'static str, String)> {
     match read_definition(&brick.definition)? {
         Definition::Table(table) => Some(("table", full_name(&table.schema, &table.name))),
         Definition::Type(def) => Some((
-            if def.is_enum() { "enum" } else { "named type" },
+            match def.what {
+                TypeWhat::Enum(_) => "enum",
+                TypeWhat::Named { .. } => "named type",
+                TypeWhat::View(_) => "view",
+            },
             full_name(&def.schema, &def.name),
         )),
         _ => None,

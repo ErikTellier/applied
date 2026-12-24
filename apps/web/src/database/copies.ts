@@ -1,6 +1,7 @@
 // What a paste or a duplicate brings to a page, made to hold there (docs/specs/database-diagram.md): a
 // table, an enum or a named type whose name the page has in its schema is given another (`orders_2`), the columns copied with an
-// enum or a named type follow it, and each block takes its size at the page's level of detail, the relations copied
+// enum or a named type follow it, and a view copied with what it reads reads the copies,
+// each block takes its size at the page's level of detail, the relations copied
 // ending on its rows. The changes are those the page was about to make, so it stays one step.
 import type { BrickFields } from '@applied/contracts/change';
 import {
@@ -13,6 +14,7 @@ import {
   type RelationDef,
   type TableDef,
   type TypeDef,
+  type ViewDef,
 } from '@applied/contracts/database';
 import { relationEnds, type TableLayout } from '@applied/contracts/database-layout';
 import type { EditChange } from '../board/board-editor.js';
@@ -33,6 +35,7 @@ export type Made = EditChange & { op: 'create' };
 export function landedCopies(made: Made[], model: DatabaseModel): Made[] {
   const tables = new Map<string, { brick: BrickFields; def: TableDef }>();
   const types = new Map<string, { brick: BrickFields; def: TypeDef }>();
+  const views = new Map<string, { brick: BrickFields; def: ViewDef }>();
   const relations = new Map<string, Relation>();
 
   for (const change of made) {
@@ -45,12 +48,14 @@ export function landedCopies(made: Made[], model: DatabaseModel): Made[] {
       tables.set(change.ref, { brick: change.brick, def });
     } else if ('brick' in change && (def?.kind === 'enum' || def?.kind === 'type')) {
       types.set(change.ref, { brick: change.brick, def });
+    } else if ('brick' in change && def?.kind === 'view') {
+      views.set(change.ref, { brick: change.brick, def });
     } else if (def?.kind === 'relation' && arrow?.start.brick && arrow.end.brick) {
       relations.set(change.ref, relationOf(change.ref, arrow.start.brick, arrow.end.brick, def));
     }
   }
 
-  if (tables.size + types.size === 0) {
+  if (tables.size + types.size + views.size === 0) {
     return made;
   }
 
@@ -75,7 +80,11 @@ export function landedCopies(made: Made[], model: DatabaseModel): Made[] {
     copy.def = copy.def.kind === 'type' ? followed(copy.def) : copy.def;
   }
 
-  const taken: Named[] = [...model.tables.values()].map(({ def }) => def);
+  // A table and a view are named in one place
+  const there: Named[] = [...model.tables.values(), ...model.views.values()].map(({ def }) => def);
+  const taken = [...there];
+  const read = [...tables.values(), ...views.values()];
+  const readBefore: Named[] = read.map(({ def }) => def);
 
   for (const copy of tables.values()) {
     copy.def = {
@@ -86,6 +95,20 @@ export function landedCopies(made: Made[], model: DatabaseModel): Made[] {
     taken.push(copy.def);
   }
 
+  for (const copy of views.values()) {
+    copy.def = { ...copy.def, name: freeIn(copy.def, taken) };
+    taken.push(copy.def);
+  }
+
+  const readAfter: Named[] = [...read.map(({ def }) => def), ...there];
+
+  for (const copy of views.values()) {
+    const reads = copy.def.reads.map(
+      (word) => renamedWord(word, namedAt(word, readBefore), readBefore, readAfter) ?? word,
+    );
+    copy.def = { ...copy.def, reads };
+  }
+
   const linked = linkedColumns(relations.values());
   const layouts = new Map<string, TableLayout>(
     [...tables].map(([key, { def }]) => [key, layoutOf(def, model.level, linked.get(key))]),
@@ -93,7 +116,7 @@ export function landedCopies(made: Made[], model: DatabaseModel): Made[] {
 
   return made.map((change): Made => {
     if ('brick' in change) {
-      const copy = tables.get(change.ref) ?? types.get(change.ref);
+      const copy = tables.get(change.ref) ?? types.get(change.ref) ?? views.get(change.ref);
 
       return copy
         ? {

@@ -1,8 +1,18 @@
-// What a page's database is made of, as the page holds it (docs/specs/database-diagram.md): its tables,
-// its enums, its groups and its relations, each known by the key of its brick or its arrow. Read from
+// What a page's database is made of, as the page holds it (docs/specs/database-diagram.md, database-behaviour.md):
+// its tables, its enums, its views, its groups and its relations, each known by the key of its brick or its
+// arrow; and what is no block, its roles, its functions, the page's own. Read from
 // the server once (a page's chunks are those in view alone), then from what changes on the board
 // (database-store.ts); what draws, points at and edits the tables reads this and nothing else.
-import type { TypeDef, GroupDef, Level, RelationDef, TableDef } from '@applied/contracts/database';
+import type {
+  BlockDef,
+  GroupDef,
+  Level,
+  PageDef,
+  RelationDef,
+  TableDef,
+  TypeDef,
+  ViewDef,
+} from '@applied/contracts/database';
 import { typeLayout, tableLayout, type TableLayout } from '@applied/contracts/database-layout';
 
 /**
@@ -26,6 +36,7 @@ export interface Block<D> {
 
 export type TableBlock = Block<TableDef>;
 export type TypeBlock = Block<TypeDef>;
+export type ViewBlock = Block<ViewDef>;
 
 /** A group: a frame, whose title is the group's name. */
 export interface GroupBlock extends Block<GroupDef> {
@@ -52,8 +63,12 @@ export interface DatabaseModel {
   readonly tables: ReadonlyMap<string, TableBlock>;
   /** The enums and the named types (`def.kind` tells them apart). */
   readonly types: ReadonlyMap<string, TypeBlock>;
+  /** The views, named in one place with the tables: no column is typed with one. */
+  readonly views: ReadonlyMap<string, ViewBlock>;
   readonly groups: ReadonlyMap<string, GroupBlock>;
   readonly relations: ReadonlyMap<string, Relation>;
+  /** What the page holds that is no block: its roles, its functions, the rights on its schemas, its extensions. */
+  readonly page: PageDef;
 }
 
 const NO_COLUMNS: ReadonlySet<number> = new Set();
@@ -102,7 +117,7 @@ export function layoutOf(
 }
 
 export function sizeOf(
-  def: TableDef | TypeDef,
+  def: BlockDef,
   level: Level,
   linked?: ReadonlySet<number>,
 ): { width: number; height: number } {

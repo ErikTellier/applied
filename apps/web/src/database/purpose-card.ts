@@ -68,6 +68,19 @@ export function cardOf(pointed: Pointed, model: DatabaseModel, near: boolean): C
         };
   }
 
+  const view = model.views.get(key)?.def;
+
+  if (view) {
+    return near && view.purpose === ''
+      ? undefined
+      : {
+          title: fullName(view),
+          detail: 'View',
+          text: view.purpose,
+          facts: said([STATE_WORDS[view.state], view.condition]),
+        };
+  }
+
   const type = model.types.get(key)?.def;
 
   if (!type) {

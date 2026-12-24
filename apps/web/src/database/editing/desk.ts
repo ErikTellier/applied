@@ -8,9 +8,11 @@ import {
   nextTint,
   type GroupDef,
   type Level,
+  type PageDef,
   type RelationDef,
   type TableDef,
   type TypeDef,
+  type ViewDef,
 } from '@applied/contracts/database';
 import { partAt } from '@applied/contracts/database-layout';
 import { isArrowKey } from '../../board/arrows.js';
@@ -31,6 +33,7 @@ import {
   type DatabaseModel,
   type TableBlock,
   type TypeBlock,
+  type ViewBlock,
 } from '../model.js';
 import {
   addColumn,
@@ -70,7 +73,7 @@ export interface DeskHost {
 
 /** What is selected alone, when it is of the database. */
 export interface Target {
-  kind: 'table' | 'type' | 'relation' | 'group';
+  kind: 'table' | 'type' | 'view' | 'relation' | 'group';
   key: string;
 }
 
@@ -223,11 +226,11 @@ export class DatabaseDesk {
     return this.host.tables.keyOf(key);
   }
 
-  /** A table's or a type's block as it is now, by any key it had. */
-  block(key: string): TableBlock | TypeBlock | undefined {
+  /** A table's, a type's or a view's block as it is now, by any key it had. */
+  block(key: string): TableBlock | TypeBlock | ViewBlock | undefined {
     const now = this.host.tables.keyOf(key);
-    const { tables, types } = this.state.model;
-    return tables.get(now) ?? types.get(now);
+    const { tables, types, views } = this.state.model;
+    return tables.get(now) ?? types.get(now) ?? views.get(now);
   }
 
   /**
@@ -277,7 +280,7 @@ export class DatabaseDesk {
   }
 
   // The block there, without what stands past its sides
-  private blockAt({ x, y }: Point): TableBlock | TypeBlock | undefined {
+  private blockAt({ x, y }: Point): TableBlock | TypeBlock | ViewBlock | undefined {
     const under = this.host.tables.view.partAtPoint(x, y, false);
     return under?.kind === 'block' ? this.block(under.key) : undefined;
   }
@@ -991,13 +994,45 @@ export class DatabaseDesk {
     });
   }
 
-  /** What tables, enums and named types all have. */
+  /** A view, the same way. */
+  setView(key: string, change: (def: ViewDef) => ViewDef): void {
+    this.edit((draft) => {
+      const now = this.host.tables.keyOf(key);
+      const def = draft.viewOf(now);
+      const next = def && change(def);
+
+      if (!next || next === def) {
+        return false;
+      }
+
+      draft.setView(now, next);
+      return true;
+    });
+  }
+
+  /** What the page holds that is no block, its roles, its functions, the same way: what names one called
+   * otherwise follows, in the same step. */
+  setPage(change: (page: PageDef) => PageDef): void {
+    this.edit((draft) => {
+      const next = change(draft.page);
+
+      if (next === draft.page) {
+        return false;
+      }
+
+      draft.setPage(next);
+      return true;
+    });
+  }
+
+  /** What tables, enums, named types and views all have. */
   setNamed(
     key: string,
     fields: Partial<Pick<TableDef, 'schema' | 'name' | 'purpose' | 'state'>>,
   ): void {
     this.setTable(key, (def) => ({ ...def, ...fields }));
     this.setType(key, (def) => ({ ...def, ...fields }));
+    this.setView(key, (def) => ({ ...def, ...fields }));
   }
 
   /** A block given another name, its own kept for an empty one. */
@@ -1049,7 +1084,7 @@ export class DatabaseDesk {
   }
 
   /** The view moved to a table, selected. */
-  goTo({ key, x, y, width, height }: TableBlock | TypeBlock): void {
+  goTo({ key, x, y, width, height }: TableBlock | TypeBlock | ViewBlock): void {
     this.host.go(key, { x, y, width, height });
   }
 
@@ -1284,7 +1319,8 @@ export class DatabaseDesk {
     const lost =
       field !== undefined &&
       !model.tables.has(tables.keyOf(field.key)) &&
-      !model.types.has(tables.keyOf(field.key));
+      !model.types.has(tables.keyOf(field.key)) &&
+      !model.views.has(tables.keyOf(field.key));
 
     if (lost) {
       this.endNaming();
@@ -1328,9 +1364,11 @@ export class DatabaseDesk {
       ? { kind: 'table', key: block }
       : model.types.has(block)
         ? { kind: 'type', key: block }
-        : model.groups.has(block)
-          ? { kind: 'group', key: block }
-          : undefined;
+        : model.views.has(block)
+          ? { kind: 'view', key: block }
+          : model.groups.has(block)
+            ? { kind: 'group', key: block }
+            : undefined;
   }
 
   // What is drawn follows: the ties of the column selected are the ones lit, and nothing is lit, dimmed nor

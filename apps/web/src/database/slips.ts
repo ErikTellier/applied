@@ -29,11 +29,16 @@ export function placeOfMark(
 ): MarkPlace | undefined {
   if (brick !== undefined) {
     const key = `#${String(brick)}`;
-    const table = model.tables.get(key);
+    const def = (model.tables.get(key) ?? model.views.get(key))?.def;
 
-    return table && (column === undefined || table.def.columns.some(({ id }) => id === column))
+    return def && (column === undefined || def.columns.some(({ id }) => id === column))
       ? { key, ...(column === undefined ? {} : { column }) }
       : undefined;
+  }
+
+  // Of the page itself: a role, a function
+  if (arrow === undefined) {
+    return undefined;
   }
 
   const key = [...model.relations.keys()].find((one) => idOf(one) === arrow);

@@ -7,8 +7,9 @@ use applied_contracts::brick::{Brick, Bricks};
 use applied_contracts::change::{BoardChange, BrickRef, parse_changes};
 use applied_contracts::chunk::{decode_chunk, encode_chunk};
 use applied_contracts::database::{
-    Column, Definition, Level, Table, holds_once, is_definition, linking_column, named_at,
-    next_tint, read_definition, renamed_word, same_type,
+    Column, Definition, Function, Level, Table, function_at, holds_once, is_definition,
+    is_page_def, linking_column, named_at, next_tint, read_definition, read_page_def,
+    renamed_function, renamed_word, same_type,
 };
 use applied_contracts::database_layout::{
     Placed, relation_ends, table_size, text_width, type_size,
@@ -104,6 +105,16 @@ fn reads_each_definition_and_sizes_its_block_as_recorded() {
         assert_eq!(is_definition(text), case["valid"], "{text}");
         assert_eq!(
             read_definition(text).is_none(),
+            case["read"].is_null(),
+            "{text}"
+        );
+    }
+
+    for case in list("pages") {
+        let text = case["text"].as_str().unwrap();
+        assert_eq!(is_page_def(text), case["valid"], "{text}");
+        assert_eq!(
+            read_page_def(text).is_none(),
             case["read"].is_null(),
             "{text}"
         );
@@ -244,6 +255,38 @@ fn reads_each_definition_and_sizes_its_block_as_recorded() {
             .collect();
         let at = number(&case["at"]) as usize;
         let now = renamed_word(case["word"].as_str().unwrap(), at, &all, &after);
+        assert_eq!(json!(now), case["now"], "{case}");
+    }
+
+    let functions = |list: &Value| -> Vec<Function> {
+        let text = |value: &Value| value.as_str().unwrap().to_owned();
+        list.as_array()
+            .unwrap()
+            .iter()
+            .map(|one| Function {
+                schema: text(&one["schema"]),
+                name: text(&one["name"]),
+                takes: text(&one["takes"]),
+                ..Function::default()
+            })
+            .collect()
+    };
+
+    for case in list("called") {
+        let at = function_at(
+            case["word"].as_str().unwrap(),
+            &functions(&case["functions"]),
+        );
+        assert_eq!(json!(at.map_or(-1, |at| at as i64)), case["at"], "{case}");
+    }
+
+    for case in list("recalled") {
+        let now = renamed_function(
+            case["word"].as_str().unwrap(),
+            number(&case["at"]) as usize,
+            &functions(&case["before"]),
+            &functions(&case["after"]),
+        );
         assert_eq!(json!(now), case["now"], "{case}");
     }
 

@@ -164,14 +164,18 @@ export function paletteTexts(
 ): { here: PaletteText[]; elsewhere: PaletteText[] } {
   const texts: (PaletteText & { page: number })[] = [
     ...found.bricks.map((brick) => ({
-      key: `b${String(brick.id)}${brick.of === undefined ? '' : `-${String(brick.column ?? '')}-${brick.of}-${brick.text}`}`,
+      key: `${brick.kind ?? 'b'}${String(brick.id)}${brick.of === undefined ? '' : `-${String(brick.column ?? '')}-${brick.of}-${brick.text}`}`,
       label: lineWith(brick.text, words),
       detail: besideText(brick.of, brick.page === page ? '' : pageTitle(brick.page)),
       page: brick.page,
       pick: {
         page: brick.page,
-        object: `#${String(brick.id)}`,
-        box: { x: brick.x, y: brick.y, width: brick.width, height: brick.height },
+        ...(brick.kind === undefined
+          ? {
+              object: `#${String(brick.id)}`,
+              box: { x: brick.x, y: brick.y, width: brick.width, height: brick.height },
+            }
+          : {}),
         ...(brick.column === undefined ? {} : { column: brick.column }),
       },
     })),

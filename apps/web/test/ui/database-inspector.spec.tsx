@@ -123,6 +123,7 @@ describe('the inspector of a database page', () => {
       {
         name: '',
         unique: true,
+        constraint: false,
         columns: [2, 1],
         descending: [2],
         condition: 'placed_on is not null',

@@ -73,8 +73,9 @@ draw_diagram: read_database first when the page exists, and change what is there
 \"purpose\", and each column whose name does not tell: why it is there, which rule it keeps, in a sentence the person would \
 write. Take it from what you have read (the code, its comments, the person); when nothing says it, leave the purpose out and tell the \
 person which ones you do not know: never invent one. Mark \"state\": \"planned\" what does not exist yet, and \"remove\" what is to go. \
-A table's \"schema\" is a field of its own, never a prefix of its name. A check, a rule and an index's condition are copied as the \
-database has them. A page holds one database: make \
+A table's \"schema\" is a field of its own, never a prefix of its name. A check, a rule and any condition are copied as the \
+database has them. What a trigger, a function, a view or a policy guarantees is said in one sentence, its \"purpose\" (\"A session is \
+never deleted\"): never give its code. A page holds one database: make \
 a page for each, and a group for each domain or schema of it. An id kept from another database is an ordinary column, whose purpose may say what it \
 identifies, never a relation. Mark \"enforced\": false only a relation between two tables of the same database whose foreign key was left out on purpose, \
 because the code or the person says so: never from the names alone without telling the person that it is a guess.\n\
@@ -150,14 +151,14 @@ pub const TOOLS: [Tool; 21] = [
     Tool {
         name: "read_database",
         title: "Read a database page",
-        description: "A database page as it stands: its tables with their columns, indexes, rules, places and what each is for, its enums, its named types, its groups, its relations (\"orders.customer_id\" to \"customers.id\"; between several columns, the two tables and the \"pairs\"), and its marks, what is surely a slip. What has its usual value is left out: a table without a state is in place, a column without empty may not be empty, a relation without enforced is a foreign key. Read it before changing it.",
+        description: "A database page as it stands: its tables with their columns, indexes, rules, triggers, policies, rights, places and what each is for, its enums, its named types, its views, its functions, roles, rights on schemas and extensions, its groups, its relations (\"orders.customer_id\" to \"customers.id\"; between several columns, the two tables and the \"pairs\"), and its marks, what is surely a slip. What has its usual value is left out: a table without a state is in place, a column without empty may not be empty, a relation without enforced is a foreign key. edit_database takes all of it in the same words. Read it before changing it.",
         writes: false,
         schema: || {
             json!({
                 "type": "object",
                 "properties": {
                     "page": { "type": "integer", "description": "A database page's id (outline gives their kind)." },
-                    "tables": { "type": "array", "items": { "type": "string" }, "description": "Only these tables, by name, with their relations; all of them by default." },
+                    "tables": { "type": "array", "items": { "type": "string" }, "description": "Only these tables, by name, with their relations, their triggers' functions and the views that read them; all by default." },
                 },
                 "required": ["page"],
                 "additionalProperties": false,
@@ -228,7 +229,7 @@ pub const TOOLS: [Tool; 21] = [
     Tool {
         name: "edit_database",
         title: "Change a database page",
-        description: "Changes a database page, which holds one database, in one step the person can undo: tables, columns, enums, named types, groups and relations, each by its name (\"schema.name\" when two schemas have it). applied sizes and places them, so give no place unless the person asks. Give a whole database in one call. Changes are made in order; a column's \"references\" may name a table added later in the call. A column may not be empty unless it says \"empty\": true. Example: [{\"op\": \"add_table\", \"name\": \"customers\", \"purpose\": \"Who buys, one row per account\", \"columns\": [{\"name\": \"id\", \"type\": \"bigint\", \"key\": true, \"increment\": true}, {\"name\": \"email\", \"type\": \"varchar(120)\", \"unique\": true, \"purpose\": \"Signs in with it\"}]}, {\"op\": \"add_table\", \"name\": \"orders\", \"columns\": [{\"name\": \"id\", \"type\": \"bigint\", \"key\": true}, {\"name\": \"customer_id\", \"references\": \"customers\", \"onDelete\": \"restrict\"}]}]. A relation is many to one unless you say its \"ends\", but one to one when the columns that point hold their values once: a primary key, a unique column, or a unique index over them without a condition, all its columns among them; the answer lists those under \"ends\", to correct with update_relation when it is not so. When something cannot be done nothing is, and all that cannot is told. The answer gives the page's marks: put right those that are slips of yours.",
+        description: "Changes a database page, which holds one database, in one step the person can undo: tables with their triggers, policies and rights, columns, enums, named types, views, functions, roles, groups and relations, each by its name (\"schema.name\" when two schemas have it). applied sizes and places them, so give no place unless the person asks. Give a whole database in one call. Changes are made in order; a column's \"references\" may name a table added later in the call. A column may not be empty unless it says \"empty\": true. Example: [{\"op\": \"add_table\", \"name\": \"customers\", \"purpose\": \"Who buys, one row per account\", \"columns\": [{\"name\": \"id\", \"type\": \"bigint\", \"key\": true, \"increment\": true}, {\"name\": \"email\", \"type\": \"varchar(120)\", \"unique\": true, \"purpose\": \"Signs in with it\"}]}, {\"op\": \"add_table\", \"name\": \"orders\", \"columns\": [{\"name\": \"id\", \"type\": \"bigint\", \"key\": true}, {\"name\": \"customer_id\", \"references\": \"customers\", \"onDelete\": \"restrict\"}]}]. A relation is many to one unless you say its \"ends\", but one to one when the columns that point hold their values once: a primary key, a unique column, or a unique index over them without a condition, all its columns among them; the answer lists those under \"ends\", to correct with update_relation when it is not so. When something cannot be done nothing is, and all that cannot is told. The answer gives the page's marks: put right those that are slips of yours.",
         writes: true,
         schema: edit_database_schema,
     },
@@ -991,6 +992,10 @@ pub fn handle(app: &App, message: &Value) -> Option<Value> {
 fn edit_database_schema() -> Value {
     let state = json!({ "type": "string", "enum": ["inPlace", "planned", "remove"], "description": "inPlace by default; planned: does not exist yet; remove: is to go." });
     let purpose = json!({ "type": "string", "maxLength": 5000, "description": "What it is for, in a sentence. Left out when you do not know: never invented." });
+    // What a trigger, a policy, a right says beside its own fields, in few words: each is a list in a list
+    let guarantee = json!({ "type": "string", "description": "What it guarantees, in a sentence. Never its code." });
+    let stands = json!({ "type": "string", "enum": ["inPlace", "planned", "remove"] });
+    let names = |description: &str| json!({ "type": "array", "items": { "type": "string" }, "description": description });
     let on_delete = json!({ "type": "string", "enum": ["", "restrict", "cascade", "setNull", "setDefault"], "description": "What the deletion of the row pointed at does." });
     let column = json!({
         "name": { "type": "string", "maxLength": 200 },
@@ -1006,6 +1011,7 @@ fn edit_database_schema() -> Value {
         "state": state,
         "references": { "type": "string", "description": "The table it points at, or its column: \"customers\" (its primary key), \"customers.id\". It takes that column's type when it has none." },
         "referencesPurpose": { "type": "string", "maxLength": 5000, "description": "With references: what the relation itself is for, when it says more than the column's purpose. With relate and update_relation, that is \"purpose\"." },
+        "referencesName": { "type": "string", "maxLength": 200, "description": "With references: the foreign key's name." },
         "onDelete": on_delete,
         "ends": { "type": "string", "enum": ["many to one", "one to one", "one to many", "many to many"], "description": "With references, or a relation's: from the column that points. Left out, many to one, or one to one when the columns that point hold their values once; the answer then tells it." },
         "enforced": { "type": "boolean", "description": "With references, or a relation's. false: the foreign key between these two tables of the database was left out on purpose, and nothing guarantees it; it then has no onDelete. An id of another database is no relation: an ordinary column, whose purpose says what it identifies. True by default. Never false on a guess without telling the person." },
@@ -1015,11 +1021,13 @@ fn edit_database_schema() -> Value {
             "add_table", "update_table", "delete_table", "add_column", "update_column", "delete_column",
             "add_enum", "update_enum", "delete_enum", "add_type", "update_type", "delete_type", "add_group", "update_group", "delete_group",
             "relate", "update_relation", "unrelate", "arrange",
+            "add_view", "update_view", "delete_view", "add_function", "update_function", "delete_function",
+            "add_role", "update_role", "delete_role", "set_schema", "set_extensions",
         ], "description": "arrange, alone or with the others: places all the tables again by their relations, each group's together. After a database drawn in several calls, or when the person asks; it undoes the places they gave, so never without a reason." },
         "table": { "type": ["string", "integer"], "description": "The table changed, or whose column is: its name, or its id when two have the same." },
         "column": { "type": "string", "description": "update_column, delete_column: the column's name; \"name\" is its new one." },
         "after": { "type": "string", "description": "add_column, update_column: the column it goes after, \"\" for the first place." },
-        "columns": { "type": "array", "description": "add_table: its columns, in order.", "items": {
+        "columns": { "type": "array", "description": "add_table: its columns, in order. A view: all its own, only when they are not simply its table's.", "items": {
             "type": "object", "properties": column.clone(), "required": ["name"], "additionalProperties": false,
         } },
         "indexes": { "type": "array", "description": "add_table, update_table: all its indexes, replacing those it has.", "items": {
@@ -1027,6 +1035,7 @@ fn edit_database_schema() -> Value {
             "properties": {
                 "name": { "type": "string" },
                 "unique": { "type": "boolean" },
+                "constraint": { "type": "boolean", "description": "It is a UNIQUE constraint, not an index alone." },
                 "columns": { "type": "array", "description": "In its order, each a name, or { \"name\": \"created_at\", \"descending\": true }.", "items": {
                     "type": ["string", "object"],
                     "properties": { "name": { "type": "string" }, "descending": { "type": "boolean" } },
@@ -1049,12 +1058,68 @@ fn edit_database_schema() -> Value {
             "required": ["check"],
             "additionalProperties": false,
         } },
-        "schema": { "type": "string", "maxLength": 200, "description": "A table's, an enum's or a named type's schema; \"\" for none." },
+        "keyOrder": names("A table's: the columns of its primary key in the key's order, when that is not theirs in the table."),
+        "triggers": { "type": "array", "description": "add_table, update_table: all its triggers, replacing those it has.", "items": {
+            "type": "object",
+            "properties": {
+                "name": { "type": "string" },
+                "when": { "type": "string", "enum": ["before", "after"] },
+                "on": names("insert, update, delete, truncate; \"update(email, name)\" for these columns only."),
+                "statement": { "type": "boolean", "description": "Once a statement, not for each row." },
+                "condition": { "type": "string", "maxLength": 1000, "description": "Its WHEN, as written." },
+                "function": { "type": "string", "description": "The function it calls, by name." },
+                "purpose": guarantee.clone(),
+                "state": stands.clone(),
+            },
+            "required": ["name", "when", "on"],
+            "additionalProperties": false,
+        } },
+        "filtered": { "type": "boolean", "description": "A table's: its rows are filtered by role (row level security)." },
+        "forced": { "type": "boolean", "description": "And for its owner too." },
+        "policies": { "type": "array", "description": "add_table, update_table: all its policies, replacing those it has.", "items": {
+            "type": "object",
+            "properties": {
+                "name": { "type": "string" },
+                "roles": names("Left out for everyone."),
+                "actions": names("select, insert, update, delete; left out for all."),
+                "restrictive": { "type": "boolean" },
+                "using": { "type": "string", "maxLength": 1000, "description": "As written, like check." },
+                "check": { "type": "string", "maxLength": 1000 },
+                "purpose": guarantee,
+                "state": stands,
+            },
+            "required": ["name"],
+            "additionalProperties": false,
+        } },
+        "rights": { "type": "array", "description": "Of a table, a view, a function, or set_schema: all the rights on it, a line a role, replacing those it has.", "items": {
+            "type": "object",
+            "properties": {
+                "role": { "type": "string", "description": "\"public\" for everyone." },
+                "can": names("select, insert, update, delete, truncate, \"update(email, name)\" for these columns only; execute on a function; usage, create on a schema."),
+                "revoked": names("What was taken from it on purpose."),
+                "purpose": { "type": "string" },
+            },
+            "required": ["role"],
+            "additionalProperties": false,
+        } },
+        "view": { "type": "string", "description": "update_view, delete_view: its name." },
+        "reads": names("A view's: the tables and the views it reads."),
+        "condition": { "type": "string", "maxLength": 1000, "description": "A view's: which rows it keeps, as written." },
+        "caller": { "type": "boolean", "description": "A view's: it reads with the rights of who asks (security_invoker)." },
+        "function": { "type": "string", "description": "update_function, delete_function: its name, \"name(tenant uuid)\" when several have it." },
+        "takes": { "type": "string", "maxLength": 1000, "description": "A function's arguments: \"tenant uuid, since date\"." },
+        "gives": { "type": "string", "maxLength": 1000, "description": "What it returns: \"bigint\", \"table(id uuid)\"; left out for a trigger's." },
+        "definer": { "type": "boolean", "description": "A function's: it runs with its owner's rights (security definer)." },
+        "role": { "type": "string", "description": "update_role, delete_role: its name. Renamed, what names it follows." },
+        "extensions": names("set_extensions: all of them."),
+        "name": { "type": "string", "maxLength": 200, "description": "Of what is added, or its new name; relate, update_relation: the foreign key's." },
+        "schema": { "type": "string", "maxLength": 200, "description": "The schema of a table, an enum, a named type, a view or a function, \"\" for none; set_schema: the one the rights are on." },
         "base": { "type": "string", "description": "add_type, update_type: the type a named type is made of, with its length: \"varchar(120)\". Its rule is its check." },
         "color": { "type": "string", "description": "A table's or a type's header, or a group's tint: ink, grey, blue, green, amber, orange, red, violet, or a hex. Left out, a group takes a tint the others do not have, and what is added in a group takes its group's." },
         "group": { "type": "string", "description": "add_table, update_table, and the same of an enum and a named type: the group it is in, a domain or a schema of the database, \"\" for none; the group is there already or added before in the call. update_group, delete_group: the group." },
         "tables": { "type": "array", "items": { "type": "string" }, "description": "add_group, update_group: the tables it holds, all of them." },
-        "types": { "type": "array", "items": { "type": "string" }, "description": "add_group, update_group: the enums and the named types it holds, all of them." },
+        "types": names("add_group, update_group: the enums and the named types it holds, all of them."),
+        "views": names("The same, its views."),
         "enum": { "type": "string", "description": "update_enum, delete_enum: its name. Renamed, the columns of its type follow." },
         "values": { "type": "array", "description": "add_enum, update_enum: all its values, each a name or { name, purpose }.", "items": {} },
         "from": { "type": "string", "description": "relate: the column that points, \"orders.customer_id\"; a table alone gets the column made (\"customer_id\"). update_relation, unrelate: the same." },

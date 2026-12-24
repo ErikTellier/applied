@@ -2,6 +2,7 @@
 // blocks and the relations left lit when it is pointed at or selected, the rest being dimmed, and the rows
 // that carry the tie. Pure: hover.ts says what is pointed at, view.ts lights it up.
 import { namedAt, type TypeDef } from '@applied/contracts/database';
+import { readersOf, readsOf } from './access.js';
 import type { DatabaseModel, TypeBlock } from './model.js';
 
 /** What is pointed at or selected: a block, with one of its columns or none, or a relation. */
@@ -49,7 +50,8 @@ export function typesOf(types: DatabaseModel['types']): TypeOf {
  * Returns: what they are tied to, themselves included; undefined when none of them is of the page
  * Purpose: a table is tied by its relations, and to the types of its columns; a column by its own
  *          relations and its type, and by its table's when it has neither, so that a pointer going down
- *          the rows does not make the board blink; a type to the columns, and the types, made of it
+ *          the rows does not make the board blink; a type to the columns, and the types, made of it; a view
+ *          to what it reads and to the views that read it
  */
 export function focusOf(
   targets: readonly Target[],
@@ -118,6 +120,11 @@ export function focusOf(
         whole?.blocks.forEach((one) => blocks.add(one));
         whole?.relations.forEach((one) => relations.add(one));
       }
+    } else if (model.views.has(key)) {
+      // What it reads, and what reads it
+      blocks.add(key);
+      readsOf(model, key).forEach(({ block }) => block && blocks.add(block.key));
+      readersOf(model, key).forEach((one) => blocks.add(one));
     } else if (model.types.has(key)) {
       blocks.add(key);
 

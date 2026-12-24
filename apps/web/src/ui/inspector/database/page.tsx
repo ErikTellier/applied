@@ -26,7 +26,14 @@ const RULES: Readonly<Record<string, string>> = {
   noKey: 'no key',
   noType: 'no type',
   typesDiffer: 'types differ',
+  notThere: 'not there',
+  filterOff: 'filter off',
+  noRule: 'no rule',
+  notFiltered: 'not filtered',
 };
+
+// What is only not described yet, folded
+const UNSAID = 'noPurpose';
 
 /**
  * DatabasePageSections
@@ -44,8 +51,9 @@ export function DatabasePageSections({
   const { model, marks, states, only } = state;
   const [arranging, setArranging] = useState(false);
   const [unsaid, setUnsaid] = useState(false);
-  const slips = marks.filter(({ underlined }) => underlined);
-  const others = marks.filter(({ underlined }) => !underlined);
+  // A table left without the filter is a guess, not underlined on the board, but the slip that costs the most
+  const slips = marks.filter(({ rule }) => rule !== UNSAID);
+  const others = marks.filter(({ rule }) => rule === UNSAID);
 
   return (
     <>
@@ -127,16 +135,16 @@ const Line = ({ desk, mark }: { desk: DatabaseDesk; mark: PageMark }): ReactElem
   <li>
     <button
       type="button"
-      className={mark.underlined ? 'db-insp-line slip' : 'db-insp-line'}
+      className={mark.rule === UNSAID ? 'db-insp-line' : 'db-insp-line slip'}
       title={mark.text}
       aria-label={mark.text}
       onClick={() => {
         desk.goToMark(mark);
       }}
     >
-      <Glyph name={mark.underlined ? 'slip' : 'table'} size={14} />
+      <Glyph name={mark.rule === UNSAID ? 'table' : 'slip'} size={14} />
       <span className="db-insp-words">{desk.nameOfMark(mark)}</span>
-      {mark.underlined && <span className="db-insp-said">{RULES[mark.rule] ?? ''}</span>}
+      {mark.rule !== UNSAID && <span className="db-insp-said">{RULES[mark.rule] ?? ''}</span>}
     </button>
   </li>
 );

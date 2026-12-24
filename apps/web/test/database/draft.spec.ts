@@ -2,6 +2,7 @@
 // (copies.ts), without a board: the bricks and the arrows they call for.
 import type { BrickFields } from '@applied/contracts/change';
 import {
+  NO_PAGE,
   fullName,
   readDefinition,
   writeDefinition,
@@ -27,6 +28,8 @@ const EMPTY: DatabaseModel = {
   level: 'all',
   tables: new Map(),
   types: new Map(),
+  views: new Map(),
+  page: NO_PAGE,
   groups: new Map(),
   relations: new Map(),
 };
@@ -70,6 +73,7 @@ function shop(locked = false): DatabaseModel {
             toEnd: 'one',
             onDelete: '',
             unenforced: false,
+            name: '',
             purpose: '',
             state: 'inPlace',
           },

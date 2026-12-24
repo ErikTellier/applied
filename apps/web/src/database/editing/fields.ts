@@ -2,7 +2,7 @@
 // (docs/specs/database-diagram.md, item 5): which there are, where each is on its block, and which one
 // comes next when Enter, Tab or an arrow leaves it. Pure: the box a field opens over is the very box the
 // text is drawn in (@applied/contracts/database-layout), so the two never disagree.
-import type { Level, TableDef, TypeDef } from '@applied/contracts/database';
+import type { BlockDef, Level, TypeDef, ViewDef } from '@applied/contracts/database';
 import {
   EDGE,
   HEADER,
@@ -67,7 +67,7 @@ const face = (box: Box, size: number, text: string, more: Partial<Face> = {}): F
  */
 export function faceOf(
   field: Field,
-  def: TableDef | TypeDef,
+  def: BlockDef,
   level: Level,
   linked: ReadonlySet<number> | undefined,
   row: { name: string; type: string } = { name: '', type: '' },
@@ -148,7 +148,7 @@ export function faceOf(
 
 // The least room of a named type's check written in, and where it starts, after the type
 const CHECK_MIN = 100;
-const checkAt = (def: TypeDef): number =>
+const checkAt = (def: TypeDef | ViewDef): number =>
   NAME_AT +
   (def.kind === 'type' ? Math.max(textWidth(typeLabel(def), NAME_SIZE, false), 40) : 0) +
   APART;
@@ -164,7 +164,7 @@ const checkAt = (def: TypeDef): number =>
 export function faceAt(
   face: Face,
   field: Field,
-  def: TableDef | TypeDef,
+  def: BlockDef,
   level: Level,
   linked: ReadonlySet<number> | undefined,
   scale: number,
@@ -201,7 +201,7 @@ export function faceAt(
 export function fieldAfter(
   field: Field,
   way: Way,
-  def: TableDef | TypeDef,
+  def: BlockDef,
   layout: TableLayout | undefined,
   made: boolean,
 ): Field | undefined {
@@ -247,7 +247,7 @@ export function fieldAfter(
           : undefined;
       }
 
-      return made || def.type === '' ? { of: 'base', key } : undefined;
+      return def.kind === 'type' && (made || def.type === '') ? { of: 'base', key } : undefined;
     case 'schema':
     case 'base':
     case 'check':
@@ -267,19 +267,21 @@ function tableOrder(key: string, layout: TableLayout | undefined): Field[] {
   ];
 }
 
-function typeOrder(key: string, def: TypeDef): Field[] {
+function typeOrder(key: string, def: TypeDef | ViewDef): Field[] {
   return [
     ...(def.schema === '' ? [] : [{ of: 'schema', key } as const]),
     { of: 'name', key },
     ...(def.kind === 'enum'
       ? [...def.values, null].map((_, at) => ({ of: 'value', key, at }) as const)
-      : [{ of: 'base', key } as const, { of: 'check', key } as const]),
+      : def.kind === 'type'
+        ? [{ of: 'base', key } as const, { of: 'check', key } as const]
+        : []),
   ];
 }
 
 const isRow = (field: Field): boolean => field.of !== 'schema';
 
-const isNew = (field: Field, def: TableDef | TypeDef): boolean =>
+const isNew = (field: Field, def: BlockDef): boolean =>
   ('column' in field && field.column === null) ||
   (field.of === 'value' && def.kind === 'enum' && field.at >= def.values.length);
 
@@ -298,7 +300,7 @@ const sameField = (a: Field, b: Field): boolean =>
  */
 export function fieldAt(
   key: string,
-  def: TableDef | TypeDef,
+  def: BlockDef,
   level: Level,
   linked: ReadonlySet<number> | undefined,
   x: number,
@@ -315,7 +317,8 @@ export function fieldAt(
     }
 
     const at = layout.rows.findIndex((row) => y >= row.y && y < row.y + row.height);
-    return at === -1
+    // What a view reads and keeps is chosen in its panel
+    return at === -1 || def.kind === 'view'
       ? undefined
       : def.kind === 'enum'
         ? { of: 'value', key, at }

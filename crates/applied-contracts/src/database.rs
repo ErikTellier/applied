@@ -11,7 +11,13 @@
 // come), so a relation, an index and an undo hold on to it through a rename or a move.
 //
 // A default, a check, a rule and an index's condition are short expressions a person reads and writes:
-// kept as written, never parsed, and nothing is generated from them.
+// kept as written, never parsed, and nothing is generated from them. So are the conditions of a view, a
+// trigger and a row rule. What a function or a view is made of is not kept at all
+// (docs/specs/database-behaviour.md): what it guarantees is said in a sentence.
+//
+// The page has a definition of its own beside its blocks', for what has none: its roles, its functions,
+// the rights on its schemas and its extensions (PageDef). Triggers, rights and row rules are in their
+// table's.
 
 use serde_json::Value;
 
@@ -31,6 +37,31 @@ pub const MAX_VALUES: usize = 1_000;
 
 /// The most rules of a table.
 pub const MAX_RULES: usize = 100;
+
+/// The most triggers, row rules and rights of a table or a view, and names a view reads.
+pub const MAX_TRIGGERS: usize = 200;
+pub const MAX_POLICIES: usize = 200;
+pub const MAX_RIGHTS: usize = 200;
+pub const MAX_READS: usize = 200;
+
+/// The most roles, functions, schemas and extensions of a page.
+pub const MAX_ROLES: usize = 200;
+pub const MAX_FUNCTIONS: usize = 1_000;
+pub const MAX_SCHEMAS: usize = 200;
+pub const MAX_EXTENSIONS: usize = 200;
+
+/// What a role may do to a table or a view, in the order they are always written; a trigger acts on the
+/// last four, a row rule is over the first four.
+pub const TABLE_ACTIONS: [&str; 5] = ["select", "insert", "update", "delete", "truncate"];
+pub const TRIGGER_EVENTS: [&str; 4] = ["insert", "update", "delete", "truncate"];
+pub const POLICY_ACTIONS: [&str; 4] = ["select", "insert", "update", "delete"];
+
+/// What a role may do to a schema, and to a function.
+pub const SCHEMA_ACTIONS: [&str; 2] = ["usage", "create"];
+pub const FUNCTION_ACTIONS: [&str; 1] = ["execute"];
+
+/// Those of a table a right may give on some of its columns only.
+pub const COLUMN_ACTIONS: [&str; 3] = ["select", "insert", "update"];
 
 /// The most pairs of columns a relation joins: as many as PostgreSQL takes.
 pub const MAX_PAIRS: usize = 32;
@@ -128,12 +159,14 @@ pub struct Column {
 /// Index
 ///
 /// Usage:  an index of a table: its columns by their numbers, in its order; those of them it holds from
-///         the last value to the first, in the same order; the rows it holds when it does not hold all of
+///         the last value to the first, in the same order; whether it is a unique constraint of the
+///         table, which has neither order nor condition; the rows it holds when it does not hold all of
 ///         them ("revoked_at is null"), as written; and what it is for.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Index {
     pub name: String,
     pub unique: bool,
+    pub constraint: bool,
     pub columns: Vec<u32>,
     pub descending: Vec<u32>,
     pub condition: String,
@@ -151,11 +184,67 @@ pub struct Rule {
     pub purpose: String,
 }
 
+/// Trigger
+///
+/// Usage:  a trigger of a table: its number, never given again; whether it acts after the change rather
+///         than before; the changes that set it off, one at least; whether it acts once for the whole
+///         statement rather than for each row; the columns whose change alone sets it off, none for
+///         any; its condition as written; the function it calls, by its name; what it guarantees.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Trigger {
+    pub id: u32,
+    pub name: String,
+    pub after: bool,
+    pub events: Vec<&'static str>,
+    pub statement: bool,
+    pub columns: Vec<u32>,
+    pub condition: String,
+    pub function: String,
+    pub purpose: String,
+    pub state: State,
+}
+
+/// Policy
+///
+/// Usage:  a rule on a table's rows: the roles it is for, by their names, none for everyone; the actions
+///         it is for, none for all four; the condition of the rows seen (USING) and that of the rows
+///         written (WITH CHECK), as written; `restrictive`, one that all must pass beside the others,
+///         where any of the others is enough.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Policy {
+    pub id: u32,
+    pub name: String,
+    pub roles: Vec<String>,
+    pub actions: Vec<&'static str>,
+    pub restrictive: bool,
+    pub using: String,
+    pub check: String,
+    pub purpose: String,
+    pub state: State,
+}
+
+/// Right
+///
+/// Usage:  what one role may do, by its name: what it is given; what it is given on some columns only;
+///         what was taken from it on purpose, which is more than not being given. An action is in
+///         one of the three at most, and one of them holds one at least.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Right {
+    pub id: u32,
+    pub role: String,
+    pub given: Vec<&'static str>,
+    pub partly: Vec<(&'static str, Vec<u32>)>,
+    pub taken: Vec<&'static str>,
+    pub purpose: String,
+}
+
 /// Table
 ///
 /// Usage:  a table: its schema, "" for none said, and its name (two that differ by the schema alone are
-///         two); `next` is the number its next column takes; `level` its own level of detail, none
-///         for its page's.
+///         two); `next` is the number its next column, trigger, row rule or right takes; `level` its own
+///         level of detail, none for its page's. `key_order` is its primary key's columns in the key's
+///         order, empty until it is said: it is then the columns' own. `filtered` says its rows are
+///         filtered by role (row security), `forced` that they are for its owner too.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Table {
     pub schema: String,
@@ -167,6 +256,12 @@ pub struct Table {
     pub columns: Vec<Column>,
     pub indexes: Vec<Index>,
     pub rules: Vec<Rule>,
+    pub key_order: Vec<u32>,
+    pub triggers: Vec<Trigger>,
+    pub filtered: bool,
+    pub forced: bool,
+    pub policies: Vec<Policy>,
+    pub rights: Vec<Right>,
 }
 
 /// EnumValue
@@ -178,10 +273,26 @@ pub struct EnumValue {
     pub purpose: String,
 }
 
+/// View
+///
+/// Usage:  a view: the tables and the views it reads, by their names; its condition as written; whether
+///         it reads with the rights of who asks rather than its owner's; its columns, only when they are not
+///         simply those of its table (their name, type, purpose and state alone are kept); its rights.
+///         `next` is its next column's or right's number.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct View {
+    pub next: u32,
+    pub reads: Vec<String>,
+    pub condition: String,
+    pub caller: bool,
+    pub columns: Vec<Column>,
+    pub rights: Vec<Right>,
+}
+
 /// TypeWhat
 ///
-/// Usage:  what a type of the page is: an enum's values; or another type, with its length or precision,
-///         and the check its values keep.
+/// Usage:  what a block without columns to join is: an enum's values; another type, with its length or
+///         precision, and the check its values keep; or a view, which no column is typed with.
 #[derive(Clone, Debug, PartialEq)]
 pub enum TypeWhat {
     Enum(Vec<EnumValue>),
@@ -190,12 +301,13 @@ pub enum TypeWhat {
         size: String,
         check: String,
     },
+    View(View),
 }
 
 /// TypeDef
 ///
-/// Usage:  what a column may be typed with the name of, an enum or a named type: the two are drawn by the
-///         same kind of block.
+/// Usage:  an enum or a named type, which a column may be typed with the name of, or a view: the three
+///         are drawn by the same kind of block.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TypeDef {
     pub schema: String,
@@ -208,6 +320,29 @@ pub struct TypeDef {
 impl TypeDef {
     pub fn is_enum(&self) -> bool {
         matches!(self.what, TypeWhat::Enum(_))
+    }
+
+    /// Its kind as its definition says it: "enum", "type" or "view".
+    pub fn kind(&self) -> &'static str {
+        match self.what {
+            TypeWhat::Enum(_) => "enum",
+            TypeWhat::Named { .. } => "type",
+            TypeWhat::View(_) => "view",
+        }
+    }
+
+    pub fn view(&self) -> Option<&View> {
+        match &self.what {
+            TypeWhat::View(view) => Some(view),
+            _ => None,
+        }
+    }
+
+    pub fn view_mut(&mut self) -> Option<&mut View> {
+        match &mut self.what {
+            TypeWhat::View(view) => Some(view),
+            _ => None,
+        }
     }
 }
 
@@ -226,13 +361,14 @@ pub const ON_DELETE: [&str; 5] = ["", "restrict", "cascade", "setNull", "setDefa
 
 /// Relation
 ///
-/// Usage:  an arrow's definition: the columns it joins, one pair or more, each the number of a column of
+/// Usage:  an arrow's definition: its foreign key's name, "" for none said; the columns it joins, one pair or more, each the number of a column of
 ///         the table its start is on (the one that points) then of one of the table its end is on, no
 ///         column twice on a side; whether many rows may stand at each end, and what a deletion of the
 ///         row pointed at does. `unenforced` is a relation of the database whose foreign key was left out
 ///         on purpose: nothing guarantees it, and a deletion does nothing there.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Relation {
+    pub name: String,
     pub pairs: Vec<(u32, u32)>,
     pub from_many: bool,
     pub to_many: bool,
@@ -250,6 +386,70 @@ impl Relation {
     }
 }
 
+/// Role
+///
+/// Usage:  a role of the page's database: its number, its name, what it is for.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Role {
+    pub id: u32,
+    pub name: String,
+    pub purpose: String,
+    pub state: State,
+}
+
+/// Function
+///
+/// Usage:  a function: what it takes ("tenant uuid, since date") and what it gives back ("bigint",
+///         "table(id uuid)"), as written, "" for nothing, as for one that only serves triggers; whether it
+///         runs with its owner's rights rather than those of who calls it; what it guarantees; who may
+///         call it. Its body is not kept.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Function {
+    pub id: u32,
+    pub schema: String,
+    pub name: String,
+    pub takes: String,
+    pub gives: String,
+    pub definer: bool,
+    pub purpose: String,
+    pub state: State,
+    pub rights: Vec<Right>,
+}
+
+/// Schema
+///
+/// Usage:  a schema, by its name, there only for the rights on it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Schema {
+    pub name: String,
+    pub rights: Vec<Right>,
+}
+
+/// PageDef
+///
+/// Usage:  what a page holds of its database that is no block: `next` is the number its next role,
+///         function or right takes. That of a page that has none of it is written "".
+#[derive(Clone, Debug, PartialEq)]
+pub struct PageDef {
+    pub next: u32,
+    pub roles: Vec<Role>,
+    pub functions: Vec<Function>,
+    pub schemas: Vec<Schema>,
+    pub extensions: Vec<String>,
+}
+
+impl Default for PageDef {
+    fn default() -> Self {
+        Self {
+            next: 1,
+            roles: Vec::new(),
+            functions: Vec::new(),
+            schemas: Vec::new(),
+            extensions: Vec::new(),
+        }
+    }
+}
+
 /// Definition
 ///
 /// Usage:  any of them, as read_definition gives it.
@@ -264,7 +464,7 @@ pub enum Definition {
 /// definition_kind
 ///
 /// Args:    text: a definition, "" for none
-/// Returns: its kind ("table", "enum", "type", "group" or "relation"), "" for none, read from its first
+/// Returns: its kind ("table", "enum", "type", "view", "group" or "relation"), "" for none, read from its first
 ///          characters as the front's first script reads it (board.brick.ts, definitionKind)
 pub fn definition_kind(text: &str) -> &str {
     let Some(rest) = text.strip_prefix("{\"kind\":\"") else {
@@ -330,6 +530,13 @@ pub fn read_definition(text: &str) -> Option<Definition> {
                 }
             },
         }),
+        "view" => Definition::Type(TypeDef {
+            schema: text_of(&value, "schema", MAX_LINE, false)?,
+            name: name_of(&value)?,
+            purpose: purpose()?,
+            state,
+            what: TypeWhat::View(read_view(&value)?),
+        }),
         "group" => Definition::Group(Group {
             purpose: purpose()?,
             state,
@@ -338,6 +545,7 @@ pub fn read_definition(text: &str) -> Option<Definition> {
             let unenforced = flag_of(&value, "unenforced")?;
 
             Definition::Relation(Relation {
+                name: text_of(&value, "name", MAX_LINE, false)?,
                 pairs: pairs_of(&value)?,
                 from_many: many_of(&value, "fromEnd")?,
                 to_many: many_of(&value, "toEnd")?,
@@ -381,27 +589,23 @@ fn read_table(value: &Value) -> Option<Table> {
     let indexes = list_of(value, "indexes", MAX_INDEXES)?
         .iter()
         .map(|index| {
-            let ids = |name: &str| {
-                list_of(index, name, MAX_COLUMNS)?
-                    .iter()
-                    .map(|id| {
-                        let id = u32::try_from(id.as_u64()?).ok()?;
-                        seen.contains(&id).then_some(id)
-                    })
-                    .collect::<Option<Vec<_>>>()
-            };
-            let columns = ids("columns")?;
-            let descending = ids("descending")?;
+            let columns = held_of(index, "columns", &seen)?;
+            let descending = held_of(index, "descending", &seen)?;
+            let unique = flag_of(index, "unique")?;
+            let constraint = flag_of(index, "constraint")?;
+            let condition = text_of(index, "condition", MAX_EXPRESSION, true)?;
+            let plain = unique && descending.is_empty() && condition.is_empty();
             // Among its columns, in their order: there is one way to say them
             let mut left = columns.iter();
             let ordered = descending.iter().all(|id| left.any(|column| column == id));
 
-            (!columns.is_empty() && ordered).then_some(Index {
+            (!columns.is_empty() && ordered && (plain || !constraint)).then_some(Index {
                 name: text_of(index, "name", MAX_LINE, false)?,
-                unique: flag_of(index, "unique")?,
+                unique,
+                constraint,
                 columns,
                 descending,
-                condition: text_of(index, "condition", MAX_EXPRESSION, true)?,
+                condition,
                 purpose: text_of(index, "purpose", MAX_PURPOSE, true)?,
             })
         })
@@ -418,6 +622,65 @@ fn read_table(value: &Value) -> Option<Table> {
         })
         .collect::<Option<Vec<_>>>()?;
 
+    let keys: Vec<u32> = columns
+        .iter()
+        .filter(|column| column.key)
+        .map(|column| column.id)
+        .collect();
+    let key_order = some_ids(value, "keyOrder", &keys)?;
+    // The numbers given so far: one of a trigger, of a row rule or of a right is of nothing else
+    let mut given = seen.clone();
+    let triggers = list_of(value, "triggers", MAX_TRIGGERS)?
+        .iter()
+        .map(|trigger| {
+            let id = fresh_of(trigger, next, &mut given)?;
+            let events = some_of(trigger, "events", &TRIGGER_EVENTS)?;
+            let columns = some_ids(trigger, "columns", &seen)?;
+
+            (!events.is_empty() && (columns.is_empty() || events.contains(&"update"))).then_some(
+                Trigger {
+                    id,
+                    name: name_of(trigger)?,
+                    after: flag_of(trigger, "after")?,
+                    events,
+                    statement: flag_of(trigger, "statement")?,
+                    columns,
+                    condition: text_of(trigger, "condition", MAX_EXPRESSION, true)?,
+                    function: text_of(trigger, "function", MAX_EXPRESSION, false)?,
+                    purpose: text_of(trigger, "purpose", MAX_PURPOSE, true)?,
+                    state: state_of(trigger)?,
+                },
+            )
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let policies = list_of(value, "policies", MAX_POLICIES)?
+        .iter()
+        .map(|policy| {
+            Some(Policy {
+                id: fresh_of(policy, next, &mut given)?,
+                name: name_of(policy)?,
+                roles: names_of(policy, "roles", MAX_ROLES)?,
+                // All four are said by none
+                actions: some_of(policy, "actions", &POLICY_ACTIONS)
+                    .filter(|actions| actions.len() < POLICY_ACTIONS.len())?,
+                restrictive: flag_of(policy, "restrictive")?,
+                using: text_of(policy, "using", MAX_EXPRESSION, true)?,
+                check: text_of(policy, "check", MAX_EXPRESSION, true)?,
+                purpose: text_of(policy, "purpose", MAX_PURPOSE, true)?,
+                state: state_of(policy)?,
+            })
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let rights = rights_of(value, &TABLE_ACTIONS, next, &mut given, &seen)?;
+    let filtered = flag_of(value, "filtered")?;
+    let forced = flag_of(value, "forced")?;
+
+    if (!key_order.is_empty() && (key_order.len() < 2 || key_order.len() != keys.len()))
+        || (forced && !filtered)
+    {
+        return None;
+    }
+
     Some(Table {
         schema: text_of(value, "schema", MAX_LINE, false)?,
         name: name_of(value)?,
@@ -431,6 +694,174 @@ fn read_table(value: &Value) -> Option<Table> {
         columns,
         indexes,
         rules,
+        key_order,
+        triggers,
+        filtered,
+        forced,
+        policies,
+        rights,
+    })
+}
+
+fn read_view(value: &Value) -> Option<View> {
+    let next = number_of(value, "next")?;
+    let mut given = Vec::new();
+    let columns = list_of(value, "columns", MAX_COLUMNS)?
+        .iter()
+        .map(|column| {
+            Some(Column {
+                id: fresh_of(column, next, &mut given)?,
+                name: name_of(column)?,
+                kind: text_of(column, "type", MAX_LINE, false)?,
+                size: text_of(column, "size", MAX_LINE, false)?,
+                purpose: text_of(column, "purpose", MAX_PURPOSE, true)?,
+                state: state_of(column)?,
+                ..Column::default()
+            })
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let own = given.clone();
+
+    Some(View {
+        next,
+        reads: names_of(value, "reads", MAX_READS)?,
+        condition: text_of(value, "condition", MAX_EXPRESSION, true)?,
+        caller: flag_of(value, "caller")?,
+        columns,
+        rights: rights_of(value, &TABLE_ACTIONS, next, &mut given, &own)?,
+    })
+}
+
+// The rights on something, one a role, each action said once; those on some columns only for a table or a
+// view, `columns` being its own
+fn rights_of(
+    value: &Value,
+    actions: &[&'static str],
+    next: u32,
+    given: &mut Vec<u32>,
+    columns: &[u32],
+) -> Option<Vec<Right>> {
+    let mut rights: Vec<Right> = Vec::new();
+
+    for right in list_of(value, "rights", MAX_RIGHTS)? {
+        let id = fresh_of(right, next, given)?;
+        let role = text_of(right, "role", MAX_LINE, false)
+            .filter(|role| !role.is_empty() && !rights.iter().any(|other| other.role == *role))?;
+        let whole = some_of(right, "given", actions)?;
+        let taken = some_of(right, "taken", actions)?;
+        let mut partly: Vec<(&'static str, Vec<u32>)> = Vec::new();
+
+        for part in list_of(right, "partly", COLUMN_ACTIONS.len())? {
+            let at = COLUMN_ACTIONS
+                .iter()
+                .position(|known| part.get("action").and_then(Value::as_str) == Some(known))?;
+            let held = some_ids(part, "columns", columns).filter(|held| !held.is_empty())?;
+            let last = partly
+                .last()
+                .and_then(|(action, _)| COLUMN_ACTIONS.iter().position(|known| known == action));
+
+            if last.is_some_and(|last| last >= at) {
+                return None;
+            }
+
+            partly.push((COLUMN_ACTIONS[at], held));
+        }
+
+        let twice = taken.iter().any(|action| whole.contains(action))
+            || partly
+                .iter()
+                .any(|(action, _)| whole.contains(action) || taken.contains(action));
+
+        if twice || (whole.is_empty() && taken.is_empty() && partly.is_empty()) {
+            return None;
+        }
+
+        rights.push(Right {
+            id,
+            role,
+            given: whole,
+            partly,
+            taken,
+            purpose: text_of(right, "purpose", MAX_PURPOSE, true)?,
+        });
+    }
+
+    Some(rights)
+}
+
+/// is_page_def
+///
+/// Args:    text: a page's own definition as received
+/// Returns: whether it is one, "" included, written as write_page_def writes it
+pub fn is_page_def(text: &str) -> bool {
+    text.chars().count() <= MAX_DEFINITION_LENGTH
+        && read_page_def(text).is_some_and(|read| write_page_def(&read) == text)
+}
+
+/// read_page_def
+///
+/// Args:    text: a page's own definition, "" for none
+/// Returns: what it says; none when it is not one
+pub fn read_page_def(text: &str) -> Option<PageDef> {
+    if text.is_empty() {
+        return Some(PageDef::default());
+    }
+
+    let value: Value = serde_json::from_str(text).ok()?;
+
+    if value.get("kind")?.as_str()? != "page" {
+        return None;
+    }
+
+    let next = number_of(&value, "next")?;
+    let mut given = Vec::new();
+    let roles = list_of(&value, "roles", MAX_ROLES)?
+        .iter()
+        .map(|role| {
+            Some(Role {
+                id: fresh_of(role, next, &mut given)?,
+                name: name_of(role)?,
+                purpose: text_of(role, "purpose", MAX_PURPOSE, true)?,
+                state: state_of(role)?,
+            })
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let functions = list_of(&value, "functions", MAX_FUNCTIONS)?
+        .iter()
+        .map(|function| {
+            Some(Function {
+                id: fresh_of(function, next, &mut given)?,
+                schema: text_of(function, "schema", MAX_LINE, false)?,
+                name: name_of(function)?,
+                takes: text_of(function, "takes", MAX_EXPRESSION, false)?,
+                gives: text_of(function, "gives", MAX_EXPRESSION, false)?,
+                definer: flag_of(function, "definer")?,
+                purpose: text_of(function, "purpose", MAX_PURPOSE, true)?,
+                state: state_of(function)?,
+                rights: rights_of(function, &FUNCTION_ACTIONS, next, &mut given, &[])?,
+            })
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let mut schemas: Vec<Schema> = Vec::new();
+
+    for schema in list_of(&value, "schemas", MAX_SCHEMAS)? {
+        let name = name_of(schema)?;
+        let rights = rights_of(schema, &SCHEMA_ACTIONS, next, &mut given, &[])?;
+
+        // One is there for the rights on it alone
+        if rights.is_empty() || schemas.iter().any(|other| other.name == name) {
+            return None;
+        }
+
+        schemas.push(Schema { name, rights });
+    }
+
+    Some(PageDef {
+        next,
+        roles,
+        functions,
+        schemas,
+        extensions: names_of(&value, "extensions", MAX_EXTENSIONS)?,
     })
 }
 
@@ -464,6 +895,63 @@ fn number_of(value: &Value, name: &str) -> Option<u32> {
     let number = u32::try_from(value.get(name)?.as_u64()?).ok()?;
 
     (number > 0).then_some(number)
+}
+
+// The number of a trigger, a row rule, a right, a role... : under `next`, given to nothing else
+fn fresh_of(value: &Value, next: u32, given: &mut Vec<u32>) -> Option<u32> {
+    let id = number_of(value, "id").filter(|id| *id < next && !given.contains(id))?;
+    given.push(id);
+
+    Some(id)
+}
+
+// Some of the columns known, as they are given
+fn held_of(value: &Value, name: &str, known: &[u32]) -> Option<Vec<u32>> {
+    list_of(value, name, MAX_COLUMNS)?
+        .iter()
+        .map(|id| {
+            let id = u32::try_from(id.as_u64()?).ok()?;
+            known.contains(&id).then_some(id)
+        })
+        .collect()
+}
+
+// The same, each once
+fn some_ids(value: &Value, name: &str, known: &[u32]) -> Option<Vec<u32>> {
+    held_of(value, name, known).filter(|ids| all_once(ids))
+}
+
+fn all_once<T: PartialEq>(list: &[T]) -> bool {
+    list.iter()
+        .enumerate()
+        .all(|(at, one)| !list[..at].contains(one))
+}
+
+// Some of a few words, each once, in the order they are known in: there is one way to say them
+fn some_of(value: &Value, name: &str, known: &[&'static str]) -> Option<Vec<&'static str>> {
+    let said = list_of(value, name, known.len())?;
+    let mut left = known.iter();
+
+    said.iter()
+        .map(|word| {
+            let word = word.as_str()?;
+            left.find(|known| **known == word).copied()
+        })
+        .collect()
+}
+
+// Names on one line, each once
+fn names_of(value: &Value, name: &str, most: usize) -> Option<Vec<String>> {
+    list_of(value, name, most)?
+        .iter()
+        .map(|one| {
+            let text = one.as_str()?;
+
+            (!text.is_empty() && !text.contains('\n') && text.chars().count() <= MAX_LINE)
+                .then(|| text.to_owned())
+        })
+        .collect::<Option<Vec<_>>>()
+        .filter(|names| all_once(names))
 }
 
 // A relation's pairs, one at least, no column twice on a side
@@ -514,7 +1002,7 @@ pub fn write_definition(definition: &Definition) -> String {
     match definition {
         Definition::Table(table) => write_table(table),
         Definition::Type(def) => {
-            let mut out = Record::new(if def.is_enum() { "enum" } else { "type" });
+            let mut out = Record::new(def.kind());
             out.told("schema", &def.schema);
             out.text("name", &def.name);
             out.told("purpose", &def.purpose);
@@ -532,6 +1020,23 @@ pub fn write_definition(definition: &Definition) -> String {
                     out.told("size", size);
                     out.told("check", check);
                 }
+                TypeWhat::View(view) => {
+                    out.raw("next", &view.next.to_string());
+                    out.names("reads", &view.reads);
+                    out.told("condition", &view.condition);
+                    out.flag("caller", view.caller);
+                    out.some("columns", &view.columns, |column| {
+                        let mut out = Record::default();
+                        out.raw("id", &column.id.to_string());
+                        out.text("name", &column.name);
+                        out.told("type", &column.kind);
+                        out.told("size", &column.size);
+                        out.told("purpose", &column.purpose);
+                        out.state(column.state);
+                        out.end()
+                    });
+                    out.some("rights", &view.rights, write_right);
+                }
             }
 
             out.end()
@@ -545,6 +1050,7 @@ pub fn write_definition(definition: &Definition) -> String {
         Definition::Relation(relation) => {
             let end = |many: bool| if many { "many" } else { "one" };
             let mut out = Record::new("relation");
+            out.told("name", &relation.name);
             out.list("pairs", relation.pairs.iter(), |(from, to)| {
                 format!("[{from},{to}]")
             });
@@ -593,6 +1099,7 @@ pub fn write_table(table: &Table) -> String {
             let mut out = Record::default();
             out.told("name", &index.name);
             out.flag("unique", index.unique);
+            out.flag("constraint", index.constraint);
             out.list("columns", index.columns.iter(), u32::to_string);
 
             if !index.descending.is_empty() {
@@ -615,6 +1122,96 @@ pub fn write_table(table: &Table) -> String {
         });
     }
 
+    out.some("keyOrder", &table.key_order, u32::to_string);
+    out.some("triggers", &table.triggers, |trigger| {
+        let mut out = Record::default();
+        out.raw("id", &trigger.id.to_string());
+        out.text("name", &trigger.name);
+        out.flag("after", trigger.after);
+        out.names("events", &trigger.events);
+        out.flag("statement", trigger.statement);
+        out.some("columns", &trigger.columns, u32::to_string);
+        out.told("condition", &trigger.condition);
+        out.told("function", &trigger.function);
+        out.told("purpose", &trigger.purpose);
+        out.state(trigger.state);
+        out.end()
+    });
+    out.flag("filtered", table.filtered);
+    out.flag("forced", table.forced);
+    out.some("policies", &table.policies, |policy| {
+        let mut out = Record::default();
+        out.raw("id", &policy.id.to_string());
+        out.text("name", &policy.name);
+        out.names("roles", &policy.roles);
+        out.names("actions", &policy.actions);
+        out.flag("restrictive", policy.restrictive);
+        out.told("using", &policy.using);
+        out.told("check", &policy.check);
+        out.told("purpose", &policy.purpose);
+        out.state(policy.state);
+        out.end()
+    });
+    out.some("rights", &table.rights, write_right);
+
+    out.end()
+}
+
+/// write_page_def
+///
+/// Args:    page: a page's own definition
+/// Returns: its text, the one way to write it; "" for one that says nothing, and never did
+pub fn write_page_def(page: &PageDef) -> String {
+    if page.next == 1 && page.extensions.is_empty() {
+        return String::new();
+    }
+
+    let mut out = Record::new("page");
+    out.raw("next", &page.next.to_string());
+    out.some("roles", &page.roles, |role| {
+        let mut out = Record::default();
+        out.raw("id", &role.id.to_string());
+        out.text("name", &role.name);
+        out.told("purpose", &role.purpose);
+        out.state(role.state);
+        out.end()
+    });
+    out.some("functions", &page.functions, |function| {
+        let mut out = Record::default();
+        out.raw("id", &function.id.to_string());
+        out.told("schema", &function.schema);
+        out.text("name", &function.name);
+        out.told("takes", &function.takes);
+        out.told("gives", &function.gives);
+        out.flag("definer", function.definer);
+        out.told("purpose", &function.purpose);
+        out.state(function.state);
+        out.some("rights", &function.rights, write_right);
+        out.end()
+    });
+    out.some("schemas", &page.schemas, |schema| {
+        let mut out = Record::default();
+        out.text("name", &schema.name);
+        out.some("rights", &schema.rights, write_right);
+        out.end()
+    });
+    out.names("extensions", &page.extensions);
+    out.end()
+}
+
+fn write_right(right: &Right) -> String {
+    let mut out = Record::default();
+    out.raw("id", &right.id.to_string());
+    out.text("role", &right.role);
+    out.names("given", &right.given);
+    out.some("partly", &right.partly, |(action, columns)| {
+        let mut out = Record::default();
+        out.text("action", action);
+        out.some("columns", columns, u32::to_string);
+        out.end()
+    });
+    out.names("taken", &right.taken);
+    out.told("purpose", &right.purpose);
     out.end()
 }
 
@@ -665,6 +1262,17 @@ impl Record {
     fn list<T>(&mut self, name: &str, items: impl Iterator<Item = T>, write: impl Fn(T) -> String) {
         let items: Vec<String> = items.map(write).collect();
         self.raw(name, &format!("[{}]", items.join(",")));
+    }
+
+    // Left out when it is empty
+    fn some<T>(&mut self, name: &str, items: &[T], write: impl Fn(&T) -> String) {
+        if !items.is_empty() {
+            self.list(name, items.iter(), write);
+        }
+    }
+
+    fn names<T: AsRef<str>>(&mut self, name: &str, items: &[T]) {
+        self.some(name, items, |one| Value::from(one.as_ref()).to_string());
     }
 
     fn end(mut self) -> String {
@@ -764,6 +1372,102 @@ pub fn renamed_word(
     } else {
         full_name(schema, name)
     })
+}
+
+/// function_name
+///
+/// Args:    function
+/// Returns: its whole name with what it takes: "ops.held(depot uuid)"
+pub fn function_name(function: &Function) -> String {
+    format!(
+        "{}({})",
+        full_name(&function.schema, &function.name),
+        function.takes
+    )
+}
+
+/// function_at
+///
+/// Args:    word: the function a trigger calls, or any a person or an agent named; functions: the page's
+/// Returns: the place of the one it names: by its whole name with what it takes
+///          ("ops.held(depot uuid)"), else as named_at, one that takes nothing first, since those
+///          alone serve triggers
+pub fn function_at(word: &str, functions: &[Function]) -> Option<usize> {
+    let wanted = plain_name(word);
+    let among = |plain: bool| {
+        let (places, names): (Vec<usize>, Vec<(&str, &str)>) = functions
+            .iter()
+            .enumerate()
+            .filter(|(_, one)| !plain || one.takes.is_empty())
+            .map(|(at, one)| (at, (one.schema.as_str(), one.name.as_str())))
+            .unzip();
+
+        named_at(word, &names).map(|at| places[at])
+    };
+
+    functions
+        .iter()
+        .position(|one| plain_name(&function_name(one)) == wanted)
+        .or_else(|| among(true))
+        .or_else(|| among(false))
+}
+
+/// renamed_function
+///
+/// Args:    word: the function a trigger calls; at: the place of the one that changes; before, after: the
+///          page's, each at the same place, as they were and as they become
+/// Returns: the word that names it from now on, no longer than it has to be; none when it was not its
+///          name
+pub fn renamed_function(
+    word: &str,
+    at: usize,
+    before: &[Function],
+    after: &[Function],
+) -> Option<String> {
+    let (was, now) = (before.get(at)?, after.get(at)?);
+
+    if function_at(word, before) != Some(at) {
+        return None;
+    }
+
+    if was.schema == now.schema && was.name == now.name && was.takes == now.takes {
+        return Some(word.to_owned());
+    }
+
+    let whole = !was.schema.is_empty()
+        && plain_name(word).starts_with(&format!("{}.", plain_name(&was.schema)));
+    let names = [
+        now.name.clone(),
+        full_name(&now.schema, &now.name),
+        function_name(now),
+    ];
+
+    Some(
+        names
+            .iter()
+            .skip(usize::from(whole))
+            .find(|name| function_at(name, after) == Some(at))
+            .cloned()
+            .unwrap_or_else(|| function_name(now)),
+    )
+}
+
+/// The role every other is of: a right may be given to it or taken from it on any page.
+pub const EVERYONE: &str = "public";
+
+/// type_names
+///
+/// Args:    types: a page's blocks without columns to join, its views among them
+/// Returns: the schema and the name of each, as named_at takes them, for the word of a column's type; a
+///          view is there with a name no word is, as no column is typed with one
+pub fn type_names<'a>(types: impl IntoIterator<Item = &'a TypeDef>) -> Vec<(&'a str, &'a str)> {
+    types
+        .into_iter()
+        .map(|def| match def.what {
+            TypeWhat::View(_) => ("", "\0"),
+            _ => (def.schema.as_str(), def.name.as_str()),
+        })
+        .collect()
 }
 
 /// The tints a group takes when it is given none, by their colours' numbers, in the order they are taken:

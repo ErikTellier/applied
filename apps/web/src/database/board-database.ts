@@ -3,12 +3,25 @@
 // each one step of the board's own history. The board's engine makes one when this code arrives; what
 // points at the tables, edits them in place or lists them asks it and nothing else.
 import { insideAt } from '@applied/contracts/brick';
-import { drawnPair, type Level } from '@applied/contracts/database';
+import {
+  drawnPair,
+  readPageDef,
+  writePageDef,
+  type Level,
+  type PageDef,
+} from '@applied/contracts/database';
 import { middleOf, tableLayout } from '@applied/contracts/database-layout';
 import type { Container } from 'pixi.js';
-import { readArrangement, readPageDatabase, type PageMark } from '../api/database.js';
+import {
+  readArrangement,
+  readPageDatabase,
+  writePageDefinition,
+  type PageDatabase,
+  type PageMark,
+} from '../api/database.js';
 import { arrowTarget } from '../board/arrows.js';
 import type { BoardEditor, EditChange } from '../board/board-editor.js';
+import type { History } from '../board/history.js';
 import type { LiveLayer } from '../board/live-layer.js';
 import type { Rect } from '../board/rect.js';
 import { landedCopies, type Made } from './copies.js';
@@ -16,6 +29,7 @@ import { DatabaseStore } from './database-store.js';
 import { DatabaseDraft } from './draft.js';
 import { Lanes } from './lanes.js';
 import { linkedColumns, type DatabaseModel } from './model.js';
+import { PageDefinition } from './page-definition.js';
 import { placeOfMark, slipsOf, type Slips } from './slips.js';
 import type { Shown } from './states.js';
 import { DatabaseView } from './view.js';
@@ -26,11 +40,12 @@ const RETRY_MS = 3_000;
 // How long after an edit the marks are asked for again: once it is saved, and the next is not begun
 const MARKS_MS = 350;
 
-/** What the board gives its database: its editor and its live layer, the history's apply (one step), a
+/** What the board gives its database: its editor and its live layer, its history, the history's apply (one step), a
  * reference for what is made, a brick far from the view waited for, and a frame asked for. */
 export interface DatabaseHost {
   editor: BoardEditor;
   live: LiveLayer;
+  history: Pick<History, 'end' | 'recording' | 'last' | 'attach' | 'record'>;
   apply: (changes: EditChange[]) => void;
   ref: () => string;
   reach: (key: string, box: Rect) => Promise<boolean>;
@@ -56,6 +71,7 @@ export interface DatabasePage {
   id: number;
   region: number;
   level?: Level;
+  databaseRev?: number;
 }
 
 /**
@@ -70,6 +86,9 @@ export class BoardDatabase {
   /** How it is drawn, and what is under the pointer (view.ts). */
   readonly view: DatabaseView;
   private readonly listeners = new Set<() => void>();
+  // What each page shown since the start holds that is no block, by the page's id: kept when it is left, for
+  // what is being written to it and for the steps of its history
+  private readonly definitions = new Map<number, PageDefinition>();
   private page = 0;
   private reading: AbortController | undefined;
   // The board's last change the page was read at, the last baked, and whether a read of it is out
@@ -138,12 +157,13 @@ export class BoardDatabase {
    * Args:    page: the page shown, undefined for one that is no board
    * Purpose: another page is read whole; the same one takes its level of detail
    */
-  show({ id, region, level = 'all' }: DatabasePage): void {
+  show({ id, region, level = 'all', databaseRev = 0 }: DatabasePage): void {
     if (id !== this.page) {
       this.page = id;
       this.marks = [];
       this.readAt = 0;
       this.store.open(region, level);
+      this.store.setPage(this.definition.def);
       this.reading?.abort();
       const reading = new AbortController();
       this.reading = reading;
@@ -153,6 +173,44 @@ export class BoardDatabase {
       this.expectEnds();
       this.tell();
     }
+
+    // An agent, an undo of its own or another window wrote what is no block: no brick says it
+    if (!this.reading && databaseRev > this.definition.rev) {
+      this.marksSoon();
+    }
+  }
+
+  // What the page shown holds that is no block
+  private get definition(): PageDefinition {
+    const { page } = this;
+    let definition = this.definitions.get(page);
+
+    if (!definition) {
+      const made = new PageDefinition(
+        {
+          write: (text, rev) => writePageDefinition(page, text, rev),
+          read: async () => {
+            const read = await readPageDatabase(page);
+            return { text: read.page, rev: read.pageRev };
+          },
+        },
+        () => {
+          if (page === this.page) {
+            this.store.setPage(made.def);
+            this.tell();
+            this.marksSoon();
+          }
+        },
+      );
+      definition = made;
+      this.definitions.set(page, definition);
+    }
+
+    return definition;
+  }
+
+  private told({ page, pageRev }: PageDatabase): void {
+    this.definition.told({ text: page, rev: pageRev });
   }
 
   // The relations on the rows as they show at the level just set: the server's own ends, and the tables'
@@ -190,6 +248,7 @@ export class BoardDatabase {
     this.marksTimer = setTimeout(() => {
       void this.host
         .saved()
+        .then(() => this.definitions.get(page)?.settled())
         .then(() => (page === this.page && page !== 0 ? this.readMarks() : undefined))
         // Asked again at the next edit
         .catch(() => undefined);
@@ -220,16 +279,24 @@ export class BoardDatabase {
     this.tell();
   }
 
-  /** What a mark is on, as its line says it: `orders`, `orders.site_id`; '' once it is gone. */
+  /** What a mark is on, as its line says it: `orders`, `orders.site_id`, `orders touch` for what has no place of
+   * its own there, `touch` for what is the page's; '' once it is gone. */
   nameOfMark(mark: PageMark): string {
-    const { tables, relations } = this.model;
+    const { tables, types, views, relations } = this.model;
     const place = placeOfMark(mark, this.model, this.arrowId);
     const relation = place && relations.get(place.key);
     const table = place && tables.get(relation?.from ?? place.key)?.def;
     const column = relation?.def.pairs[0]?.[0] ?? place?.column;
     const name = table?.columns.find(({ id }) => id === column)?.name;
+    const said = mark.name ?? '';
+    const block =
+      table ?? (place && (views.get(place.key) ?? types.get(place.key))?.def) ?? undefined;
 
-    return table ? table.name + (name === undefined ? '' : `.${name}`) : '';
+    return block
+      ? block.name + (name === undefined ? '' : `.${name}`) + (said === '' ? '' : ` ${said}`)
+      : mark.brick === undefined && mark.arrow === undefined
+        ? said
+        : '';
   }
 
   /** The view moved to a mark, what it is on selected. */
@@ -238,8 +305,8 @@ export class BoardDatabase {
     const place = placeOfMark(mark, model, this.arrowId);
     const relation = place && model.relations.get(place.key);
     const boxes = (relation ? [relation.from, relation.to] : [place?.key ?? '']).flatMap((key) => {
-      const table = model.tables.get(key);
-      return table ? [table] : [];
+      const block = model.tables.get(key) ?? model.views.get(key) ?? model.types.get(key);
+      return block ? [block] : [];
     });
 
     if (place && boxes.length > 0) {
@@ -269,8 +336,9 @@ export class BoardDatabase {
 
     if (done && page === this.page) {
       // The database's own box: the page's is the server's, and comes with its next description
-      const { tables, types, groups } = this.model;
-      this.host.go(undefined, around([...tables.values(), ...types.values(), ...groups.values()]));
+      const { tables, types, views, groups } = this.model;
+      const blocks = [tables, types, views, groups].flatMap((some): Box[] => [...some.values()]);
+      this.host.go(undefined, around(blocks));
     }
 
     return done;
@@ -306,6 +374,7 @@ export class BoardDatabase {
       if (page === this.page && !this.reading && read.seq >= this.baked) {
         this.readAt = read.seq;
         this.marks = read.marks;
+        this.told(read);
         this.store.load(read);
         this.tell();
       }
@@ -320,7 +389,8 @@ export class BoardDatabase {
    * Args:    make: changes the draft it is given; false gives the edit up
    * Returns: whether the page changed, or was already so; false when it is refused (a locked block, a
    *          definition too long) or when the page was left meanwhile
-   * Purpose: one edit, one step of the history. Made at once, before edit() returns, when the page is
+   * Purpose: one edit, one step of the history, what it changes of the page itself (draft.setPage) with what it
+   *          changes of the blocks. Made at once, before edit() returns, when the page is
    *          read and holds the bricks it changes, as those in view are; else once they are
    */
   async edit(make: (draft: DatabaseDraft) => boolean | undefined): Promise<boolean> {
@@ -348,7 +418,7 @@ export class BoardDatabase {
         const away = this.away(changes, draft);
 
         if (away.length === 0) {
-          return changes.length === 0 || this.apply(changes);
+          return this.make(changes, draft.page);
         }
 
         // Far from the view, their chunks are not there: each is held as it comes, and the draft made
@@ -411,10 +481,12 @@ export class BoardDatabase {
    */
   async readMarks(): Promise<readonly PageMark[]> {
     const { page } = this;
-    const { marks } = await readPageDatabase(page);
+    const read = await readPageDatabase(page);
+    const { marks } = read;
 
     if (page === this.page) {
       this.marks = marks;
+      this.told(read);
       this.tell();
     }
 
@@ -466,6 +538,7 @@ export class BoardDatabase {
           this.reading = undefined;
           this.marks = read.marks;
           this.readAt = read.seq;
+          this.told(read);
           this.store.load(read);
           this.tell();
         }
@@ -479,6 +552,52 @@ export class BoardDatabase {
     }
   }
 
+  // The changes of an edit and those of the page itself, one step together
+  private make(changes: EditChange[], page: PageDef): boolean {
+    const { definition } = this;
+    const before = definition.def;
+
+    if (page === before) {
+      return changes.length === 0 || this.apply(changes);
+    }
+
+    // Too long, or too many: the server would refuse it
+    if (!readPageDef(writePageDef(page))) {
+      return false;
+    }
+
+    const { history } = this.host;
+
+    // A step under way is one of the blocks alone: closed, for this one to be undone by itself
+    if (history.recording) {
+      history.end();
+    }
+
+    const { last } = history;
+
+    if (changes.length > 0 && !this.apply(changes)) {
+      return false;
+    }
+
+    const step = {
+      undo: () => {
+        definition.merge(page, before);
+      },
+      redo: () => {
+        definition.merge(before, page);
+      },
+    };
+
+    if (history.last === last) {
+      history.record(step);
+    } else {
+      history.attach(step);
+    }
+
+    definition.set(page);
+    return true;
+  }
+
   // The blocks to change that the page does not hold, with their boxes
   private away(changes: readonly EditChange[], { free }: DatabaseDraft): [string, Rect][] {
     const away = new Map<string, Rect>();
@@ -489,11 +608,12 @@ export class BoardDatabase {
       }
 
       const key = String(change.id);
-      const { tables, types, groups } = this.model;
+      const { tables, types, views, groups } = this.model;
       const [x = 0, y = 0, width = 0, height = 0] = free.get(key)?.from ?? [];
       const block =
         tables.get(key) ??
         types.get(key) ??
+        views.get(key) ??
         groups.get(key) ??
         (free.has(key) ? { x, y, width, height } : undefined);
 

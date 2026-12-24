@@ -120,6 +120,11 @@ pub fn search(connection: &Connection, args: &Value) -> ToolResult {
                 for name in ["x", "y", "width", "height"] {
                     record.remove(name);
                 }
+
+                // A role or a function is no brick: its number would be taken for one's
+                if record.contains_key("kind") {
+                    record.remove("id");
+                }
             }
         }
     }

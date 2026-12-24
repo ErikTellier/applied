@@ -53,7 +53,8 @@ const titled = (title: string | undefined): string =>
 // An object's row: under it its frame on the page shown, its page elsewhere
 function rowOf(found: FoundInTree, words: string, under: string): Row {
   const { kind, id, x, y, width, height, column, of } = found;
-  const object = `${kind === 'arrow' ? 'a#' : '#'}${String(id)}`;
+  const onBoard = kind === 'arrow' || kind === 'brick';
+  const object = `${kind === 'arrow' ? 'a#' : onBoard ? '#' : kind}${String(id)}`;
 
   return {
     // A table is found by several of its texts
@@ -62,8 +63,7 @@ function rowOf(found: FoundInTree, words: string, under: string): Row {
     under: besideText(of, under),
     pick: {
       page: found.page,
-      object,
-      box: { x, y, width, height },
+      ...(onBoard ? { object, box: { x, y, width, height } } : {}),
       ...(column === undefined ? {} : { column }),
     },
   };

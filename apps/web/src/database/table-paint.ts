@@ -9,7 +9,7 @@
 // Two details, by the zoom. Near: everything, the letters a little larger than their nominal size when the
 // board is reduced and there is room. From afar: the card over the whole block, its name in it at a size
 // that does not change on the screen, and no row.
-import type { ColumnDef, TableDef, TypeDef } from '@applied/contracts/database';
+import type { BlockDef, ColumnDef, TableDef, TypeDef, ViewDef } from '@applied/contracts/database';
 import {
   ICON,
   NAME_SIZE,
@@ -129,7 +129,7 @@ export const valueGrown = (scale: number): number => grown(MOST_LETTER, scale);
  *          where its schema and its name begin
  */
 export function nameLine(
-  def: TableDef | TypeDef,
+  def: BlockDef,
   layout: TableLayout | TypeLayout,
   scale: number,
 ): { grow: number; schemaAt: number; nameAt: number } {
@@ -177,7 +177,7 @@ export function rowsGrown(def: TableDef, layout: TableLayout, scale: number): nu
 /** A block to paint: what it is, its layout, its colour (0xRRGGBB), the columns a relation joins, and
  * what a column's type is when it is one of the page's. */
 export interface Painted {
-  def: TableDef | TypeDef;
+  def: BlockDef;
   layout: TableLayout | TypeLayout;
   color: number;
   linked: ReadonlySet<number> | undefined;
@@ -284,7 +284,7 @@ class Pen {
     private readonly from: number,
   ) {
     const { kind } = block.def;
-    this.own = kind === 'table' ? undefined : kind;
+    this.own = kind === 'enum' || kind === 'type' ? kind : undefined;
   }
 
   full(from: number, to: number): void {
@@ -448,14 +448,15 @@ class Pen {
     }
   }
 
-  // An enum's values, each after a dot; what a named type is made of, with the check it keeps
-  private typeRows(def: TypeDef, layout: TypeLayout, from: number, to: number): void {
+  // An enum's values, each after a dot; what a named type is made of, with the check it keeps; what a
+  // view reads, its condition, then its own columns
+  private typeRows(def: TypeDef | ViewDef, layout: TypeLayout, from: number, to: number): void {
     const { brush } = this;
     const grow = valueGrown(this.scale);
     const words = typeRows(def);
 
     layout.rows.forEach((row, at) => {
-      const { text = '', note = '' } = words[at] ?? {};
+      const { text = '', note = '', of } = words[at] ?? {};
       const middle = row.y + row.height / 2;
       const icon = { x: 11, y: middle - ICON / 2, width: ICON, height: ICON };
 
@@ -468,8 +469,11 @@ class Pen {
         brush.beginPath();
         brush.arc(icon.x + ICON / 2, middle, 2, 0, Math.PI * 2);
         brush.fill();
+      } else if (of === 'base' || of === 'column') {
+        const type = def.kind === 'type' ? def.type : note;
+        this.icon(kindIcon(type, this.block.ownOf(type)), icon, PALE);
       } else {
-        this.icon(kindIcon(def.type, this.block.ownOf(def.type)), icon, PALE);
+        this.icon(of === 'reads' ? 'table' : 'text', icon, PALE);
       }
 
       const box = { ...row, x: 33, width: row.width - 44 };
