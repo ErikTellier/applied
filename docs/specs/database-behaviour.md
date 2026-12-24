@@ -137,3 +137,74 @@ BE1 first, then BE2 and BE3 side by side where their files allow it.
 - Unit tests of the definitions and marks, on fixtures read by both sides.
 - End to end: a trigger and a right made by hand, a role lit, a view and its lines, undo of each.
 - Looked at in the app, on the example and on the user's five databases.
+
+## As built
+
+### BE1: the definitions, saving, undo, copies, the search, the marks and the MCP
+
+- **Where each thing is.** A table's definition holds `triggers`, `filtered`, `forced`, `policies`, `rights` and `keyOrder`;
+  an index says `constraint`; a relation has a `name`. A view is a third kind of definition of the bricks of shape 11.
+  Functions, roles, schemas and extensions are one text of the page, its column `database` (migration
+  `20270301000000_database_behaviour.sql`), checked by the server. Twins as before, `fixtures/database.json`; all is left
+  out when empty, so what was saved before is the same text.
+- **What the spec had not placed:** a right on a **schema** is in the page's `schemas`, a schema being there only for the
+  rights on it. A **revoke** is an action in a right's `taken`: an action is given, given on some columns, taken, or not
+  said. The right to **execute** is the function's. `public` is a role's name everyone answers to: it needs no role on the
+  page. A rule that is **restrictive** is said, as it changes what the others mean.
+- **Kept to what a database can hold:** `forced` only with `filtered`, a constraint only on a unique index without a
+  condition nor a descending column, a trigger's columns only with "update", a key's order only of two columns or more.
+- **Names.** A trigger names its function by a word: `schema.name`, or `schema.name(what it takes)` where two have the name.
+  Renaming a role, a function, a table or a view rewrites who names it, on both sides. Two are told apart by schema and
+  name, functions by what they take too; a table and a view share one set of names. A name that leads nowhere is a mark.
+- **A column deleted** leaves the key's order, the triggers and the rights; a trigger it alone set off goes with it, as
+  one left without columns would be set off by any.
+- **The page's text and two who write it.** `GET /v1/pages/{id}/database` gives it with `pageRev`; `PATCH /v1/pages/{id}`
+  takes `database` with the `databaseRev` it was changed from and answers 409 when another wrote since. The window then
+  puts its change on what is there, thing by thing and field by field, and sends again (`page-merge.ts`,
+  `page-definition.ts`). Undo goes the same way, so it never takes away what an agent added meanwhile. The notebook's
+  `databaseRev` tells an open page that an agent, or an undo of its own, wrote.
+- **One step.** `draft.setPage()` in `engine.database.edit()` is one step with the blocks changed in the same call; an
+  agent's call is one step of the journal with both.
+- **A view's block:** its name above the card, a row for what it reads, a row for its condition when it has one, then its
+  own columns; at the levels "keys" and "names", its name alone, as an enum. It is drawn plainly, with the table's icon,
+  is placed beside what it reads by an agent's call and by Arrange, and is in groups, copies, the layers and the search.
+  A view copied with its table reads the copy.
+- **Marks:** `notThere` (once for a role or a function that is not there, on the first that names it), `filterOff`,
+  `noRule`, `notFiltered`. The last: a column held by **3 tables or more, of which more than half are filtered**, marks each
+  of the others that has no filter. A column counts when a rule of its table names it in its condition; when no rule of
+  the page does, those the relations leave by. It is listed by itself but not underlined. What is
+  not described, folded, now counts views, triggers, rules, roles and functions too.
+- **Search:** also triggers, rules on rows and names of relations. A role, a function and an extension have no place: a hit says
+  their `kind` and opens their page. A relation is found by the tree's search alone, as before.
+- **The two tools** take what they give: what `read_database` says of a table may be given back to `edit_database`. Eleven
+  more `op`. Their texts: `read_database` 1 028 to 1 220 characters, `edit_database` 11 502 to 16 032, the guidance 4 930 to
+  5 073; all the tools together 78 076 to 82 798, 6 % more.
+- **Proved on** `fixtures/database-behaviour.json`, invented and of a real one's size: 25 tables, 18 views, 45 triggers of which
+  one function serves 7, 41 functions, 27 rules on 15 tables, rights on tables, views, functions, schemas and columns,
+  some taken back. Given in one call, read back field by field, and given again from what was read.
+- **The first script:** 441.8 KB of 442, as before.
+
+### For BE2 and BE3
+
+Both read `engine.database.model`: `tables`, `types`, **`views`** and **`page`** (`PageDef`), a new model at each change
+(`onChange`). They edit by `engine.database.edit((draft) => …)`, or `desk.setTable`, `desk.setView`, `desk.setPage`.
+
+| Module                                                                                              | What it gives                                                                                                                                                                        | Whose                                          |
+| --------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------- |
+| `access.ts`                                                                                         | `touchedBy` (a role: blocks, functions, schemas), `accessOf` (one action), `triggersUsing`, `functionOf`, `readsOf`, `readersOf`, `signsOf`                                          | settled, both read                             |
+| `@applied/contracts/database-layout`                                                                | `TableLayout.triggers`, `.filtered` (the boxes of the bolt and of the shield, null without), `RowLayout.rank` with `keyRank` (a key's number), `typeRows` (a view's rows, `of` each) | settled, both read                             |
+| `behaviour-edits.ts`, `table-edits.ts` (`keyOf`, `moveKey`)                                         | pure edits: triggers, rules, `grant`, views, roles, functions, schemas, extensions, the key's order                                                                                  | BE3                                            |
+| `view.ts`, `table-paint.ts`, `block-picture.ts`, `hover.ts`, `hover-picture.ts`, `purpose-card.ts`  | the two icons, the key's number, a view's rows, its lines, the tooltips                                                                                                              | BE2                                            |
+| `focus.ts`, `states.ts`                                                                             | what is lit: a view already lights what it reads. The light of a role or of a function goes here, from `access.ts`                                                                   | BE2                                            |
+| `icons.ts`                                                                                          | BE2 adds `view`, `bolt`, `shield`, `role`, `function` **first, in a commit of its own**; BE3 only reads them                                                                         | BE2                                            |
+| `ui/database/`, `editing/`, the dock's Table or View                                                | the tool that makes a view (`newView`, `draft.addView`)                                                                                                                              | BE2                                            |
+| `ui/inspector/database/`                                                                            | the panels; `view.tsx` is a plain one, to be done                                                                                                                                    | BE3                                            |
+| `ui/shell/tree-search.tsx`, `palette-match.ts`                                                      | a role found opens its page; opening its line is to be done                                                                                                                          | BE3                                            |
+| `draft.ts`, `board-database.ts`, `model.ts`, `database-store.ts`, `page-definition.ts`, `copies.ts` | the page's model and its saving                                                                                                                                                      | neither needs to, but for the one method below |
+
+- **The light of a role** is asked by the panel and drawn by the board: BE2 adds `BoardDatabase.light(focus | undefined)`
+  beside `showOnly` and says so; BE3 calls it with a role's name or a function's number, which it finds in `model.page`.
+- **Numbers and names:** the panels hold on to a trigger, a rule, a role or a function by its `id`; everything else names them by
+  word. An `id` given here may change once, when an agent took the same at the same moment: look it up again after
+  `onChange`, and drop what is not found.
+- **An edit that cannot be** gives back the same definition (a name taken): the panel shows the old value again.
