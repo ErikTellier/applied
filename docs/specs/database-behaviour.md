@@ -122,6 +122,8 @@ BE1 first, then BE2 and BE3 side by side where their files allow it.
 - The gap with the real database, and any connection to it (next spec).
 - Working out whether a rule or a right is right: the page says what is written, and does not run it.
 - Partitions, sequences, rules (`CREATE RULE`), event triggers, tablespaces, statistics.
+- Owners, who is a member of which role, `search_path`, volatility, default privileges, and what a view joins its tables
+  on. Left out on purpose: the text of a purpose is their place, and an agent sending one as a field is told so.
 
 ## Open questions
 
@@ -149,7 +151,7 @@ BE1 first, then BE2 and BE3 side by side where their files allow it.
   out when empty, so what was saved before is the same text.
 - **What the spec had not placed:** a right on a **schema** is in the page's `schemas`, a schema being there only for the
   rights on it. A **revoke** is an action in a right's `taken`: an action is given, given on some columns, taken, or not
-  said. The right to **execute** is the function's. `public` is a role's name everyone answers to: it needs no role on the
+  said, and may be taken on the whole while given on some columns (see "The gaps" below). The right to **execute** is the function's. `public` is a role's name everyone answers to: it needs no role on the
   page. A rule that is **restrictive** is said, as it changes what the others mean.
 - **Kept to what a database can hold:** `forced` only with `filtered`, a constraint only on a unique index without a
   condition nor a descending column, a trigger's columns only with "update", a key's order only of two columns or more.
@@ -269,3 +271,31 @@ Both read `engine.database.model`: `tables`, `types`, **`views`** and **`page`**
 - **To know:** the undo of a role renamed selects the tables that named it, as any undo of blocks does, so the panel is
   then theirs.
 - **The first script:** 441.8 KB of 442; the panels are still loaded on demand.
+
+### The gaps a trial found
+
+An agent recorded five real databases with the two tools. What was true and refused, or taken and lost, is put right:
+
+- **A view's column may be empty** (`empty`), with the "?" and the switch a table's column has.
+- **A view has triggers, and a trigger may act `instead of`** the change: both could not be said. The view has the bolt, its
+  card, the section Triggers, the marks and the search a table has; "Acts" has a third icon. `after` and `instead` together
+  are refused.
+- **Taken on the whole, given on some columns** is recorded and shown: the action's icon is lit, has the dot, and is struck. The
+  board, a role lit, shows what is given. Given on the whole and taken as well stays refused: one of the two is wrong.
+- **`references` and `trigger`** are rights on a table or a view, `references` on columns too. Their icons (a link, a bolt) are
+  in a line only when one of its table's rights says them. On the board, a role that has none but these keeps their icon.
+- **`all`** is taken, given or revoked, and kept as the actions it stands for; one named on the other side is left out of it.
+  PostgreSQL 17's `maintain` is not kept, and is refused by name.
+- **All that is wrong is told at once,** each part of a change being read to its end. **A field with no use is told** with
+  those its place takes (`agents/database/fields.rs`), in every change and in what it holds: it was dropped without a
+  word. A change that relied on that silence is now refused.
+- **A group that grows** no longer goes below the rest at once. The new block goes under the group's own when that covers
+  nothing; else beside or among them, where the frame grows least and covers nothing. Only without such a place is the group
+  moved whole, as before, and told.
+- **The page's "Holds"** counts its views, between the tables and the types.
+- **Saved pages** are the same text: each new word is written only when it is there. The fixtures made before are unchanged but
+  for a view's `triggers`, empty, in what is read.
+- **The tools' texts** say that `to` is needed to change a relation, that a view takes a `group`, what a view of several
+  tables names, and that a trigger without a purpose raises a mark. `edit_database` 16 032 to 16 446 characters,
+  `read_database` 1 220 as before; all the tools 82 798 to 83 198.
+- **The first script:** 441.9 KB of 442, as before.

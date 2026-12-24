@@ -26,7 +26,7 @@ export interface Held {
 /** The grip that moves a row, left of it: how far it is from the table's side, and its width. */
 export const GRIP = { x: -20, width: 12 } as const;
 
-/** The two signs at the right of a table's name: it has triggers, its rows are filtered. */
+/** The two signs at the right of a table's name: it has triggers, as a view may, and its rows are filtered. */
 export type Sign = 'triggers' | 'filtered';
 
 /** A part of a block: a table's (partAt), one of its signs, the grip of a row, a value of an enum or a line of a named type by
@@ -56,6 +56,11 @@ export interface Ground {
 
 const SIGNS: readonly Sign[] = ['triggers', 'filtered'];
 
+// Whether a point of the line of a name is over a sign: the whole height of the line, and half of what is between
+// two of them
+const onSign = (box: Box | null, x: number): boolean =>
+  box !== null && x >= box.x - 1.5 && x < box.x + box.width + 1.5;
+
 const holds = (box: Box, x: number, y: number): boolean =>
   x >= box.x && x < box.x + box.width && y >= box.y && y < box.y + box.height;
 
@@ -77,19 +82,21 @@ export function partOf(
 
     return at >= 0
       ? { part: 'value', at }
-      : holds(layout.header, x, y)
-        ? { part: holds(layout.name, x, y) ? 'title' : 'header' }
-        : null;
+      : !holds(layout.header, x, y)
+        ? null
+        : {
+            part: onSign(layout.triggers, x)
+              ? 'triggers'
+              : holds(layout.name, x, y)
+                ? 'title'
+                : 'header',
+          };
   }
 
   const part = partAt(layout, x, y, handles);
 
   if (part?.part === 'header' || part?.part === 'title') {
-    const sign = SIGNS.find((one) => {
-      const box = layout[one];
-      // The whole height of the line, and half of what is between the two
-      return box !== null && x >= box.x - 1.5 && x < box.x + box.width + 1.5;
-    });
+    const sign = SIGNS.find((one) => onSign(layout[one], x));
 
     return sign ? { part: sign } : part;
   }

@@ -38,14 +38,15 @@ export const NOTE_SIZE = 11;
 export const ICON = 14;
 export const ONCE = 12;
 
+/** The room between a row's type and its marks, and the width of the "may be empty" one, a letter. */
+export const MARK_GAP = 5;
+export const EMPTY = 6;
+
 // The room at a row's sides, its card's line included; between its icon and its name; between its
-// name and its type; between its type and its marks, the "may be empty" one being a letter; between a
-// name's icon and the name; the line the name is written on, over the card
+// name and its type; between a name's icon and the name; the line the name is written on, over the card
 const PAD = 11;
 const GAP = 8;
 const APART = 16;
-const MARK_GAP = 5;
-const EMPTY = 6;
 const NAME_GAP = 5;
 const NAME_LINE = 18;
 // Between the signs at the right of a name (its triggers', its row rules'); before a key column's rank
@@ -152,8 +153,10 @@ export interface TableLayout extends BlockLayout {
   add: Box;
 }
 
-/** An enum's, a named type's or a view's block, and its rows (typeRows). */
+/** An enum's, a named type's or a view's block, and its rows (typeRows); at the right of a view's name, the sign
+ * that it has triggers, null without any. */
 export interface TypeLayout extends BlockLayout {
+  triggers: Box | null;
   rows: Box[];
 }
 
@@ -219,25 +222,27 @@ export function tableLayout(
         (column.empty ? MARK_GAP + EMPTY : 0) +
         (column.unique ? MARK_GAP + ONCE : 0),
     ),
-    signs === 0 ? 0 : GAP + signs * (ICON + SIGN_GAP) - SIGN_GAP,
+    signs,
   );
-  const { width, height, card, header, name } = block;
-  const signAt = (at: number): Box =>
-    iconIn(
-      name.x + name.width + GAP + at * (ICON + SIGN_GAP),
-      0,
-      shown.length === 0 ? header.height : NAME_LINE,
-    );
+  const { width, height, card } = block;
 
   return {
     ...block,
-    triggers: table.triggers.length > 0 ? signAt(0) : null,
-    filtered: table.filtered ? signAt(signs - 1) : null,
+    triggers: table.triggers.length > 0 ? signAt(block, 0) : null,
+    filtered: table.filtered ? signAt(block, signs - 1) : null,
     rows: shown.map((column, at) => rowLayout(column, rowTop(at), width, rankWidth(table, column))),
     handles: handlesAt(card.y + card.height / 2, width),
     add: { x: (width - ADD) / 2, y: height - ADD / 2, width: ADD, height: ADD },
   };
 }
+
+// The box of a sign at the right of a block's name, by its place among them
+const signAt = ({ name, header, card }: BlockLayout, at: number): Box =>
+  iconIn(
+    name.x + name.width + GAP + at * (ICON + SIGN_GAP),
+    0,
+    card.y === 0 ? header.height : NAME_LINE,
+  );
 
 /**
  * keyRank
@@ -254,12 +259,13 @@ function rankWidth(table: TableDef, { id }: ColumnDef): number {
   return rank === 0 ? 0 : RANK_GAP + textWidth(String(rank), NOTE_SIZE, false);
 }
 
-// A block's card and the line of its name, for its rows' widths, one a row, and the room of its signs
+// A block's card and the line of its name, for its rows' widths, one a row, and how many signs it has
 function blockLayout(
   called: Named & { state: State },
   wanted: readonly number[],
-  signs = 0,
+  count = 0,
 ): BlockLayout {
+  const signs = count === 0 ? 0 : GAP + count * (ICON + SIGN_GAP) - SIGN_GAP;
   const bare = wanted.length === 0;
   const schema =
     called.schema === ''
@@ -352,10 +358,11 @@ function handlesAt(middle: number, width: number): Handles {
 
 /** A row of a block without columns to join: what it says, and at its right, in small, what goes with it;
  * and what it is: a value of an enum, what a named type is made of, or what a view reads, its condition, one
- * of its columns. */
+ * of its columns; whether that one may be empty. */
 export interface TypeRow {
   text: string;
   note: string;
+  empty?: boolean;
   of: 'value' | 'base' | 'reads' | 'condition' | 'column';
 }
 
@@ -384,6 +391,7 @@ export function typeRows(def: TypeDef | ViewDef): TypeRow[] {
         ...def.columns.map((column): TypeRow => ({
           text: column.name,
           note: typeLabel(column),
+          empty: column.empty,
           of: 'column',
         })),
       ];
@@ -399,20 +407,24 @@ export function typeRows(def: TypeDef | ViewDef): TypeRow[] {
  */
 export function typeLayout(def: TypeDef | ViewDef, level: Level): TypeLayout {
   const rows = level === 'all' ? typeRows(def) : [];
+  const triggers = def.kind === 'view' && def.triggers.length > 0;
   const block = blockLayout(
     def,
     rows.map(
-      ({ text, note }) =>
+      ({ text, note, empty = false }) =>
         PAD * 2 +
         ICON +
         GAP +
         textWidth(text, NAME_SIZE, false) +
-        (note === '' ? 0 : APART + textWidth(note, NOTE_SIZE, false)),
+        (note === '' ? 0 : APART + textWidth(note, NOTE_SIZE, false)) +
+        (empty ? MARK_GAP + EMPTY : 0),
     ),
+    Number(triggers),
   );
 
   return {
     ...block,
+    triggers: triggers ? signAt(block, 0) : null,
     rows: rows.map((_, at) => ({ x: 0, y: rowTop(at), width: block.width, height: ROW })),
   };
 }

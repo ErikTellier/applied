@@ -1380,8 +1380,8 @@ fn colours_a_group_and_what_is_made_in_it_its_types_with_it() {
             "edit_database",
             json!({ "page": page, "changes": [
                 { "op": "add_enum", "name": "states", "values": ["new", "worn"] },
-                { "op": "add_type", "name": "metres", "type": "decimal(6,2)" },
-                { "op": "add_type", "name": "loose", "type": "text" },
+                { "op": "add_type", "name": "metres", "base": "decimal(6,2)" },
+                { "op": "add_type", "name": "loose", "base": "text" },
                 table("boats"), red, table("ports"),
                 { "op": "add_group", "name": "The fleet", "tables": ["boats", "sails"], "types": ["states"] },
                 { "op": "add_group", "name": "The coast", "tables": ["ports"] },
@@ -1497,4 +1497,68 @@ fn outlines_a_planned_group_in_dashes() {
 
         assert_eq!(seen, [true, true, false]);
     });
+}
+
+#[test]
+fn grows_a_group_where_it_covers_nothing_before_moving_it() {
+    let board = TempBoard::new();
+
+    serve(&board, async |app| {
+        let page = database_page(&app).await;
+        let table = |name: &str, group: &str, x: i64, y: i64| {
+            json!({ "op": "add_table", "name": name, "group": group, "x": x, "y": y,
+                "columns": [{ "name": "id", "type": "uuid", "key": true }] })
+        };
+        let changes = json!([
+            { "op": "add_group", "name": "Post" },
+            table("parcel", "Post", 0, 0),
+            { "op": "add_group", "name": "Road" },
+            table("van", "Road", 0, 260),
+        ]);
+        ok(
+            &app,
+            "edit_database",
+            json!({ "page": page, "changes": changes }),
+        )
+        .await;
+        let before = read_page(&app, page).await;
+        let changes = json!([
+            { "op": "add_view", "name": "parcel_late", "reads": ["parcel"], "group": "Post" },
+            { "op": "add_view", "name": "parcel_lost", "reads": ["parcel"], "group": "Post" },
+        ]);
+        let answer = ok(
+            &app,
+            "edit_database",
+            json!({ "page": page, "changes": changes }),
+        )
+        .await;
+        assert_eq!(answer.get("note"), None, "{answer}");
+        let after = read_page(&app, page).await;
+
+        // Nothing that was there has moved, and the views are beside the table, over nothing
+        for (was, now) in before["tables"]
+            .as_array()
+            .expect("tables")
+            .iter()
+            .zip(after["tables"].as_array().expect("tables"))
+        {
+            assert_eq!((&was["x"], &was["y"]), (&now["x"], &now["y"]));
+        }
+
+        let views = after["views"].as_array().expect("views");
+        assert!(
+            views.iter().all(|view| view["y"].as_f64() < Some(200.0)),
+            "{views:?}"
+        );
+        let mut all = after.clone();
+        all["tables"]
+            .as_array_mut()
+            .expect("tables")
+            .extend(views.clone());
+        assert_apart(&all);
+    });
+}
+
+async fn read_page(app: &Arc<App>, page: i64) -> Value {
+    ok(app, "read_database", json!({ "page": page })).await
 }

@@ -9,6 +9,7 @@ import type {
   IndexDef,
   NamedTypeDef,
   RightDef,
+  TriggerDef,
   RuleDef,
   TableDef,
 } from '@applied/contracts/database';
@@ -385,16 +386,20 @@ export function moveKey(table: TableDef, column: number, to: number): TableDef {
 function withoutColumn(table: TableDef, column: number): TableDef {
   return settledKey({
     ...table,
-    triggers: table.triggers
-      .filter(({ columns }) => !(columns.length === 1 && columns[0] === column))
-      .map((one) =>
-        one.columns.includes(column)
-          ? { ...one, columns: one.columns.filter((id) => id !== column) }
-          : one,
-      ),
+    triggers: triggersWithout(table.triggers, column),
     rights: rightsWithout(table.rights, column),
   });
 }
+
+/** The triggers without a column, one set off by it alone left out. */
+export const triggersWithout = (triggers: readonly TriggerDef[], column: number): TriggerDef[] =>
+  triggers
+    .filter(({ columns }) => !(columns.length === 1 && columns[0] === column))
+    .map((one) =>
+      one.columns.includes(column)
+        ? { ...one, columns: one.columns.filter((id) => id !== column) }
+        : one,
+    );
 
 /** The rights without a column, one that was on it alone left out. */
 export const rightsWithout = (rights: readonly RightDef[], column: number): RightDef[] =>

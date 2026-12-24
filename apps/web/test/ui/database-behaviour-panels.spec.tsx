@@ -176,6 +176,29 @@ describe('the panel of a table', () => {
     expect(rights()).toHaveLength(1);
   });
 
+  it('shows what is seldom said where it is, and a revoke beside what is given on some columns', async () => {
+    const page = await shown(
+      withPage((draft) => {
+        const seldom = grant(loans(), 'desk', 'references', 'given');
+        const more = grant(seldom, 'report', 'update', { columns: [2] });
+        return draft.addTable(grant(more, 'report', 'update', 'taken'), { x: 0, y: 0 });
+      }),
+    );
+    const rights = () => page.table('loan')?.def.rights;
+    const says = (name: string) => screen.getByRole('button', { name }).title;
+    expect(says('desk: Point at it')).toBe('Point at it');
+    expect(screen.queryByRole('button', { name: 'report: Point at it' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'desk: Add triggers' })).toBeNull();
+    expect(says('report: Change')).toBe('Change, some columns, taken back on the whole');
+
+    // Each goes without the other
+    press('button', 'report: Change');
+    expect(rights()?.[1]).toMatchObject({ partly: [], taken: ['update'] });
+    expect(says('report: Change')).toBe('Change, taken back');
+    press('button', 'desk: Point at it');
+    expect(rights()).toHaveLength(1);
+  });
+
   it('filters its rows by role, by rules', async () => {
     const page = await shown(loanPage);
     const table = () => page.table('loan')?.def;
@@ -252,7 +275,10 @@ describe('the panel of a view', () => {
     write('New column', 'days');
     press('button', 'column days');
     write('Description of column days', 'Since it was due');
-    expect(view()?.columns).toMatchObject([{ name: 'days', purpose: 'Since it was due' }]);
+    press('switch', 'May be empty');
+    expect(view()?.columns).toMatchObject([
+      { name: 'days', purpose: 'Since it was due', empty: true },
+    ]);
     press('button', 'Columns: Its own');
     await steps(page, 1, () => {
       press('menuitemradio', 'All those of loan');
@@ -262,6 +288,41 @@ describe('the panel of a view', () => {
     press('button', 'Add a role');
     press('menuitemradio', /^public/u);
     expect(view()?.rights).toMatchObject([{ role: 'public', given: ['select'] }]);
+  });
+});
+
+describe('the triggers of a view', () => {
+  it('act instead of the change, and lead to their function and back', async () => {
+    const page = await shown(
+      withPage((draft) => draft.addView(newView('loan_open', [], ['loan']), { x: 0, y: 0 })),
+    );
+    const trigger = () => [...page.tables.model.views.values()][0]?.def.triggers[0];
+    await steps(page, 1, () => {
+      press('button', 'Add a trigger');
+      write('New trigger', 'write');
+    });
+    expect(trigger()).toMatchObject({ name: 'write', instead: true, after: false });
+    expect(
+      screen.getByRole('button', { name: 'Instead of the change' }).getAttribute('aria-pressed'),
+    ).toBe('true');
+    expect(screen.queryByRole('switch', { name: 'When the table is emptied' })).toBeNull();
+    press('button', 'After the change');
+    expect(trigger()).toMatchObject({ instead: false, after: true });
+
+    await steps(page, 1, () => {
+      press('button', 'Function: None yet');
+      press('menuitemradio', 'New function');
+      write('New function', 'lend');
+    });
+    expect(trigger()?.function).toBe('lend');
+    press('button', 'Go to the function lend');
+    expect(screen.getByRole('button', { name: 'Go to write of loan_open' })).toBeTruthy();
+    act(() => {
+      page.selection.selectOnly([[...page.tables.model.views.keys()][0] ?? '']);
+    });
+    press('button', 'trigger write');
+    press('button', 'Delete trigger write');
+    expect(trigger()).toBeUndefined();
   });
 });
 

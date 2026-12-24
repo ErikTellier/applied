@@ -24,6 +24,7 @@ import {
   type PageDef,
   type RelationDef,
   type RightDef,
+  type TriggerDef,
   type TableDef,
   type ViewDef,
 } from '@applied/contracts/database';
@@ -279,16 +280,32 @@ export class DatabaseDraft {
       if (now && (was.name !== now.name || was.schema !== now.schema || was.takes !== now.takes)) {
         const after = functions.map((one) => (one === was ? now : one));
 
-        for (const [key, { now: block }] of this.tables) {
-          const triggers = block.def.triggers.map((trigger) => {
+        const called = <D extends { triggers: TriggerDef[] }>(def: D): D => {
+          const triggers = def.triggers.map((trigger) => {
             const word = renamedFunction(trigger.function, at, functions, after);
             return word === null || word === trigger.function
               ? trigger
               : { ...trigger, function: word };
           });
 
-          if (triggers.some((trigger, i) => trigger !== block.def.triggers[i])) {
-            this.set(this.tables, key, { def: { ...block.def, triggers } });
+          return triggers.some((trigger, i) => trigger !== def.triggers[i])
+            ? { ...def, triggers }
+            : def;
+        };
+
+        for (const [key, { now: block }] of this.tables) {
+          const def = called(block.def);
+
+          if (def !== block.def) {
+            this.set(this.tables, key, { def });
+          }
+        }
+
+        for (const [key, { now: block }] of this.views) {
+          const def = called(block.def);
+
+          if (def !== block.def) {
+            this.set(this.views, key, { def });
           }
         }
       }

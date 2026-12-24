@@ -1,6 +1,6 @@
 // The panel of a view (docs/specs/database-behaviour.md, item 7): what it is for, what it reads and under which
-// condition, its columns when they are not simply those of what it reads, whose rights it reads with, and who
-// may touch it. What it is made of is nowhere.
+// condition, its columns when they are not simply those of what it reads, whose rights it reads with, its triggers,
+// and who may touch it. What it is made of is nowhere.
 import { useState, type ReactElement } from 'react';
 import { fullName, namedAt, type TypeDef, type ViewDef } from '@applied/contracts/database';
 import { typeLabel } from '@applied/contracts/database-layout';
@@ -26,6 +26,7 @@ import {
 import { AccessSection } from './access.js';
 import { TypeRow } from './column.js';
 import { sameLine, useOpenLine, type Line } from './open-line.js';
+import { Triggers } from './triggers.js';
 import { DescriptionSection, Glyph, Item, Lines, StateRow, StateSign, TextRow } from './parts.js';
 
 /** The panel of a view selected; named: the page's enums and named types. */
@@ -79,6 +80,7 @@ export function ViewPanel({
           }}
         />
       </Section>
+      <Triggers desk={desk} table={key} def={def} model={model} open={open} toggle={toggle} />
       <AccessSection
         desk={desk}
         of={{ block: key }}
@@ -261,7 +263,7 @@ function Columns({
           isOpen={({ id }) => sameLine(open, { kind: 'column', id })}
         >
           {(column) => {
-            const { id, name, purpose, type, size, state } = column;
+            const { id, name, purpose, type, size, empty, state } = column;
             const line: Line = { kind: 'column', id };
             const kind = ownKind(type, named);
             const change = (fields: Parameters<typeof changeViewColumn>[2]): void => {
@@ -280,7 +282,11 @@ function Columns({
                     <StateSign state={state} />
                   </>
                 }
-                said={<span className="db-insp-said">{typeLabel(column)}</span>}
+                said={
+                  <span className="db-insp-said" title={empty ? 'May be empty' : undefined}>
+                    {typeLabel(column) + (empty ? '?' : '')}
+                  </span>
+                }
                 opened={sameLine(open, line)}
                 toggle={() => {
                   toggle(line);
@@ -310,6 +316,13 @@ function Columns({
                   }}
                 />
                 <TypeRow type={type} size={size} named={named} set={change} />
+                <Switch
+                  label="May be empty"
+                  value={empty}
+                  set={(may) => {
+                    change({ empty: may });
+                  }}
+                />
                 <StateRow
                   value={state}
                   set={(next) => {

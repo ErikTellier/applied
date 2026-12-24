@@ -674,6 +674,7 @@
               "id": 4,
               "name": "parcels_stamp",
               "after": false,
+              "instead": false,
               "events": ["insert", "update"],
               "statement": false,
               "columns": [],
@@ -686,6 +687,7 @@
               "id": 9,
               "name": "parcels_weighed",
               "after": true,
+              "instead": false,
               "events": ["update"],
               "statement": false,
               "columns": [3, 1],
@@ -698,6 +700,7 @@
               "id": 10,
               "name": "parcels_kept",
               "after": false,
+              "instead": false,
               "events": ["delete", "truncate"],
               "statement": true,
               "columns": [],
@@ -797,6 +800,7 @@
               "id": 2,
               "name": "signed_once",
               "after": false,
+              "instead": false,
               "events": ["insert"],
               "statement": false,
               "columns": [],
@@ -826,6 +830,7 @@
           "condition": "",
           "caller": false,
           "columns": [],
+          "triggers": [],
           "rights": []
         },
         "valid": true
@@ -886,6 +891,7 @@
               "state": "inPlace"
             }
           ],
+          "triggers": [],
           "rights": [
             {
               "id": 4,
@@ -928,6 +934,152 @@
         "valid": true
       },
       {
+        "text": "{\"kind\":\"view\",\"name\":\"parcels_seen\",\"next\":9,\"reads\":[\"parcels\"],\"columns\":[{\"id\":1,\"name\":\"code\",\"type\":\"text\"},{\"id\":2,\"name\":\"lost_at\",\"type\":\"date\",\"empty\":true},{\"id\":3,\"name\":\"note\",\"empty\":true,\"purpose\":\"Of the driver\",\"state\":\"remove\"}],\"triggers\":[{\"id\":4,\"name\":\"parcels_seen_write\",\"instead\":true,\"events\":[\"insert\",\"update\"],\"function\":\"ops.stamp\",\"purpose\":\"A parcel is written through it\"},{\"id\":5,\"name\":\"parcels_seen_told\",\"after\":true,\"events\":[\"update\"],\"statement\":true,\"columns\":[2]}],\"rights\":[{\"id\":6,\"role\":\"clerk\",\"given\":[\"select\",\"trigger\"],\"partly\":[{\"action\":\"update\",\"columns\":[2,3]},{\"action\":\"references\",\"columns\":[1]}],\"taken\":[\"update\",\"delete\",\"references\"]},{\"id\":7,\"role\":\"driver\",\"taken\":[\"truncate\",\"references\",\"trigger\"]}]}",
+        "read": {
+          "kind": "view",
+          "schema": "",
+          "name": "parcels_seen",
+          "purpose": "",
+          "state": "inPlace",
+          "next": 9,
+          "reads": ["parcels"],
+          "condition": "",
+          "caller": false,
+          "columns": [
+            {
+              "id": 1,
+              "name": "code",
+              "type": "text",
+              "size": "",
+              "key": false,
+              "empty": false,
+              "unique": false,
+              "increment": false,
+              "default": "",
+              "check": "",
+              "purpose": "",
+              "state": "inPlace"
+            },
+            {
+              "id": 2,
+              "name": "lost_at",
+              "type": "date",
+              "size": "",
+              "key": false,
+              "empty": true,
+              "unique": false,
+              "increment": false,
+              "default": "",
+              "check": "",
+              "purpose": "",
+              "state": "inPlace"
+            },
+            {
+              "id": 3,
+              "name": "note",
+              "type": "",
+              "size": "",
+              "key": false,
+              "empty": true,
+              "unique": false,
+              "increment": false,
+              "default": "",
+              "check": "",
+              "purpose": "Of the driver",
+              "state": "remove"
+            }
+          ],
+          "triggers": [
+            {
+              "id": 4,
+              "name": "parcels_seen_write",
+              "after": false,
+              "instead": true,
+              "events": ["insert", "update"],
+              "statement": false,
+              "columns": [],
+              "condition": "",
+              "function": "ops.stamp",
+              "purpose": "A parcel is written through it",
+              "state": "inPlace"
+            },
+            {
+              "id": 5,
+              "name": "parcels_seen_told",
+              "after": true,
+              "instead": false,
+              "events": ["update"],
+              "statement": true,
+              "columns": [2],
+              "condition": "",
+              "function": "",
+              "purpose": "",
+              "state": "inPlace"
+            }
+          ],
+          "rights": [
+            {
+              "id": 6,
+              "role": "clerk",
+              "given": ["select", "trigger"],
+              "partly": [
+                {
+                  "action": "update",
+                  "columns": [2, 3]
+                },
+                {
+                  "action": "references",
+                  "columns": [1]
+                }
+              ],
+              "taken": ["update", "delete", "references"],
+              "purpose": ""
+            },
+            {
+              "id": 7,
+              "role": "driver",
+              "given": [],
+              "partly": [],
+              "taken": ["truncate", "references", "trigger"],
+              "purpose": ""
+            }
+          ]
+        },
+        "valid": true
+      },
+      {
+        "text": "{\"kind\":\"view\",\"name\":\"seen\",\"state\":\"planned\",\"next\":9,\"reads\":[\"parcels\"],\"triggers\":[{\"id\":4,\"name\":\"seen_write\",\"instead\":true,\"events\":[\"delete\"]}]}",
+        "read": {
+          "kind": "view",
+          "schema": "",
+          "name": "seen",
+          "purpose": "",
+          "state": "planned",
+          "next": 9,
+          "reads": ["parcels"],
+          "condition": "",
+          "caller": false,
+          "columns": [],
+          "triggers": [
+            {
+              "id": 4,
+              "name": "seen_write",
+              "after": false,
+              "instead": true,
+              "events": ["delete"],
+              "statement": false,
+              "columns": [],
+              "condition": "",
+              "function": "",
+              "purpose": "",
+              "state": "inPlace"
+            }
+          ],
+          "rights": []
+        },
+        "valid": true
+      },
+      {
         "text": "",
         "read": null,
         "valid": false
@@ -960,6 +1112,7 @@
           "condition": "",
           "caller": false,
           "columns": [],
+          "triggers": [],
           "rights": []
         },
         "valid": false
@@ -1007,12 +1160,56 @@
               "state": "inPlace"
             }
           ],
+          "triggers": [],
           "rights": []
         },
         "valid": false
       },
       {
         "text": "{\"kind\":\"view\",\"name\":\"a\",\"next\":3,\"columns\":[{\"id\":2,\"name\":\"b\"}],\"rights\":[{\"id\":2,\"role\":\"r\",\"given\":[\"select\"]}]}",
+        "read": null,
+        "valid": false
+      },
+      {
+        "text": "{\"kind\":\"view\",\"name\":\"a\",\"next\":3,\"columns\":[{\"id\":2,\"name\":\"b\",\"empty\":false}]}",
+        "read": {
+          "kind": "view",
+          "schema": "",
+          "name": "a",
+          "purpose": "",
+          "state": "inPlace",
+          "next": 3,
+          "reads": [],
+          "condition": "",
+          "caller": false,
+          "columns": [
+            {
+              "id": 2,
+              "name": "b",
+              "type": "",
+              "size": "",
+              "key": false,
+              "empty": false,
+              "unique": false,
+              "increment": false,
+              "default": "",
+              "check": "",
+              "purpose": "",
+              "state": "inPlace"
+            }
+          ],
+          "triggers": [],
+          "rights": []
+        },
+        "valid": false
+      },
+      {
+        "text": "{\"kind\":\"view\",\"name\":\"a\",\"next\":3,\"columns\":[{\"id\":2,\"name\":\"b\"}],\"triggers\":[{\"id\":2,\"name\":\"t\",\"events\":[\"insert\"]}]}",
+        "read": null,
+        "valid": false
+      },
+      {
+        "text": "{\"kind\":\"view\",\"name\":\"a\",\"next\":3,\"triggers\":[{\"id\":2,\"name\":\"t\",\"events\":[\"update\"],\"columns\":[1]}]}",
         "read": null,
         "valid": false
       },
@@ -1149,6 +1346,81 @@
         "valid": false
       },
       {
+        "text": "{\"kind\":\"table\",\"name\":\"a\",\"next\":9,\"columns\":[{\"id\":2,\"name\":\"b\",\"key\":true},{\"id\":3,\"name\":\"c\"}],\"triggers\":[{\"id\":4,\"name\":\"t\",\"after\":true,\"instead\":true,\"events\":[\"insert\"]}]}",
+        "read": null,
+        "valid": false
+      },
+      {
+        "text": "{\"kind\":\"table\",\"name\":\"a\",\"next\":9,\"columns\":[{\"id\":2,\"name\":\"b\",\"key\":true},{\"id\":3,\"name\":\"c\"}],\"triggers\":[{\"id\":4,\"name\":\"t\",\"instead\":false,\"events\":[\"insert\"]}]}",
+        "read": {
+          "kind": "table",
+          "schema": "",
+          "name": "a",
+          "purpose": "",
+          "state": "inPlace",
+          "level": null,
+          "next": 9,
+          "columns": [
+            {
+              "id": 2,
+              "name": "b",
+              "type": "",
+              "size": "",
+              "key": true,
+              "empty": false,
+              "unique": false,
+              "increment": false,
+              "default": "",
+              "check": "",
+              "purpose": "",
+              "state": "inPlace"
+            },
+            {
+              "id": 3,
+              "name": "c",
+              "type": "",
+              "size": "",
+              "key": false,
+              "empty": false,
+              "unique": false,
+              "increment": false,
+              "default": "",
+              "check": "",
+              "purpose": "",
+              "state": "inPlace"
+            }
+          ],
+          "indexes": [],
+          "rules": [],
+          "keyOrder": [],
+          "triggers": [
+            {
+              "id": 4,
+              "name": "t",
+              "after": false,
+              "instead": false,
+              "events": ["insert"],
+              "statement": false,
+              "columns": [],
+              "condition": "",
+              "function": "",
+              "purpose": "",
+              "state": "inPlace"
+            }
+          ],
+          "filtered": false,
+          "forced": false,
+          "policies": [],
+          "rights": []
+        },
+        "valid": false
+      },
+      {
+        "text": "{\"kind\":\"table\",\"name\":\"a\",\"next\":9,\"columns\":[{\"id\":2,\"name\":\"b\",\"key\":true},{\"id\":3,\"name\":\"c\"}],\"triggers\":[{\"id\":4,\"name\":\"t\",\"events\":[\"references\"]}]}",
+        "read": null,
+        "valid": false
+      },
+      {
         "text": "{\"kind\":\"table\",\"name\":\"a\",\"next\":9,\"columns\":[{\"id\":2,\"name\":\"b\",\"key\":true},{\"id\":3,\"name\":\"c\"}],\"triggers\":[{\"id\":4,\"name\":\"t\",\"events\":[\"update\",\"insert\"]}]}",
         "read": null,
         "valid": false
@@ -1226,6 +1498,7 @@
               "id": 4,
               "name": "t",
               "after": false,
+              "instead": false,
               "events": ["update"],
               "statement": false,
               "columns": [],
@@ -1377,6 +1650,81 @@
       },
       {
         "text": "{\"kind\":\"table\",\"name\":\"a\",\"next\":9,\"columns\":[{\"id\":2,\"name\":\"b\",\"key\":true},{\"id\":3,\"name\":\"c\"}],\"rights\":[{\"id\":4,\"role\":\"r\",\"partly\":[{\"action\":\"select\",\"columns\":[4]}]}]}",
+        "read": null,
+        "valid": false
+      },
+      {
+        "text": "{\"kind\":\"table\",\"name\":\"a\",\"next\":9,\"columns\":[{\"id\":2,\"name\":\"b\",\"key\":true},{\"id\":3,\"name\":\"c\"}],\"rights\":[{\"id\":4,\"role\":\"r\",\"partly\":[{\"action\":\"select\",\"columns\":[2]}],\"taken\":[\"select\"]}]}",
+        "read": {
+          "kind": "table",
+          "schema": "",
+          "name": "a",
+          "purpose": "",
+          "state": "inPlace",
+          "level": null,
+          "next": 9,
+          "columns": [
+            {
+              "id": 2,
+              "name": "b",
+              "type": "",
+              "size": "",
+              "key": true,
+              "empty": false,
+              "unique": false,
+              "increment": false,
+              "default": "",
+              "check": "",
+              "purpose": "",
+              "state": "inPlace"
+            },
+            {
+              "id": 3,
+              "name": "c",
+              "type": "",
+              "size": "",
+              "key": false,
+              "empty": false,
+              "unique": false,
+              "increment": false,
+              "default": "",
+              "check": "",
+              "purpose": "",
+              "state": "inPlace"
+            }
+          ],
+          "indexes": [],
+          "rules": [],
+          "keyOrder": [],
+          "triggers": [],
+          "filtered": false,
+          "forced": false,
+          "policies": [],
+          "rights": [
+            {
+              "id": 4,
+              "role": "r",
+              "given": [],
+              "partly": [
+                {
+                  "action": "select",
+                  "columns": [2]
+                }
+              ],
+              "taken": ["select"],
+              "purpose": ""
+            }
+          ]
+        },
+        "valid": true
+      },
+      {
+        "text": "{\"kind\":\"table\",\"name\":\"a\",\"next\":9,\"columns\":[{\"id\":2,\"name\":\"b\",\"key\":true},{\"id\":3,\"name\":\"c\"}],\"rights\":[{\"id\":4,\"role\":\"r\",\"partly\":[{\"action\":\"trigger\",\"columns\":[2]}]}]}",
+        "read": null,
+        "valid": false
+      },
+      {
+        "text": "{\"kind\":\"table\",\"name\":\"a\",\"next\":9,\"columns\":[{\"id\":2,\"name\":\"b\",\"key\":true},{\"id\":3,\"name\":\"c\"}],\"rights\":[{\"id\":4,\"role\":\"r\",\"given\":[\"trigger\",\"references\"]}]}",
         "read": null,
         "valid": false
       },
@@ -6378,6 +6726,7 @@
             "height": 18
           },
           "state": null,
+          "triggers": null,
           "rows": [
             {
               "x": 0,
@@ -6426,6 +6775,7 @@
             "height": 30
           },
           "state": null,
+          "triggers": null,
           "rows": []
         }
       },
@@ -6461,6 +6811,7 @@
             "height": 30
           },
           "state": null,
+          "triggers": null,
           "rows": []
         }
       },
@@ -6496,6 +6847,7 @@
             "height": 30
           },
           "state": null,
+          "triggers": null,
           "rows": []
         }
       },
@@ -6531,6 +6883,7 @@
             "height": 30
           },
           "state": null,
+          "triggers": null,
           "rows": []
         }
       },
@@ -6566,6 +6919,7 @@
             "height": 30
           },
           "state": null,
+          "triggers": null,
           "rows": []
         }
       },
@@ -6611,6 +6965,7 @@
             "width": 43,
             "height": 18
           },
+          "triggers": null,
           "rows": [
             {
               "x": 0,
@@ -6663,6 +7018,7 @@
             "width": 43,
             "height": 30
           },
+          "triggers": null,
           "rows": []
         }
       },
@@ -6708,6 +7064,7 @@
             "width": 43,
             "height": 30
           },
+          "triggers": null,
           "rows": []
         }
       },
@@ -6753,6 +7110,7 @@
             "width": 43,
             "height": 18
           },
+          "triggers": null,
           "rows": [
             {
               "x": 0,
@@ -6805,6 +7163,7 @@
             "width": 43,
             "height": 30
           },
+          "triggers": null,
           "rows": []
         }
       },
@@ -6850,6 +7209,7 @@
             "width": 43,
             "height": 30
           },
+          "triggers": null,
           "rows": []
         }
       },
@@ -6885,6 +7245,7 @@
             "height": 18
           },
           "state": null,
+          "triggers": null,
           "rows": [
             {
               "x": 0,
@@ -6927,6 +7288,7 @@
             "height": 30
           },
           "state": null,
+          "triggers": null,
           "rows": []
         }
       },
@@ -6962,6 +7324,7 @@
             "height": 30
           },
           "state": null,
+          "triggers": null,
           "rows": []
         }
       },
@@ -6997,6 +7360,7 @@
             "height": 18
           },
           "state": null,
+          "triggers": null,
           "rows": [
             {
               "x": 0,
@@ -7039,6 +7403,7 @@
             "height": 30
           },
           "state": null,
+          "triggers": null,
           "rows": []
         }
       },
@@ -7074,6 +7439,7 @@
             "height": 30
           },
           "state": null,
+          "triggers": null,
           "rows": []
         }
       },
@@ -7119,6 +7485,7 @@
             "width": 43,
             "height": 18
           },
+          "triggers": null,
           "rows": [
             {
               "x": 0,
@@ -7195,6 +7562,7 @@
             "width": 43,
             "height": 30
           },
+          "triggers": null,
           "rows": []
         }
       },
@@ -7239,6 +7607,300 @@
             "y": 0,
             "width": 43,
             "height": 30
+          },
+          "triggers": null,
+          "rows": []
+        }
+      },
+      {
+        "definition": "{\"kind\":\"view\",\"name\":\"parcels_seen\",\"next\":9,\"reads\":[\"parcels\"],\"columns\":[{\"id\":1,\"name\":\"code\",\"type\":\"text\"},{\"id\":2,\"name\":\"lost_at\",\"type\":\"date\",\"empty\":true},{\"id\":3,\"name\":\"note\",\"empty\":true,\"purpose\":\"Of the driver\",\"state\":\"remove\"}],\"triggers\":[{\"id\":4,\"name\":\"parcels_seen_write\",\"instead\":true,\"events\":[\"insert\",\"update\"],\"function\":\"ops.stamp\",\"purpose\":\"A parcel is written through it\"},{\"id\":5,\"name\":\"parcels_seen_told\",\"after\":true,\"events\":[\"update\"],\"statement\":true,\"columns\":[2]}],\"rights\":[{\"id\":6,\"role\":\"clerk\",\"given\":[\"select\",\"trigger\"],\"partly\":[{\"action\":\"update\",\"columns\":[2,3]},{\"action\":\"references\",\"columns\":[1]}],\"taken\":[\"update\",\"delete\",\"references\"]},{\"id\":7,\"role\":\"driver\",\"taken\":[\"truncate\",\"references\",\"trigger\"]}]}",
+        "level": "all",
+        "layout": {
+          "width": 232,
+          "height": 136,
+          "card": {
+            "x": 0,
+            "y": 22,
+            "width": 232,
+            "height": 114
+          },
+          "header": {
+            "x": 0,
+            "y": 0,
+            "width": 232,
+            "height": 22
+          },
+          "icon": {
+            "x": 0,
+            "y": 2,
+            "width": 14,
+            "height": 14
+          },
+          "schema": null,
+          "name": {
+            "x": 19,
+            "y": 0,
+            "width": 191,
+            "height": 18
+          },
+          "state": null,
+          "triggers": {
+            "x": 218,
+            "y": 2,
+            "width": 14,
+            "height": 14
+          },
+          "rows": [
+            {
+              "x": 0,
+              "y": 27,
+              "width": 232,
+              "height": 26
+            },
+            {
+              "x": 0,
+              "y": 53,
+              "width": 232,
+              "height": 26
+            },
+            {
+              "x": 0,
+              "y": 79,
+              "width": 232,
+              "height": 26
+            },
+            {
+              "x": 0,
+              "y": 105,
+              "width": 232,
+              "height": 26
+            }
+          ]
+        }
+      },
+      {
+        "definition": "{\"kind\":\"view\",\"name\":\"parcels_seen\",\"next\":9,\"reads\":[\"parcels\"],\"columns\":[{\"id\":1,\"name\":\"code\",\"type\":\"text\"},{\"id\":2,\"name\":\"lost_at\",\"type\":\"date\",\"empty\":true},{\"id\":3,\"name\":\"note\",\"empty\":true,\"purpose\":\"Of the driver\",\"state\":\"remove\"}],\"triggers\":[{\"id\":4,\"name\":\"parcels_seen_write\",\"instead\":true,\"events\":[\"insert\",\"update\"],\"function\":\"ops.stamp\",\"purpose\":\"A parcel is written through it\"},{\"id\":5,\"name\":\"parcels_seen_told\",\"after\":true,\"events\":[\"update\"],\"statement\":true,\"columns\":[2]}],\"rights\":[{\"id\":6,\"role\":\"clerk\",\"given\":[\"select\",\"trigger\"],\"partly\":[{\"action\":\"update\",\"columns\":[2,3]},{\"action\":\"references\",\"columns\":[1]}],\"taken\":[\"update\",\"delete\",\"references\"]},{\"id\":7,\"role\":\"driver\",\"taken\":[\"truncate\",\"references\",\"trigger\"]}]}",
+        "level": "keys",
+        "layout": {
+          "width": 140,
+          "height": 30,
+          "card": {
+            "x": 0,
+            "y": 0,
+            "width": 140,
+            "height": 30
+          },
+          "header": {
+            "x": 0,
+            "y": 0,
+            "width": 140,
+            "height": 30
+          },
+          "icon": {
+            "x": 11,
+            "y": 8,
+            "width": 14,
+            "height": 14
+          },
+          "schema": null,
+          "name": {
+            "x": 30,
+            "y": 0,
+            "width": 77,
+            "height": 30
+          },
+          "state": null,
+          "triggers": {
+            "x": 115,
+            "y": 8,
+            "width": 14,
+            "height": 14
+          },
+          "rows": []
+        }
+      },
+      {
+        "definition": "{\"kind\":\"view\",\"name\":\"parcels_seen\",\"next\":9,\"reads\":[\"parcels\"],\"columns\":[{\"id\":1,\"name\":\"code\",\"type\":\"text\"},{\"id\":2,\"name\":\"lost_at\",\"type\":\"date\",\"empty\":true},{\"id\":3,\"name\":\"note\",\"empty\":true,\"purpose\":\"Of the driver\",\"state\":\"remove\"}],\"triggers\":[{\"id\":4,\"name\":\"parcels_seen_write\",\"instead\":true,\"events\":[\"insert\",\"update\"],\"function\":\"ops.stamp\",\"purpose\":\"A parcel is written through it\"},{\"id\":5,\"name\":\"parcels_seen_told\",\"after\":true,\"events\":[\"update\"],\"statement\":true,\"columns\":[2]}],\"rights\":[{\"id\":6,\"role\":\"clerk\",\"given\":[\"select\",\"trigger\"],\"partly\":[{\"action\":\"update\",\"columns\":[2,3]},{\"action\":\"references\",\"columns\":[1]}],\"taken\":[\"update\",\"delete\",\"references\"]},{\"id\":7,\"role\":\"driver\",\"taken\":[\"truncate\",\"references\",\"trigger\"]}]}",
+        "level": "names",
+        "layout": {
+          "width": 140,
+          "height": 30,
+          "card": {
+            "x": 0,
+            "y": 0,
+            "width": 140,
+            "height": 30
+          },
+          "header": {
+            "x": 0,
+            "y": 0,
+            "width": 140,
+            "height": 30
+          },
+          "icon": {
+            "x": 11,
+            "y": 8,
+            "width": 14,
+            "height": 14
+          },
+          "schema": null,
+          "name": {
+            "x": 30,
+            "y": 0,
+            "width": 77,
+            "height": 30
+          },
+          "state": null,
+          "triggers": {
+            "x": 115,
+            "y": 8,
+            "width": 14,
+            "height": 14
+          },
+          "rows": []
+        }
+      },
+      {
+        "definition": "{\"kind\":\"view\",\"name\":\"seen\",\"state\":\"planned\",\"next\":9,\"reads\":[\"parcels\"],\"triggers\":[{\"id\":4,\"name\":\"seen_write\",\"instead\":true,\"events\":[\"delete\"]}]}",
+        "level": "all",
+        "layout": {
+          "width": 232,
+          "height": 58,
+          "card": {
+            "x": 0,
+            "y": 22,
+            "width": 232,
+            "height": 36
+          },
+          "header": {
+            "x": 0,
+            "y": 0,
+            "width": 232,
+            "height": 22
+          },
+          "icon": {
+            "x": 0,
+            "y": 2,
+            "width": 14,
+            "height": 14
+          },
+          "schema": null,
+          "name": {
+            "x": 19,
+            "y": 0,
+            "width": 140,
+            "height": 18
+          },
+          "state": {
+            "x": 189,
+            "y": 0,
+            "width": 43,
+            "height": 18
+          },
+          "triggers": {
+            "x": 167,
+            "y": 2,
+            "width": 14,
+            "height": 14
+          },
+          "rows": [
+            {
+              "x": 0,
+              "y": 27,
+              "width": 232,
+              "height": 26
+            }
+          ]
+        }
+      },
+      {
+        "definition": "{\"kind\":\"view\",\"name\":\"seen\",\"state\":\"planned\",\"next\":9,\"reads\":[\"parcels\"],\"triggers\":[{\"id\":4,\"name\":\"seen_write\",\"instead\":true,\"events\":[\"delete\"]}]}",
+        "level": "keys",
+        "layout": {
+          "width": 143,
+          "height": 30,
+          "card": {
+            "x": 0,
+            "y": 0,
+            "width": 143,
+            "height": 30
+          },
+          "header": {
+            "x": 0,
+            "y": 0,
+            "width": 143,
+            "height": 30
+          },
+          "icon": {
+            "x": 11,
+            "y": 8,
+            "width": 14,
+            "height": 14
+          },
+          "schema": null,
+          "name": {
+            "x": 30,
+            "y": 0,
+            "width": 29,
+            "height": 30
+          },
+          "state": {
+            "x": 89,
+            "y": 0,
+            "width": 43,
+            "height": 30
+          },
+          "triggers": {
+            "x": 67,
+            "y": 8,
+            "width": 14,
+            "height": 14
+          },
+          "rows": []
+        }
+      },
+      {
+        "definition": "{\"kind\":\"view\",\"name\":\"seen\",\"state\":\"planned\",\"next\":9,\"reads\":[\"parcels\"],\"triggers\":[{\"id\":4,\"name\":\"seen_write\",\"instead\":true,\"events\":[\"delete\"]}]}",
+        "level": "names",
+        "layout": {
+          "width": 143,
+          "height": 30,
+          "card": {
+            "x": 0,
+            "y": 0,
+            "width": 143,
+            "height": 30
+          },
+          "header": {
+            "x": 0,
+            "y": 0,
+            "width": 143,
+            "height": 30
+          },
+          "icon": {
+            "x": 11,
+            "y": 8,
+            "width": 14,
+            "height": 14
+          },
+          "schema": null,
+          "name": {
+            "x": 30,
+            "y": 0,
+            "width": 29,
+            "height": 30
+          },
+          "state": {
+            "x": 89,
+            "y": 0,
+            "width": 43,
+            "height": 30
+          },
+          "triggers": {
+            "x": 67,
+            "y": 8,
+            "width": 14,
+            "height": 14
           },
           "rows": []
         }

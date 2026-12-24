@@ -89,14 +89,26 @@ fn in_table(table: &Table, holds: &dyn Fn(&str) -> bool) -> Vec<Said> {
 
     let triggers = table.triggers.iter().map(|one| (&one.name, &one.purpose));
     let policies = table.policies.iter().map(|one| (&one.name, &one.purpose));
+    found.extend(in_named(&name, triggers.chain(policies), holds));
 
-    for (its, purpose) in triggers.chain(policies) {
+    found
+}
+
+// The triggers and the row rules of a block, each its name and what it is for
+fn in_named<'a>(
+    of: &str,
+    list: impl Iterator<Item = (&'a String, &'a String)>,
+    holds: &dyn Fn(&str) -> bool,
+) -> Vec<Said> {
+    let mut found = Vec::new();
+
+    for (its, purpose) in list {
         if holds(its) {
-            found.push((true, its.clone(), name.clone(), None));
+            found.push((true, its.clone(), of.to_owned(), None));
         }
 
         if holds(purpose) {
-            found.push((false, purpose.clone(), format!("{name}.{its}"), None));
+            found.push((false, purpose.clone(), format!("{of}.{its}"), None));
         }
     }
 
@@ -175,6 +187,9 @@ fn in_type(def: &TypeDef, holds: &dyn Fn(&str) -> bool) -> Vec<Said> {
                 found.push((false, column.purpose.clone(), whole, None));
             }
         }
+
+        let triggers = view.triggers.iter().map(|one| (&one.name, &one.purpose));
+        found.extend(in_named(&name, triggers, holds));
     }
 
     found

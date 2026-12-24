@@ -6,6 +6,7 @@
 // (draft.ts). A trigger, a rule, a right, a role and a function have a number, given once and never again.
 import {
   COLUMN_ACTIONS,
+  FUNCTION_ACTIONS,
   fullName,
   functionAt,
   functionName,
@@ -19,6 +20,7 @@ import {
   MAX_TRIGGERS,
   plainColumn,
   POLICY_ACTIONS,
+  SCHEMA_ACTIONS,
   TABLE_ACTIONS,
   TRIGGER_EVENTS,
   type ColumnAction,
@@ -35,7 +37,13 @@ import {
   type TriggerDef,
   type ViewDef,
 } from '@applied/contracts/database';
-import { freeName, rightsWithout, sameName, saysSomething } from './table-edits.js';
+import {
+  freeName,
+  rightsWithout,
+  sameName,
+  saysSomething,
+  triggersWithout,
+} from './table-edits.js';
 
 /** What is made, and its number; undefined for one too many. */
 export type Added<D, Of extends string> = (Record<Of, D> & { id: number }) | undefined;
@@ -59,17 +67,20 @@ const inOrder = <A extends string>(all: readonly A[], said: readonly A[]): A[] =
 
 // ---- Its triggers
 
+/** What has triggers. */
+export type Triggered = TableDef | ViewDef;
+
 /**
  * addTrigger, changeTrigger, deleteTrigger
  *
- * Args:    table; given, fields: what is known of the trigger, or changes of it; id: its number
+ * Args:    table: a table, or a view, whose triggers act instead of the change unless it is said; given, fields: what is known of the trigger, or changes of it; id: its number
  * Returns: the table with it, and its number; the same table for a name another trigger has, for no event, or
  *          for a trigger that is not there. Set off by no update, it has no columns
  */
-export function addTrigger(
-  table: TableDef,
+export function addTrigger<D extends Triggered>(
+  table: D,
   given: Partial<Omit<TriggerDef, 'id'>> = {},
-): Added<TableDef, 'table'> {
+): Added<D, 'table'> {
   if (table.triggers.length >= MAX_TRIGGERS) {
     return undefined;
   }
@@ -77,6 +88,7 @@ export function addTrigger(
   const id = table.next;
   const made: TriggerDef = {
     after: false,
+    instead: table.kind === 'view' && given.after !== true,
     events: ['insert'],
     statement: false,
     columns: [],
@@ -98,23 +110,23 @@ export function addTrigger(
   };
 }
 
-export function changeTrigger(
-  table: TableDef,
+export function changeTrigger<D extends Triggered>(
+  table: D,
   id: number,
   fields: Partial<Omit<TriggerDef, 'id'>>,
-): TableDef {
+): D {
   const changed = changedIn(table.triggers, id, fields, (one) => settledTrigger(table, one));
   return changed && !changed.some(({ events }) => events.length === 0)
     ? { ...table, triggers: changed }
     : table;
 }
 
-export const deleteTrigger = (table: TableDef, id: number): TableDef => ({
+export const deleteTrigger = <D extends Triggered>(table: D, id: number): D => ({
   ...table,
   triggers: table.triggers.filter((one) => one.id !== id),
 });
 
-const settledTrigger = (table: TableDef, one: TriggerDef): TriggerDef => ({
+const settledTrigger = (table: Triggered, one: TriggerDef): TriggerDef => ({
   ...one,
   events: inOrder(TRIGGER_EVENTS, one.events),
   columns: one.events.includes('update')
@@ -221,8 +233,10 @@ function settledPolicy(one: PolicyDef): PolicyDef {
 
 // ---- The rights
 
-/** What a role has of an action: all of it, on some columns only, taken back on purpose, or not given. */
-export type Grant = 'given' | 'taken' | 'none' | { columns: readonly number[] };
+/** What a role has of an action from now on: all of it; on some columns only, none of them for no more of it; taken
+ * back on the whole, or no longer; or nothing said. The two in the middle are held apart, as a database does:
+ * what is taken back on the whole may be given on some columns. */
+export type Grant = 'given' | 'taken' | 'untaken' | 'none' | { columns: readonly number[] };
 
 /** The rights of something and the number its next one takes. */
 interface Righted {
@@ -257,25 +271,30 @@ export function grant<H extends Righted>(held: H, role: string, action: ActionOf
     purpose: '',
   };
   const without = (list: readonly string[]): string[] => list.filter((one) => one !== action);
-  // Every action there is, a table's, a function's or a schema's, is in one of the orders: a table's holds them
-  const sorted = (list: readonly string[]): string[] =>
-    [...list].sort(
-      (a, b) =>
-        (TABLE_ACTIONS as readonly string[]).indexOf(a) -
-        (TABLE_ACTIONS as readonly string[]).indexOf(b),
-    );
-  const partly = from.partly.filter((one) => one.action !== action);
+  const partly =
+    to === 'taken' || to === 'untaken'
+      ? from.partly
+      : from.partly.filter((one) => one.action !== action);
 
   if (typeof to === 'object' && to.columns.length > 0 && isColumnAction(action)) {
     partly.push({ action, columns: [...new Set(to.columns)] });
-    partly.sort((a, b) => COLUMN_ACTIONS.indexOf(a.action) - COLUMN_ACTIONS.indexOf(b.action));
   }
 
   const now: RightDef<string> = {
     ...from,
-    given: to === 'given' ? sorted([...without(from.given), action]) : without(from.given),
-    partly,
-    taken: to === 'taken' ? sorted([...without(from.taken), action]) : without(from.taken),
+    given:
+      to === 'given'
+        ? [...without(from.given), action].sort(byAction)
+        : to === 'untaken'
+          ? from.given
+          : without(from.given),
+    partly: [...partly].sort((a, b) => byAction(a.action, b.action)),
+    taken:
+      to === 'taken'
+        ? [...without(from.taken), action].sort(byAction)
+        : typeof to === 'object'
+          ? from.taken
+          : without(from.taken),
   };
 
   return {
@@ -287,6 +306,10 @@ export function grant<H extends Righted>(held: H, role: string, action: ActionOf
     ).filter(saysSomething),
   };
 }
+
+// The one order of the actions, a table's, a schema's and a function's never being together
+const ORDER: readonly string[] = [...TABLE_ACTIONS, ...SCHEMA_ACTIONS, ...FUNCTION_ACTIONS];
+const byAction = (a: string, b: string): number => ORDER.indexOf(a) - ORDER.indexOf(b);
 
 const isColumnAction = (action: string): action is ColumnAction =>
   (COLUMN_ACTIONS as readonly string[]).includes(action);
@@ -333,9 +356,11 @@ export function recalledRights<A extends string>(
   const merged: RightDef<A> = {
     ...own,
     role: now,
-    given: [...own.given, ...(other?.given.filter((one) => !told(one)) ?? [])],
-    partly: [...own.partly, ...(other?.partly.filter(({ action }) => !told(action)) ?? [])],
-    taken: [...own.taken, ...(other?.taken.filter((one) => !told(one)) ?? [])],
+    given: [...own.given, ...(other?.given.filter((one) => !told(one)) ?? [])].sort(byAction),
+    partly: [...own.partly, ...(other?.partly.filter(({ action }) => !told(action)) ?? [])].sort(
+      (a, b) => byAction(a.action, b.action),
+    ),
+    taken: [...own.taken, ...(other?.taken.filter((one) => !told(one)) ?? [])].sort(byAction),
   };
 
   return rights.filter((one) => one !== other).map((one) => (one === own ? merged : one));
@@ -365,6 +390,7 @@ export const newView = (
   condition: '',
   caller: false,
   columns: [],
+  triggers: [],
   rights: [],
 });
 
@@ -378,10 +404,10 @@ export const setReads = (view: ViewDef, reads: readonly string[]): ViewDef => ({
  * addViewColumn, changeViewColumn, deleteViewColumn
  *
  * Args:    view; given, fields: what is known of the column, or changes of it: a view's says its name, its type,
- *          its size, its purpose and its state; column: its number
+ *          its size, whether it may be empty, its purpose and its state; column: its number
  * Returns: the view with it; the same one for a name another has
  */
-type ViewColumn = Pick<ColumnDef, 'name' | 'type' | 'size' | 'purpose' | 'state'>;
+type ViewColumn = Pick<ColumnDef, 'name' | 'type' | 'size' | 'empty' | 'purpose' | 'state'>;
 
 export function addViewColumn(view: ViewDef, given: Partial<ViewColumn> = {}): ViewDef {
   const name = freeName(
@@ -408,6 +434,7 @@ export function changeViewColumn(
 export const deleteViewColumn = (view: ViewDef, column: number): ViewDef => ({
   ...view,
   columns: view.columns.filter(({ id }) => id !== column),
+  triggers: triggersWithout(view.triggers, column),
   rights: rightsWithout(view.rights, column),
 });
 

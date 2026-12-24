@@ -19,9 +19,10 @@ export interface Focus {
   may?: ReadonlyMap<string, readonly May[]>;
 }
 
-/** Something a role may do: read, add, change or delete rows; `partly` on some columns alone. */
+/** Something a role may do: read, add, change or delete rows; point at them from another table, put triggers
+ * there; `partly` on some columns alone. */
 export interface May {
-  does: 'read' | 'add' | 'change' | 'delete';
+  does: 'read' | 'add' | 'change' | 'delete' | 'reference' | 'add triggers';
   partly: boolean;
 }
 
@@ -190,13 +191,15 @@ export function keptLit(focus: Focus | undefined, selected: readonly Target[]): 
 
 const NOTHING: ReadonlySet<string> = new Set();
 
-// The four things shown, in the order of the panel's switches, and the actions that make each: emptying a table
-// at once deletes its rows
+// The four things shown, in the order of the panel's switches, then the two seldom said, and the actions that make
+// each: emptying a table at once deletes its rows
 const DOES = [
   ['read', ['select']],
   ['add', ['insert']],
   ['change', ['update']],
   ['delete', ['delete', 'truncate']],
+  ['reference', ['references']],
+  ['add triggers', ['trigger']],
 ] as const;
 
 /**
@@ -219,7 +222,7 @@ export const mayOf = ({ given, partly }: Pick<RightDef, 'given' | 'partly'>): Ma
  *
  * Args:    lighting: a role or a function; model: the page's
  * Returns: what it lights: the tables and the views a role may do something on, by a line of its own (one that
- *          only takes back lights nothing); the tables whose triggers call the function. No relation: they are
+ *          only takes back lights nothing); those whose triggers call the function. No relation: they are
  *          not what is asked. Undefined for a function that no trigger calls: it is called otherwise, and a page
  *          dimmed whole would say nothing of it
  */

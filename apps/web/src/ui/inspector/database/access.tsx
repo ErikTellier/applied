@@ -59,6 +59,16 @@ const FOUR: readonly ActionFace[] = [
   { action: 'update', label: 'Change', does: 'changes', icon: <Glyph name="pen" size={15} /> },
   { action: 'delete', label: 'Delete', does: 'deletes', icon: <Glyph name="trash" size={15} /> },
 ];
+// Seldom said, and shown only where they are: to point at it from another table, and to put triggers on it
+const TWO: readonly ActionFace[] = [
+  {
+    action: 'references',
+    label: 'Point at it',
+    does: 'references',
+    icon: <Glyph name="link" size={15} />,
+  },
+  { action: 'trigger', label: 'Add triggers', does: 'adds', icon: <Glyph name="bolt" size={15} /> },
+];
 const EMPTY: ActionFace = {
   action: 'truncate',
   label: 'Empty it whole',
@@ -75,6 +85,10 @@ const IN_SCHEMA: readonly ActionFace[] = [
 
 /** The actions of a rule on the rows, as the rights' (rows.tsx). */
 export const ROW_ACTIONS = FOUR;
+
+// Whether a line says something of an action
+const says = ({ given, partly, taken }: RightDef<string>, action: string): boolean =>
+  [...given, ...taken, ...partly.map((one) => one.action)].includes(action);
 
 // What a switch says of itself after the action's name
 const SAID: Record<Exclude<Access, undefined>, string> = {
@@ -145,7 +159,7 @@ function AccessLines({
   open?: Line | undefined;
   toggle?: (line: Line) => void;
 }): ReactElement {
-  const faces = 'block' in of ? FOUR : 'function' in of ? CALL : IN_SCHEMA;
+  const usual = 'block' in of ? FOUR : 'function' in of ? CALL : IN_SCHEMA;
   const change = (edit: RightsEdit): void => {
     desk.edit((draft) => applied(desk, draft, of, edit));
   };
@@ -155,6 +169,8 @@ function AccessLines({
       {(right) => {
         const { id, role, purpose } = right;
         const line: Line = { kind: 'right', id };
+        // Before the usual ones, which stay one under the other
+        const faces = [...TWO.filter(({ action }) => says(right, action)), ...usual];
 
         return (
           <Item
@@ -175,18 +191,22 @@ function AccessLines({
               <span className="db-insp-switches">
                 {faces.map(({ action, label, icon }) => {
                   const access = accessOf(rights, role, action);
+                  const too = access === 'partly' && right.taken.includes(action);
 
                   return (
                     <button
                       key={action}
                       type="button"
-                      className={access ?? 'none'}
+                      className={`${access ?? 'none'}${too ? ' taken-too' : ''}`}
                       aria-label={`${role}: ${label}`}
                       aria-pressed={access === 'given' || access === 'partly'}
-                      title={`${label}${access === undefined ? '' : SAID[access]}`}
+                      title={`${label}${access === undefined ? '' : SAID[access]}${
+                        too ? ', taken back on the whole' : ''
+                      }`}
                       onClick={() => {
                         const on = access === 'given' || access === 'partly';
-                        change((held) => grant(held, role, action, on ? 'none' : 'given'));
+                        // What was taken back on the whole stays so
+                        change((held) => grant(held, role, action, on ? { columns: [] } : 'given'));
                       }}
                     >
                       {icon}
@@ -212,7 +232,9 @@ function AccessLines({
                 change((held) => explainRight(held, role, said));
               }}
             />
-            {columns.length > 0 && <Partly right={right} columns={columns} change={change} />}
+            {columns.length > 0 && (
+              <Partly right={right} columns={columns} faces={faces} change={change} />
+            )}
             {'block' in of && (
               <Switch
                 label={EMPTY.label}
@@ -232,7 +254,7 @@ function AccessLines({
                 pressed={({ value = '' }) => right.taken.includes(value)}
                 choose={(action) => {
                   change((held) =>
-                    grant(held, role, action, right.taken.includes(action) ? 'none' : 'taken'),
+                    grant(held, role, action, right.taken.includes(action) ? 'untaken' : 'taken'),
                   );
                 }}
               />
@@ -244,26 +266,29 @@ function AccessLines({
   );
 }
 
-const PARTLY: readonly IconChoice<ColumnAction>[] = FOUR.flatMap(({ action, label, icon }) => {
-  const value = COLUMN_ACTIONS.find((one) => one === action);
-  return value ? [{ label: `${label}, which columns`, value, icon }] : [];
-});
+const partlyOf = (faces: readonly ActionFace[]): IconChoice<ColumnAction>[] =>
+  faces.flatMap(({ action, label, icon }) => {
+    const value = COLUMN_ACTIONS.find((one) => one === action);
+    return value ? [{ label: `${label}, which columns`, value, icon }] : [];
+  });
 
 // The columns a role may read, add or change alone, one action at a time: all of them pressed for one given whole
 function Partly({
   right,
   columns,
+  faces,
   change,
 }: {
   right: RightDef<string>;
   columns: readonly { value: number; name: string }[];
+  faces: readonly ActionFace[];
   change: (edit: RightsEdit) => void;
 }): ReactElement {
   const [chosen, setChosen] = useState<ColumnAction | undefined>(undefined);
   const shown = chosen ?? right.partly[0]?.action;
   const on = right.partly.find(({ action }) => action === shown)?.columns;
   const whole = shown !== undefined && right.given.includes(shown);
-  const does = FOUR.find(({ action }) => action === shown)?.does ?? '';
+  const does = faces.find(({ action }) => action === shown)?.does ?? '';
 
   return (
     <>
@@ -271,7 +296,7 @@ function Partly({
         <IconChoices<ColumnAction>
           label="Columns"
           value={shown}
-          choices={PARTLY}
+          choices={partlyOf(faces)}
           choose={(action) => {
             setChosen(chosen === action ? undefined : action);
           }}
