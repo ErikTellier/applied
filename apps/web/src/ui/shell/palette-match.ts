@@ -9,7 +9,7 @@ import type { ReactElement } from 'react';
 import { foldText } from '@applied/contracts/fold';
 import type { Notebook } from '../../api/notebook.js';
 import type { Found } from '../../api/project.js';
-import { besideText, lineWith, type Pick } from '../found-text.js';
+import { besideText, lineWith, pageLine, type Pick } from '../found-text.js';
 
 /**
  * PaletteCommand
@@ -148,6 +148,12 @@ export interface PaletteText {
   pick: Pick;
 }
 
+// The line of the page's panel a role or a function found is on
+function linePicked(kind: string | undefined, id: number): Partial<Pick> {
+  const line = pageLine(kind, id);
+  return line ? { line } : {};
+}
+
 /**
  * paletteTexts
  *
@@ -177,6 +183,7 @@ export function paletteTexts(
             }
           : {}),
         ...(brick.column === undefined ? {} : { column: brick.column }),
+        ...linePicked(brick.kind, brick.id),
       },
     })),
   ];

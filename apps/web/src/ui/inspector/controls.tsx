@@ -414,6 +414,59 @@ export function MenuField({
   );
 }
 
+/**
+ * MenuButton
+ *
+ * Args:    label: its name; icon; entries: its menu's; disabled: why it does nothing now
+ * Returns: an icon button that opens a menu: what is added is chosen among what there is
+ */
+export function MenuButton({
+  label,
+  icon,
+  entries,
+  disabled,
+}: {
+  label: string;
+  icon: ReactElement;
+  entries: readonly MenuEntry[];
+  disabled?: string | undefined;
+}): ReactElement {
+  const [button, setButton] = useState<HTMLButtonElement | null>(null);
+  const [open, setOpen] = useState(false);
+
+  return (
+    <>
+      <button
+        ref={setButton}
+        type="button"
+        className="insp-icon-button"
+        aria-label={label}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-disabled={disabled === undefined ? undefined : true}
+        title={disabled ?? label}
+        onClick={() => {
+          if (disabled === undefined) {
+            setOpen(!open);
+          }
+        }}
+      >
+        {icon}
+      </button>
+      {open && (
+        <Menu
+          anchor={button}
+          label={label}
+          entries={entries}
+          onClose={() => {
+            setOpen(false);
+          }}
+        />
+      )}
+    </>
+  );
+}
+
 /** The chevron of a field with presets, or of a menu. */
 const ChevronDown = (): ReactElement => (
   <svg

@@ -930,6 +930,11 @@ function Shell({
   // What Ctrl+K or the tree's search found: its page opened on it
   const pickFound = (pick: Found): void => {
     engine?.notebook.find(pick.page, pick.box, pick.object, pick.column);
+
+    // It is nowhere but in the page's panel
+    if (pick.line) {
+      setInspectorShown(true);
+    }
   };
   // The inspector hidden or shown, from its header or from the top bar
   const toggleInspector = (): void => {

@@ -130,6 +130,17 @@ describe('paletteTexts', () => {
   });
 });
 
+describe('a function found', () => {
+  it('leads to its line in the panel of its page, having no place on the board', () => {
+    const one = { id: 7, kind: 'function', text: 'refuse()', of: 'function', page: 10 };
+    const found = { pages: [], bricks: [one] } as unknown as Found;
+    expect(paletteTexts(found, 'refuse', 10, () => '').here[0]?.pick).toEqual({
+      page: 10,
+      line: { kind: 'function', id: 7 },
+    });
+  });
+});
+
 describe('paletteGroups', () => {
   it('orders the groups as the spec does and leaves the empty ones out', () => {
     const groups = paletteGroups(

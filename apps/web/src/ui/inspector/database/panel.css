@@ -101,6 +101,184 @@
   text-overflow: ellipsis;
 }
 
+/* A line whose right side says something: open, its name alone is stronger */
+.db-insp-line.quiet[aria-expanded='true']:not(:hover) {
+  background: none;
+}
+
+.db-insp-line.quiet[aria-expanded='true'] .db-insp-words {
+  font-weight: 600;
+}
+
+/* The role whose tables are lit on the board */
+.db-insp-items .db-insp-item.lit > .db-insp-line {
+  background: #e8effe;
+}
+
+.shell-inspector .db-insp-item.lit > .db-insp-line,
+.db-insp-item.lit > .db-insp-line svg,
+.db-insp-item.lit > .db-insp-line .db-insp-said {
+  color: #2563eb;
+}
+
+.db-insp-items {
+  display: flex;
+  flex-direction: column;
+}
+
+.db-insp-items > .db-insp-item {
+  scroll-margin: 60px 0 12px;
+}
+
+.db-insp-items > .db-insp-item.open:not(:last-child) {
+  padding-bottom: 8px;
+}
+
+/* What a trigger acts on, and what a role may do: the same icons at the same places, line after line */
+.db-insp-events {
+  display: flex;
+  flex: none;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.db-insp-events > span {
+  display: flex;
+}
+
+.db-insp-line .db-insp-events svg {
+  color: var(--color-text);
+}
+
+.db-insp-line .db-insp-events .off svg {
+  color: #d1d5db;
+}
+
+.db-insp-sign {
+  display: flex;
+  flex: none;
+}
+
+.db-insp-beside {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+}
+
+.db-insp-beside > .db-insp-line {
+  flex: 1;
+  width: auto;
+  margin-right: 0;
+}
+
+.db-insp-switches {
+  display: flex;
+  flex: none;
+  gap: 2px;
+}
+
+.db-insp-switches button {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+}
+
+.shell-inspector .db-insp-switches button {
+  color: #9ca3af;
+}
+
+.db-insp-switches button:hover {
+  background: #f3f4f6;
+}
+
+.shell-inspector .db-insp-switches button[aria-pressed='true'] {
+  background: #e8effe;
+  color: #2563eb;
+}
+
+/* On some columns only */
+.db-insp-switches .partly::after {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #2563eb;
+  content: '';
+}
+
+/* Taken back on purpose, which is more than not given */
+.shell-inspector .db-insp-switches .taken {
+  color: #c2570c;
+}
+
+.db-insp-switches .taken::after {
+  position: absolute;
+  width: 18px;
+  height: 1.5px;
+  background: #c2570c;
+  transform: rotate(-45deg);
+  content: '';
+}
+
+/* A list within a line */
+.db-insp-within {
+  display: flex;
+  flex-direction: column;
+}
+
+.db-insp-within-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 24px;
+  color: #6b7280;
+}
+
+.db-insp-within-title .insp-icon-button {
+  height: 20px;
+}
+
+.db-insp-list-of {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.db-insp-key {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  height: 28px;
+}
+
+.db-insp-rank {
+  flex: 0 0 18px;
+  color: #6b7280;
+}
+
+/* The chevron of a field that opens under itself, as a menu's */
+.insp-menu-field > svg:last-child {
+  flex: none;
+  color: #9ca3af;
+}
+
+.db-insp-field-icon.slip {
+  color: #c2570c;
+}
+
+/* A count: the name beside it is cut rather than it */
+.db-insp-said.whole {
+  flex: none;
+}
+
 /* The mark that says a line opens */
 .db-insp-words + svg {
   margin-left: auto;

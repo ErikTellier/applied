@@ -4,10 +4,7 @@
 // text one step of the history once it is left, Escape giving back what it said.
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { SHAPE_FRAME } from '@applied/contracts/brick';
-import type { EditChange } from '../../src/board/board-editor.js';
 import { newBrick } from '../../src/board/creation.js';
-import type { ShownInspector } from '../../src/board/inspector-state.js';
-import type { DatabaseDraft } from '../../src/database/draft.js';
 import {
   addColumn,
   changeColumn,
@@ -17,65 +14,13 @@ import {
   newTable,
 } from '../../src/database/table-edits.js';
 import { DatabasePageSections } from '../../src/ui/inspector/database/page.js';
-import { InspectorPanel } from '../../src/ui/shell/inspector-panel.js';
 import { opened } from '../database/open-desk.js';
+import { press, shown, write } from './open-panel.js';
 
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
 });
-
-const ONE = { count: 1, locked: false } as unknown as ShownInspector;
-
-// A page made by a draft, one of its objects selected, and its panel
-async function shown(
-  make: ((draft: DatabaseDraft) => string | undefined) | EditChange,
-  selection = ONE,
-) {
-  const page = await opened();
-  let key: string | undefined;
-
-  if (typeof make === 'function') {
-    page.desk.edit((draft) => {
-      key = make(draft);
-      return true;
-    });
-  } else {
-    page.history.apply([make]);
-    key = 'ref' in make ? make.ref : undefined;
-  }
-
-  page.selection.selectOnly(key === undefined ? [] : [key]);
-  render(
-    <InspectorPanel
-      selection={selection}
-      desk={page.desk}
-      page={undefined}
-      notebook={{ sections: [], pages: [] }}
-      onEdit={vi.fn()}
-      onMoveToPage={vi.fn()}
-      onDelete={vi.fn()}
-      onOrder={vi.fn()}
-      orderable={() => ({ front: true, forward: true, backward: true, back: true })}
-      onDone={vi.fn()}
-    />,
-  );
-  await screen.findByRole('heading', { level: 2 });
-
-  return page;
-}
-
-const write = (name: string, text: string, key = 'Enter'): void => {
-  const field = screen.getByRole<HTMLInputElement>('textbox', { name });
-  act(() => {
-    field.focus();
-  });
-  fireEvent.change(field, { target: { value: text } });
-  fireEvent.keyDown(field, { key });
-};
-const press = (role: string, name: string | RegExp): void => {
-  fireEvent.click(screen.getByRole(role, { name }));
-};
 
 const orders = (): ReturnType<typeof newTable> =>
   addColumn(newTable('orders'), { name: 'placed_on', type: 'date' })?.table ?? newTable('orders');

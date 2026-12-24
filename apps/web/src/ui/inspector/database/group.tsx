@@ -69,10 +69,7 @@ export function GroupPanel({
                         desk.goTo(block);
                       }}
                     >
-                      <Glyph
-                        name={block.def.kind === 'view' ? 'table' : block.def.kind}
-                        size={14}
-                      />
+                      <Glyph name={block.def.kind} size={14} />
                       <span className="db-insp-words">{fullName(block.def)}</span>
                     </button>
                   </li>

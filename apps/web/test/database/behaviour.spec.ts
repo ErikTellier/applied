@@ -37,14 +37,20 @@ import {
   deleteRole,
   deleteTrigger,
   deleteViewColumn,
+  editFunctionRights,
+  editRights,
+  editSchemaRights,
   explainRight,
   grant,
   grantFunction,
   grantSchema,
   newView,
+  policyActions,
   setExtensions,
   setFilter,
   setReads,
+  toggled,
+  wordFor,
 } from '../../src/database/behaviour-edits.js';
 import { landedCopies, type Made } from '../../src/database/copies.js';
 import { definitionOf } from '../../src/database/database-store.js';
@@ -361,5 +367,47 @@ describe('what the page answers', () => {
     expect(readersOf(model, '#1')).toEqual(['#3']);
     const lit = focusOf([{ kind: 'block', key: '#3', column: null }], model, typesOf(new Map()));
     expect([...(lit?.blocks ?? [])]).toEqual(['#3', '#1', '#4']);
+  });
+});
+
+describe('what the panels press', () => {
+  it('turns an action on or off in the one order, a rule keeping one at least', () => {
+    const all = ['insert', 'update', 'delete'] as const;
+    expect(toggled(all, ['delete'], 'insert')).toEqual(['insert', 'delete']);
+    expect(toggled(all, ['insert', 'delete'], 'insert')).toEqual(['delete']);
+
+    const added = addPolicy(newTable('loan'), { name: 'own' });
+    const actionsOf = (table: TableDef | undefined) => table?.policies[0];
+    const every = actionsOf(added?.table);
+    // None is said for all four: the first press takes one away
+    expect(every && policyActions(every, 'delete')).toEqual(['select', 'insert', 'update']);
+    const one = every && { ...every, actions: ['select' as const] };
+    expect(one && policyActions(one, 'select')).toBe(one?.actions);
+    expect(one && policyActions(one, 'delete')).toEqual(['select', 'delete']);
+  });
+
+  it('names a function by the shortest word that leads to it', () => {
+    const made = [
+      { name: 'touch' },
+      { name: 'held', schema: 'ops' },
+      { name: 'held', schema: 'team' },
+      { name: 'held', schema: 'team', takes: 'desk uuid' },
+    ].reduce((page, given) => addFunction(page, given)?.page ?? page, NO_PAGE);
+    expect(made.functions.map((one) => wordFor(made.functions, one))).toEqual([
+      'touch',
+      'ops.held',
+      'team.held',
+      'team.held(desk uuid)',
+    ]);
+  });
+
+  it('gives the same back when an edit of the rights changes nothing', () => {
+    const table = grant(newTable('loan'), 'desk', 'select', 'given');
+    expect(editRights(table, (held) => grant(held, 'report', 'select', 'none'))).toBe(table);
+    expect(editRights(table, (held) => deleteRight(held, 'desk')).rights).toEqual([]);
+    expect(editSchemaRights(NO_PAGE, 'lending', (held) => held)).toBe(NO_PAGE);
+    expect(editFunctionRights(NO_PAGE, 9, (held) => grant(held, 'a', 'execute', 'given'))).toBe(
+      NO_PAGE,
+    );
   });
 });

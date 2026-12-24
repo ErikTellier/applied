@@ -75,7 +75,7 @@ export function DatabasePanel({
             icon: type.def.kind,
           }
         : view
-          ? { name: view.def.name, kind: 'View', icon: 'table' }
+          ? { name: view.def.name, kind: 'View', icon: 'view' }
           : relation
             ? {
                 name: `${model.tables.get(relation.from)?.def.name ?? ''} to ${model.tables.get(relation.to)?.def.name ?? ''}`,
@@ -119,7 +119,7 @@ export function DatabasePanel({
       ) : type ? (
         <TypePanel key={at} desk={desk} block={type} named={named} />
       ) : view ? (
-        <ViewPanel key={at} desk={desk} block={view} />
+        <ViewPanel key={at} desk={desk} block={view} model={model} named={named} />
       ) : relation ? (
         <RelationPanel desk={desk} relation={relation} model={model} />
       ) : group ? (

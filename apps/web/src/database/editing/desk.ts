@@ -1066,6 +1066,16 @@ export class DatabaseDesk {
     this.host.tables.light(focus);
   }
 
+  /** The page shown, by its id. */
+  get pageId(): number {
+    return this.page;
+  }
+
+  /** Nothing selected: the panel is the page's. */
+  showPage(): void {
+    this.host.selection.selectOnly([]);
+  }
+
   /** The view moved to what a mark is on, selected. */
   goToMark(mark: PageMark): void {
     this.host.tables.goTo(mark);

@@ -198,8 +198,8 @@ Both read `engine.database.model`: `tables`, `types`, **`views`** and **`page`**
 | `focus.ts`, `states.ts`                                                                             | what is lit: a view already lights what it reads. The light of a role or of a function goes here, from `access.ts`                                                                   | BE2                                            |
 | `icons.ts`                                                                                          | BE2 adds `view`, `bolt`, `shield`, `role`, `function` **first, in a commit of its own**; BE3 only reads them                                                                         | BE2                                            |
 | `ui/database/`, `editing/`, the dock's Table or View                                                | the tool that makes a view (`newView`, `draft.addView`)                                                                                                                              | BE2                                            |
-| `ui/inspector/database/`                                                                            | the panels; `view.tsx` is a plain one, to be done                                                                                                                                    | BE3                                            |
-| `ui/shell/tree-search.tsx`, `palette-match.ts`                                                      | a role found opens its page; opening its line is to be done                                                                                                                          | BE3                                            |
+| `ui/inspector/database/`                                                                            | the panels: see BE3 below                                                                                                                                                            | BE3                                            |
+| `ui/shell/tree-search.tsx`, `palette-match.ts`                                                      | a role or a function found opens its line in the page's panel                                                                                                                        | BE3                                            |
 | `draft.ts`, `board-database.ts`, `model.ts`, `database-store.ts`, `page-definition.ts`, `copies.ts` | the page's model and its saving                                                                                                                                                      | neither needs to, but for the one method below |
 
 - **The light of a role** is asked by the panel and drawn by the board: BE2 adds `BoardDatabase.light(focus | undefined)`
@@ -208,3 +208,26 @@ Both read `engine.database.model`: `tables`, `types`, **`views`** and **`page`**
   word. An `id` given here may change once, when an agent took the same at the same moment: look it up again after
   `onChange`, and drop what is not found.
 - **An edit that cannot be** gives back the same definition (a name taken): the panel shows the old value again.
+
+### BE3: the panels
+
+- **A line, then what it holds.** Every trigger, right, rule on rows, role, function and schema is one line; pressed, it
+  opens in place, one at a time in the whole panel (`open-line.ts`). A list of more than 12 shows its first 10, the rest
+  under "N more". The functions of the page put those that are called first, and say their arguments only where two have
+  the same name.
+- **Beside the drawings:** an open line also has its name, its state and its deletion; a trigger, "Once for the whole
+  change" and "When the table is emptied"; a right, "Taken back" and the way to its role. A right taken back is struck in
+  orange. What a function gives is a text rather than a menu, as any type may be written. The page has a Schemas section,
+  for the rights on them: its schemas are those of its blocks and functions.
+- **Made where it is needed:** "New role" in a table's Access and "New function" in a trigger make both in one step.
+- **The primary key** of two columns or more has its order; an index that is unique, without a condition, may be a
+  constraint; a relation has a name.
+- **There and back:** a function lists its triggers, each leads to its table with the trigger open, which leads back to
+  the function. A role or a function opened is lit on the board through `desk.light`.
+- **The search**, of the tree and of Ctrl+K, opens the line of a role or function found, letting go of what is selected and
+  showing the inspector if it was hidden. A trigger or a rule found opens its table, not its line.
+- **Two small things outside the panels:** `desk.pageId` and `desk.showPage()` in `editing/desk.ts`, and a line picked shows
+  the inspector in `board-page.tsx`.
+- **To know:** the undo of a role renamed selects the tables that named it, as any undo of blocks does, so the panel is
+  then theirs.
+- **The first script:** 441.8 KB of 442; the panels are still loaded on demand.
