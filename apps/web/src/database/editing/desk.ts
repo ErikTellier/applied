@@ -47,6 +47,7 @@ import {
   newNamedType,
   newTable,
 } from '../table-edits.js';
+import { newView } from '../behaviour-edits.js';
 import { faceAt, faceOf, fieldAfter, fieldAt, type Face, type Field, type Way } from './fields.js';
 import { freePlace, joiningOf, landingOf, type Joining, type Landing } from './gestures.js';
 import { detailAt } from '../table-paint.js';
@@ -113,7 +114,14 @@ export interface DeskState {
   lighting?: Lighting | undefined;
   /** What the Relation tool draws next, while it is the tool in use. */
   relating?: Relating | undefined;
+  /** What the Table tool makes, while it is the tool in use; and where a view it would make is shown, its
+   * middle under the pointer. */
+  making?: Making | undefined;
+  coming?: Point | undefined;
 }
+
+/** What the Table tool makes. */
+export type Making = 'table' | 'view';
 
 /** How a relation drawn with its tool is: its counts of rows and whether a foreign key guarantees it. */
 export type Relating = Pick<RelationDef, 'fromEnd' | 'toEnd' | 'unenforced'>;
@@ -379,6 +387,10 @@ export class DatabaseDesk {
     const { held } = this;
     const { x, y } = input.board;
 
+    if (this.state.making === 'view') {
+      this.set({ coming: { x, y } });
+    }
+
     if (held?.kind === 'place' || held?.kind === 'add' || held?.kind === 'nothing') {
       return true;
     }
@@ -544,6 +556,12 @@ export class DatabaseDesk {
     this.host.focus();
   }
 
+  /** What the Table tool makes next chosen: a table each time the tool is taken up. */
+  setMaking(making: Making): void {
+    this.set({ making, coming: undefined });
+    this.host.focus();
+  }
+
   /** A double click: the text under it opened; whether there was a block of the database there. */
   doubleClick(input: PointerInput): boolean {
     if (this.host.shell.get().tool !== 'select') {
@@ -585,6 +603,8 @@ export class DatabaseDesk {
 
   /** The pointer left the board. */
   leave(): void {
+    this.set({ coming: undefined });
+
     if (!this.held) {
       this.cursor = undefined;
     }
@@ -1145,9 +1165,9 @@ export class DatabaseDesk {
         return false;
       }
 
-      const { onDelete, unenforced, purpose, state } = link.def;
+      const { name, onDelete, unenforced, purpose, state } = link.def;
       draft.unrelate(key);
-      const said = { onDelete, unenforced, purpose, state };
+      const said = { name, onDelete, unenforced, purpose, state };
       return draft.relate({ table: link.from, column }, { table }, said) !== undefined;
     });
   }
@@ -1185,7 +1205,9 @@ export class DatabaseDesk {
     const { tool } = this.host.shell.get();
     const def =
       tool === 'table'
-        ? newTable('table')
+        ? this.state.making === 'view'
+          ? newView('view')
+          : newTable('table')
         : tool === 'enum'
           ? newEnum('enum')
           : newNamedType('type');
@@ -1213,12 +1235,15 @@ export class DatabaseDesk {
     this.host.setTool('select');
     this.edit(
       (draft) => {
-        const names = def.kind === 'table' ? draft.tableNames() : draft.typeNames();
+        const names =
+          def.kind === 'table' || def.kind === 'view' ? draft.tableNames() : draft.typeNames();
         const free = freeName(def.name, names);
         key =
           def.kind === 'table'
             ? draft.addTable({ ...def, name: free }, corner, color)
-            : draft.addType({ ...def, name: free }, corner, color);
+            : def.kind === 'view'
+              ? draft.addView({ ...def, name: free }, corner, color)
+              : draft.addType({ ...def, name: free }, corner, color);
         return true;
       },
       () => {
@@ -1307,6 +1332,10 @@ export class DatabaseDesk {
 
     if (relating !== this.state.relating) {
       this.set({ relating });
+    }
+
+    if ((tool === 'table') !== (this.state.making !== undefined)) {
+      this.set({ making: tool === 'table' ? 'table' : undefined, coming: undefined });
     }
   }
 

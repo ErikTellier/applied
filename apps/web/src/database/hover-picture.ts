@@ -48,6 +48,8 @@ export interface Marked {
   columns: readonly number[];
   links: ReadonlySet<number> | undefined;
   part: BlockPart | undefined;
+  /** Whether the row of what a view reads is lit: its lines leave it. */
+  reads: boolean;
   handles: { column: number | null } | undefined;
 }
 
@@ -213,7 +215,7 @@ function paint(brush: CanvasRenderingContext2D, mark: Mark): void {
 
 function draw(
   shape: Container,
-  { layout, columns, links, part, handles }: Marked,
+  { layout, columns, links, part, reads, handles }: Marked,
   { of, pixels }: Picture,
 ): void {
   if (!layout) {
@@ -241,8 +243,13 @@ function draw(
 
   if (!('handles' in layout)) {
     const row = part?.part === 'value' ? layout.rows[part.at] : undefined;
+    const [first] = layout.rows;
 
-    if (row) {
+    if (reads && first) {
+      tint(first, LIT_ROW);
+    }
+
+    if (row && !(reads && row === first)) {
       tint(row, POINTED_ROW);
     }
 

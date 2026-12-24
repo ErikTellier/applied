@@ -144,6 +144,46 @@
   stroke-linejoin: round;
 }
 
+/* The view a click would make */
+.db-ghost {
+  opacity: 0.75;
+  font-size: 12px;
+}
+
+.db-ghost-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  height: 26px;
+  padding: 0 10px;
+  color: var(--db-pale);
+}
+
+.db-ghost-row.name {
+  gap: 5px;
+  height: 18px;
+  padding: 0;
+  color: var(--db-ink);
+  font-weight: 500;
+}
+
+.db-ghost-row.name svg {
+  color: var(--db-accent);
+}
+
+.db-ghost-card {
+  margin-top: 4px;
+  padding: 4px 0;
+  border: 1.5px solid var(--db-accent);
+  border-radius: 8px;
+  background: var(--db-body);
+}
+
+.db-ghost-card.alone {
+  margin: 0;
+  padding: 4.5px 10px;
+}
+
 /* The types proposed: the interface's size, whatever the zoom */
 .db-types {
   position: absolute;

@@ -3,18 +3,33 @@
 // it, and a real comment has 170 letters or more. A plain element over the board, its texts set as texts:
 // they are what a person or an agent wrote. What it says is worked out apart from the page (cardOf), so that
 // it is unit tested.
-import { fullName, namedAt, type RelationDef } from '@applied/contracts/database';
-import { STATE_WORDS, typeLabel } from '@applied/contracts/database-layout';
-import type { Pointed } from './hover.js';
+import { fullName, namedAt, type RelationDef, type TableDef } from '@applied/contracts/database';
+import { STATE_WORDS, typeLabel, typeRows } from '@applied/contracts/database-layout';
+import type { May } from './focus.js';
+import type { Pointed, Sign } from './hover.js';
+import { ICONS, type IconName } from './icons.js';
 import type { DatabaseModel } from './model.js';
 
-/** What a card says: a name, what is said small beside it, what it is for, and short facts under it. */
+/** What a card says: a name, what is said small beside it, what it is for, short facts under it, and what a
+ * table's signs stand for, each a line after its icon. */
 export interface Card {
   title: string;
   detail: string;
   text: string;
   facts: readonly string[];
+  signs?: readonly { icon: IconName; text: string }[];
 }
+
+/** What a role lit may do on the block pointed at. */
+interface Allowed {
+  role: string;
+  may: readonly May[];
+}
+
+// The lines a table's signs take at most, each of the two
+const MOST_SIGNS = 4;
+// A condition longer than this is cut on its view
+const LONG = 60;
 
 const DELETIONS = {
   '': '',
@@ -24,16 +39,41 @@ const DELETIONS = {
   setDefault: 'A deletion gives the columns that point at it their default',
 } as const;
 
+// What a table's triggers, or the rules on its rows, guarantee, a line each: in its own card, the sentence alone,
+// or the name where none is written; asked for by the sign itself, the name first
+function signsOf(table: TableDef, sign: Sign, named: boolean): NonNullable<Card['signs']> {
+  const icon: IconName = sign === 'triggers' ? 'bolt' : 'shield';
+  const list = sign === 'triggers' ? table.triggers : table.filtered ? table.policies : [];
+  const lines = list.slice(0, MOST_SIGNS).map(({ name, purpose }) => ({
+    icon,
+    text: purpose === '' ? name : named ? `${name}: ${purpose}` : purpose,
+  }));
+  const more = list.length - lines.length;
+
+  return [
+    ...lines,
+    ...(more > 0 ? [{ icon, text: `and ${String(more)} more` }] : []),
+    ...(sign === 'filtered' && table.filtered && list.length === 0
+      ? [{ icon, text: 'No rule on its rows: nobody reads them' }]
+      : []),
+  ];
+}
+
 const said = (facts: readonly string[]): string[] => facts.filter((fact) => fact !== '');
 
 /**
  * cardOf
  *
  * Args:    pointed: what is under the pointer; model: the page's; near: whether the block shows
- *          its texts at this zoom
+ *          its texts at this zoom; allowed: what the role lit may do there, shown in the place of the signs
  * Returns: what the card says, undefined when the board already shows it all
  */
-export function cardOf(pointed: Pointed, model: DatabaseModel, near: boolean): Card | undefined {
+export function cardOf(
+  pointed: Pointed,
+  model: DatabaseModel,
+  near: boolean,
+  allowed?: Allowed,
+): Card | undefined {
   if (pointed.kind === 'relation') {
     return relationCard(pointed.key, model);
   }
@@ -58,26 +98,57 @@ export function cardOf(pointed: Pointed, model: DatabaseModel, near: boolean): C
         : { title: column.name, detail: typeLabel(column), text: column.purpose, facts };
     }
 
-    return near && table.purpose === ''
+    if (near && !allowed && (part.part === 'triggers' || part.part === 'filtered')) {
+      return {
+        title: part.part === 'triggers' ? 'Triggers' : 'Rows filtered',
+        detail: part.part === 'filtered' && table.forced ? 'for its owner too' : '',
+        text: '',
+        facts: [],
+        signs: signsOf(table, part.part, true),
+      };
+    }
+
+    const signs = [...signsOf(table, 'triggers', false), ...signsOf(table, 'filtered', false)];
+
+    return near && table.purpose === '' && signs.length === 0 && !allowed
       ? undefined
       : {
           title: fullName(table),
           detail: `${String(table.columns.length)} columns`,
           text: table.purpose,
-          facts: said([STATE_WORDS[table.state]]),
+          facts: said([STATE_WORDS[table.state], mayFact(allowed)]),
+          signs,
         };
   }
 
   const view = model.views.get(key)?.def;
 
   if (view) {
-    return near && view.purpose === ''
+    const column =
+      part.part === 'value'
+        ? view.columns[part.at - (typeRows(view).length - view.columns.length)]
+        : undefined;
+
+    if (column) {
+      return near && column.purpose === ''
+        ? undefined
+        : { title: column.name, detail: typeLabel(column), text: column.purpose, facts: [] };
+    }
+
+    // Its first line alone is on the block, cut when it is long
+    const cut = view.condition.length > LONG || view.condition.includes('\n');
+
+    return near && view.purpose === '' && !cut && !allowed
       ? undefined
       : {
           title: fullName(view),
           detail: 'View',
           text: view.purpose,
-          facts: said([STATE_WORDS[view.state], view.condition]),
+          facts: said([
+            STATE_WORDS[view.state],
+            near && !cut ? '' : view.condition,
+            mayFact(allowed),
+          ]),
         };
   }
 
@@ -106,6 +177,14 @@ export function cardOf(pointed: Pointed, model: DatabaseModel, near: boolean): C
         facts,
       };
 }
+
+// "report may read, change on some columns"
+const mayFact = (allowed: Allowed | undefined): string =>
+  allowed
+    ? `${allowed.role} may ${allowed.may
+        .map(({ does, partly }) => (partly ? `${does} on some columns` : does))
+        .join(', ')}`
+    : '';
 
 function relationCard(key: string, model: DatabaseModel): Card | undefined {
   const link = model.relations.get(key);
@@ -196,6 +275,11 @@ export class PurposeCard {
     root.replaceChildren(
       head,
       ...(card.text === '' ? [] : [line(card.text, { marginTop: '4px', whiteSpace: 'pre-line' })]),
+      ...(card.signs ?? []).map(({ icon, text }) => {
+        const row = line('', { ...muted, display: 'flex', gap: '7px', marginTop: '6px' });
+        row.append(iconOf(icon), line(text, { minWidth: '0' }));
+        return row;
+      }),
       ...card.facts.map((fact) => line(fact, { ...muted, marginTop: '4px' })),
     );
     root.hidden = false;
@@ -219,4 +303,32 @@ export class PurposeCard {
   destroy(): void {
     this.root.remove();
   }
+}
+
+const SVG = 'http://www.w3.org/2000/svg';
+
+// An icon as the interface's are, in the colour of the text it is beside
+function iconOf(name: IconName): SVGSVGElement {
+  const icon = document.createElementNS(SVG, 'svg');
+  const path = document.createElementNS(SVG, 'path');
+  const said = {
+    width: '13',
+    height: '13',
+    viewBox: '0 0 24 24',
+    fill: 'none',
+    stroke: 'currentColor',
+    'stroke-width': '1.8',
+    'stroke-linecap': 'round',
+    'stroke-linejoin': 'round',
+    'aria-hidden': 'true',
+  };
+
+  for (const [attribute, value] of Object.entries(said)) {
+    icon.setAttribute(attribute, value);
+  }
+
+  Object.assign(icon.style, { flex: 'none', marginTop: '3px' });
+  path.setAttribute('d', ICONS[name]);
+  icon.append(path);
+  return icon;
 }

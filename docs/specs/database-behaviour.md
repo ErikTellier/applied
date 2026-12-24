@@ -184,6 +184,43 @@ BE1 first, then BE2 and BE3 side by side where their files allow it.
   some taken back. Given in one call, read back field by field, and given again from what was read.
 - **The first script:** 441.8 KB of 442, as before.
 
+### BE2: the board
+
+- **A view** has an eye before its name, in its colour, then what it reads and its condition, pale, after a funnel; its own
+  columns are drawn as a table's, those of a type of the page in violet. Planned and to be removed look as a table's do.
+  Just made, its row says "Reads". From afar it keeps its eye before its name while its card is 64 pixels wide or
+  more: nothing else tells it from a table there.
+- **Its lines** (`view-lines.ts`) leave the row of what it reads, lit, and end in a dot on the side of each table: between two
+  rows, so that none looks like a relation, which goes to a column. They go round by the left when one block is over the
+  other, else across. They are no arrow of the board: nothing is saved, and they are one SVG element over the canvas, written
+  again only when a block they join moves, placed again only when the view does.
+- **The bolt and the shield** are painted with the block, in the boxes of BE1's layout, pale; not from afar, where a card is a
+  name alone. Pointed at, each has a card that names its triggers, or its rules, with what each guarantees; the table's own
+  card says the sentences alone, four of each at the most. A filter without a rule says that nobody reads the rows.
+- **A key's order:** the small number after each of its columns' names, only once an order is set.
+- **`BoardDatabase.light(focus | undefined)`**, on the desk too: `{ kind: 'role', role }` or `{ kind: 'function', id }`. A role
+  lights the tables and the views it may do something on, by a line of its own: what was only taken back from it lights
+  nothing, and what everyone may do is lit by "public". In the place of the bolt and the shield, in blue: read, add,
+  change, delete, a dot on what holds for some columns only. Emptying a table at once is shown as deleting. Relations are
+  dimmed. A function lights the tables whose triggers call it.
+- **How long it holds:** it wins over the pointer and over the state shown alone. It follows a role called otherwise, and
+  ends when something is selected on the board (the panel that asked for it is then gone), when the role or the function is
+  deleted, or when another page is opened. `view.lighting`, and `lighting` in the desk's state, say what is lit.
+- **Names alone, a role lit:** where a card has no room for the icons, the name and its schema, the schema is left out.
+- **The Table tool's bar:** Table or View. It is Table again each time the tool is taken up, so that T always makes one. The
+  view to come follows the pointer; a table to come does not, as before.
+- **The table left without the filter** is not marked on the board, as the spec says: it is in To check alone. A filter
+  off with rules, or without any, underlines the table's name, as every slip does.
+- **Icons** past the five named: `filter`, `pen`, `trash`, `before`, `after`, `extension`, from the same drawings.
+- **Other than drawn:** the relations and the groups' colours are those the application gives; a view's column of a type of
+  the page is violet, where the drawing has it grey; the dot of a partial right is drawn on the board too.
+- **Left as it is:** a view's line may pass over a block that stands between, as a relation may.
+- **A relation given another target** keeps its name, with the rest of what it says.
+- **Figures:** the first script is 441.8 KB, as before. A page of 200 tables of 15 columns opens in 1440 and 1371 ms, against 1346
+  and 1480 ms before this branch (medians of 9, in turns, on the development server of a busy PC): no difference seen.
+- **After Arrange,** `?stats` says 0 bricks drawn for up to a second: it counts those of the chunks, which the tables just moved
+  join later. They are on the screen all along; the test that read the figure once now waits for it.
+
 ### For BE2 and BE3
 
 Both read `engine.database.model`: `tables`, `types`, **`views`** and **`page`** (`PageDef`), a new model at each change

@@ -1,7 +1,7 @@
 // What a table, a column, a type or a relation is tied to (docs/specs/database-diagram.md, item 13): the
 // blocks and the relations left lit when it is pointed at or selected, the rest being dimmed, and the rows
 // that carry the tie. Pure: hover.ts says what is pointed at, view.ts lights it up.
-import { namedAt, type TypeDef } from '@applied/contracts/database';
+import { namedAt, type RightDef, type TypeDef } from '@applied/contracts/database';
 import { readersOf, readsOf, touchedBy, triggersUsing } from './access.js';
 import type { DatabaseModel, TypeBlock } from './model.js';
 import { sameName } from './table-edits.js';
@@ -15,6 +15,14 @@ export interface Focus {
   blocks: ReadonlySet<string>;
   relations: ReadonlySet<string>;
   rows: readonly { key: string; column: number }[];
+  /** What a role lit may do on each block, shown at the right of its name. */
+  may?: ReadonlyMap<string, readonly May[]>;
+}
+
+/** Something a role may do: read, add, change or delete rows; `partly` on some columns alone. */
+export interface May {
+  does: 'read' | 'add' | 'change' | 'delete';
+  partly: boolean;
 }
 
 /** What the page's panel asks to have lit, which no block is: a role, by its name ("public" for everyone), or a
@@ -182,6 +190,30 @@ export function keptLit(focus: Focus | undefined, selected: readonly Target[]): 
 
 const NOTHING: ReadonlySet<string> = new Set();
 
+// The four things shown, in the order of the panel's switches, and the actions that make each: emptying a table
+// at once deletes its rows
+const DOES = [
+  ['read', ['select']],
+  ['add', ['insert']],
+  ['change', ['update']],
+  ['delete', ['delete', 'truncate']],
+] as const;
+
+/**
+ * mayOf
+ *
+ * Args:    right: a role's line on a table or a view
+ * Returns: what it may do there, in one order whatever the line's; nothing for a line that only takes back
+ */
+export const mayOf = ({ given, partly }: Pick<RightDef, 'given' | 'partly'>): May[] =>
+  DOES.flatMap(([does, actions]) => {
+    const whole = actions.some((action) => given.includes(action));
+
+    return whole || partly.some(({ action }) => actions.some((one) => one === action))
+      ? [{ does, partly: !whole }]
+      : [];
+  });
+
 /**
  * lightingOf
  *
@@ -191,14 +223,20 @@ const NOTHING: ReadonlySet<string> = new Set();
  *          not what is asked
  */
 export function lightingOf(lighting: Lighting, model: DatabaseModel): Focus {
-  const keys =
-    lighting.kind === 'role'
-      ? [...touchedBy(model, lighting.role).blocks.values()].flatMap(({ key, may }) =>
-          may ? [key] : [],
-        )
-      : triggersUsing(model, lighting.id).map(({ key }) => key);
+  if (lighting.kind === 'function') {
+    const keys = triggersUsing(model, lighting.id).map(({ key }) => key);
+    return { blocks: new Set(keys), relations: NOTHING, rows: [] };
+  }
 
-  return { blocks: new Set(keys), relations: NOTHING, rows: [] };
+  const may = new Map<string, readonly May[]>();
+
+  for (const [key, one] of touchedBy(model, lighting.role).blocks) {
+    if (one.may) {
+      may.set(key, mayOf(one.right));
+    }
+  }
+
+  return { blocks: new Set(may.keys()), relations: NOTHING, rows: [], may };
 }
 
 /**

@@ -12,6 +12,7 @@
 import type { BlockDef, ColumnDef, TableDef, TypeDef, ViewDef } from '@applied/contracts/database';
 import {
   ICON,
+  keyRank,
   NAME_SIZE,
   NOTE_SIZE,
   RADIUS,
@@ -25,6 +26,7 @@ import {
   type TableLayout,
   type TypeLayout,
 } from '@applied/contracts/database-layout';
+import type { May } from './focus.js';
 import { columnIcon, ICONS, kindIcon, type IconName } from './icons.js';
 import type { Slips } from './slips.js';
 
@@ -97,6 +99,17 @@ const HALF_CAPITAL = 0.36;
 const NAME_GAP = 5;
 const MARK_GAP = 5;
 const ONCE = 12;
+// From one sign at the right of a name to the next, and between the first and the name
+const SIGN_STEP = ICON + 3;
+const SIGN_GAP = 8;
+// A key column's place in the key, after its name: its size and the room before it
+const RANK_SIZE = 10;
+const RANK_GAP = 5;
+const DOES = { read: 'view', add: 'plus', change: 'pen', delete: 'trash' } as const;
+// The rows of a view just made say what goes there
+const TO_SAY = 'Reads';
+// The least width of a view's card, in CSS pixels, for its icon to stand before its name from afar
+const FAR_ICON_FROM = 64;
 
 /**
  * cornerAt
@@ -165,6 +178,7 @@ export function rowsGrown(def: TableDef, layout: TableLayout, scale: number): nu
     if (column) {
       const words =
         textWidth(column.name, NAME_SIZE, column.key) +
+        (row.rank ? row.rank.width + RANK_GAP : 0) +
         row.type.width +
         (row.unique ? MARK_GAP + ONCE : 0);
       grow = Math.min(grow, (row.type.x + row.type.width - row.name.x - 10) / words);
@@ -186,6 +200,8 @@ export interface Painted {
   onDark?: boolean;
   /** The words underlined, as a slip. */
   slips?: Slips | undefined;
+  /** What the role lit may do there, in the place of its signs. */
+  may?: readonly May[] | undefined;
 }
 
 const css = (color: number): string => `#${color.toString(16).padStart(6, '0')}`;
@@ -352,28 +368,78 @@ class Pen {
     const line = layout.name;
     const side = ICON * grow;
     this.icon(
-      this.own ?? 'table',
+      this.own ?? (def.kind === 'view' ? 'view' : 'table'),
       { x: layout.icon.x, y: line.y + (line.height - side) / 2, width: side, height: side },
       this.own ? OWN : css(block.color),
       1.9,
     );
 
-    if (layout.schema) {
+    const right = this.signs(pale) ?? line.x + line.width;
+    // What a role may do is worth more than the schema when there is no room for both and the name
+    const fits = !block.may || nameAt + textWidth(def.name, NAME_SIZE, true) * grow <= right;
+    const from = fits ? nameAt : schemaAt;
+
+    if (layout.schema && fits) {
       const room = { ...line, x: schemaAt, width: layout.schema.width * grow + 0.5 };
       this.text(schemaLabel(def), room, NAME_SIZE * grow, pale, 400);
     }
 
-    const right = line.x + line.width;
-    const room = { ...line, x: nameAt, width: right - nameAt };
+    const room = { ...line, x: from, width: right - from };
     const written = this.text(def.name, room, NAME_SIZE * grow, ink, 500);
 
     if (block.slips?.has('name')) {
-      this.wave(nameAt, line.y + line.height / 2 + NAME_SIZE * grow * 0.62, written);
+      this.wave(from, line.y + line.height / 2 + NAME_SIZE * grow * 0.62, written);
     }
 
     if (layout.state) {
       this.text(STATE_WORDS[def.state], layout.state, NOTE_SIZE, pale, 400, 'right');
     }
+  }
+
+  // What stands between a table's name and its state: the signs that it has triggers and that its rows are
+  // filtered, whose room is the layout's; or, while a role is lit, what it may do there, which may take some of
+  // the name's room: where that then ends
+  private signs(pale: string): number | undefined {
+    const { layout, may } = this.block;
+
+    if (!may) {
+      if ('handles' in layout) {
+        for (const [name, at] of [
+          ['bolt', layout.triggers],
+          ['shield', layout.filtered],
+        ] as const) {
+          if (at) {
+            this.icon(name, at, pale);
+          }
+        }
+      }
+
+      return undefined;
+    }
+
+    const { card, name, state } = layout;
+    const end = state ? state.x - SIGN_GAP : layout.width - (card.y > 0 ? 0 : layout.icon.x);
+    const from = end - may.length * SIGN_STEP + (SIGN_STEP - ICON);
+    const y = name.y + (name.height - ICON) / 2;
+
+    may.forEach(({ does, partly }, at) => {
+      const x = from + at * SIGN_STEP;
+      this.icon(DOES[does], { x, y, width: ICON, height: ICON }, ACCENT, 2);
+
+      if (partly) {
+        this.dot(x + ICON - 1.5, y + ICON - 2, 1.8, ACCENT);
+      }
+    });
+
+    return from - SIGN_GAP;
+  }
+
+  private dot(x: number, y: number, radius: number, color: string): void {
+    const { brush } = this;
+    brush.fillStyle = color;
+    brush.beginPath();
+    brush.arc(x, y, radius, 0, Math.PI * 2);
+    brush.fill();
   }
 
   private row(column: ColumnDef, row: RowLayout, grow: number): void {
@@ -415,9 +481,19 @@ class Pen {
       this.text('?', { ...row.empty, width: 9 }, NOTE_SIZE * grow, PALE, 400);
     }
 
-    const name = { ...row.name, width: end - row.name.x - 8 };
+    const ranked = row.rank ? RANK_GAP + row.rank.width * grow : 0;
+    const name = { ...row.name, width: end - row.name.x - 8 - ranked };
     const written = this.text(column.name, name, NAME_SIZE * grow, INK, column.key ? 600 : 400);
     const under = middle + NAME_SIZE * grow * 0.62;
+
+    if (row.rank && block.def.kind === 'table') {
+      const at = {
+        ...row.rank,
+        x: row.name.x + written + RANK_GAP,
+        width: row.rank.width * grow + 1,
+      };
+      this.text(String(keyRank(block.def, column.id)), at, RANK_SIZE * grow, PALE, 500);
+    }
 
     if (block.slips?.has(`c${String(column.id)}`)) {
       this.wave(row.name.x, under, written);
@@ -427,22 +503,30 @@ class Pen {
       this.wave(right - typed, under, typed);
     }
 
-    if (gone) {
+    this.stateOf(column, row.box, row.name.x, written);
+  }
+
+  // A column's state over its row: struck through and what paled it ended, or a dashed line around it
+  private stateOf({ state }: ColumnDef, box: Box, from: number, written: number): void {
+    const { brush } = this;
+    const middle = box.y + box.height / 2;
+
+    if (state === 'remove') {
       brush.strokeStyle = INK;
       brush.lineWidth = Math.max(1, 1 / this.scale);
       brush.beginPath();
-      brush.moveTo(row.name.x, middle);
-      brush.lineTo(row.name.x + written, middle);
+      brush.moveTo(from, middle);
+      brush.lineTo(from + written, middle);
       brush.stroke();
       brush.globalAlpha = 1;
-    } else if (column.state === 'planned') {
+    } else if (state === 'planned') {
       brush.save();
       brush.setLineDash([3, 3]);
       brush.lineCap = 'butt';
       brush.strokeStyle = ACCENT;
       brush.lineWidth = Math.max(1, 1 / this.scale);
       brush.beginPath();
-      brush.roundRect(4.5, row.box.y + 3.5, row.box.width - 9, row.box.height - 7, 5.5);
+      brush.roundRect(4.5, box.y + 3.5, box.width - 9, box.height - 7, 5.5);
       brush.stroke();
       brush.restore();
     }
@@ -454,6 +538,8 @@ class Pen {
     const { brush } = this;
     const grow = valueGrown(this.scale);
     const words = typeRows(def);
+    // A view's own columns are its last rows
+    const columns = def.kind === 'view' ? def.columns : [];
 
     layout.rows.forEach((row, at) => {
       const { text = '', note = '', of } = words[at] ?? {};
@@ -464,24 +550,35 @@ class Pen {
         return;
       }
 
+      const column = of === 'column' ? columns[at - (words.length - columns.length)] : undefined;
+      const own = column && this.block.ownOf(column.type);
+
+      if (column?.state === 'remove') {
+        brush.globalAlpha = 0.45;
+      }
+
       if (def.kind === 'enum') {
-        brush.fillStyle = OWN;
-        brush.beginPath();
-        brush.arc(icon.x + ICON / 2, middle, 2, 0, Math.PI * 2);
-        brush.fill();
-      } else if (of === 'base' || of === 'column') {
-        const type = def.kind === 'type' ? def.type : note;
-        this.icon(kindIcon(type, this.block.ownOf(type)), icon, PALE);
+        this.dot(icon.x + ICON / 2, middle, 2, OWN);
+      } else if (column) {
+        this.icon(kindIcon(column.type, own), icon, own ? OWN : PALE);
+      } else if (def.kind === 'type') {
+        this.icon(kindIcon(def.type, this.block.ownOf(def.type)), icon, PALE);
       } else {
-        this.icon(of === 'reads' ? 'table' : 'text', icon, PALE);
+        this.icon(of === 'reads' ? 'table' : 'filter', icon, PALE);
       }
 
       const box = { ...row, x: 33, width: row.width - 44 };
-      const written = this.text(text, box, NAME_SIZE * grow, INK, 400);
+      const said = of === 'reads' && text === '' ? TO_SAY : text;
+      const ink = of === 'condition' || said !== text ? PALE : INK;
+      const written = this.text(said, box, NAME_SIZE * grow, ink, 400);
 
       if (note !== '') {
         const rest = { ...box, x: box.x + written + 12, width: box.width - written - 12 };
-        this.text(note, rest, NOTE_SIZE * grow, PALE, 400, 'right');
+        this.text(note, rest, NOTE_SIZE * grow, own ? OWN : PALE, 400, 'right');
+      }
+
+      if (column) {
+        this.stateOf(column, row, box.x, written);
       }
     });
   }
@@ -491,14 +588,23 @@ class Pen {
     const { block, scale } = this;
     const { width, height } = block.layout;
     this.card({ x: 0, y: 0, width, height });
-    const { lines, size } = farName(block.def.name, width * scale, height * scale);
+    // A view keeps its eye, which tells it from a table at any size where a name is read
+    const eye = block.def.kind === 'view' && width * scale >= FAR_ICON_FROM ? FAR_PX * 1.4 : 0;
+    const { lines, size } = farName(block.def.name, width * scale - eye, height * scale);
     const line = (size * FAR_LINE) / scale;
-    const x = farPad(width * scale) / scale;
+    const x = (farPad(width * scale - eye) + eye) / scale;
     // One line alone in a card not much higher is in its middle
     const top = Math.min(FAR_PAD.y / scale, (height - lines.length * line) / 2);
 
+    if (eye > 0 && lines.length > 0) {
+      const side = (size * 1.15) / scale;
+      const at = { x: x - eye / scale, y: top + (line - side) / 2, width: side, height: side };
+      this.icon('view', at, css(block.color), 2);
+    }
+
     lines.forEach((words, at) => {
-      const box = { x, y: top + at * line, width: width - x * 2 + 2 / scale, height: line };
+      const room = width - x * 2 + (eye + 2) / scale;
+      const box = { x, y: top + at * line, width: room, height: line };
       const written = this.text(words, box, size / scale, this.own ? OWN : INK, 500);
 
       // One line for all there is wrong in it

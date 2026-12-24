@@ -353,6 +353,26 @@ describe('DatabaseDesk', () => {
     expect(desk.get().relating).toMatchObject({ fromEnd: 'one', unenforced: true });
   });
 
+  it('keeps all that a relation says, its name first, when it goes to another table', async () => {
+    const { desk, tables, table } = await opened();
+    desk.edit((draft) => {
+      const [people = '', , orders = ''] = ['people', 'firms', 'orders'].map((name, i) =>
+        draft.addTable(newTable(name), { x: i * 400, y: 0 }),
+      );
+      const said = { name: 'orders_buyer', onDelete: 'cascade', purpose: 'Who pays' } as const;
+      return draft.relate({ table: orders }, { table: people }, said) !== undefined;
+    });
+    const [link] = tables.model.relations.values();
+    const firms = table('firms')?.key ?? '';
+    desk.setTarget(link?.key ?? '', firms);
+    expect([...tables.model.relations.values()]).toMatchObject([
+      {
+        to: firms,
+        def: { name: 'orders_buyer', onDelete: 'cascade', purpose: 'Who pays' },
+      },
+    ]);
+  });
+
   it('rings the card of a table, its name left out, and all of it from afar', async () => {
     const { tables } = await opened();
     const fields = { shape: SHAPE_TABLE, height: 84 } as BrickFields;
