@@ -20,7 +20,24 @@ export interface Pick {
   box?: { x: number; y: number; width: number; height: number };
   /** Of a database's table, the column to select in it. */
   column?: number;
+  /** Of a database page, what has no place on the board: its line is to be open in the page's panel. */
+  line?: PageLine;
 }
+
+/** What a database page holds that is no block, by its number; the extensions together have none, 0. */
+export interface PageLine {
+  kind: 'role' | 'function' | 'extension';
+  id: number;
+}
+
+/**
+ * pageLine
+ *
+ * Args:    kind, id: what the server says was found
+ * Returns: the line of the page's panel it is on, undefined for what is on the board
+ */
+export const pageLine = (kind: string | undefined, id: number): PageLine | undefined =>
+  kind === 'role' || kind === 'function' || kind === 'extension' ? { kind, id } : undefined;
 
 /**
  * lineWith

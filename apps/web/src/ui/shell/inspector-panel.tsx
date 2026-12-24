@@ -10,6 +10,7 @@ import type { Notebook, NotebookPage } from '../../api/notebook.js';
 import type { ShownInspector } from '../../board/inspector-state.js';
 import type { DatabaseDesk } from '../../database/editing/desk.js';
 import { Inspector, selectionHead, type InspectorActions } from '../inspector/index.js';
+import { usePageAsked } from '../inspector/database/open-line.js';
 import { PagePanel, type PanelFrame } from '../inspector/page.js';
 import { PrefabSection, type PrefabSectionProps } from '../inspector/prefab-section.js';
 import { loadedOnce } from '../loaded.js';
@@ -106,6 +107,8 @@ export function InspectorPanel({
   ...actions
 }: InspectorPanelProps): ReactElement {
   const database = useSyncExternalStore(desk?.subscribe ?? nothing, () => desk?.get());
+
+  usePageAsked(desk, selection !== null && selection !== undefined);
 
   // There before the first table is selected
   useEffect(() => {

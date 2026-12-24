@@ -6,6 +6,8 @@
 // (draft.ts). A trigger, a rule, a right, a role and a function have a number, given once and never again.
 import {
   COLUMN_ACTIONS,
+  fullName,
+  functionAt,
   functionName,
   MAX_EXTENSIONS,
   MAX_FUNCTIONS,
@@ -23,10 +25,12 @@ import {
   type ColumnDef,
   type FunctionDef,
   type PageDef,
+  type PolicyAction,
   type PolicyDef,
   type RightDef,
   type RoleDef,
   type SchemaAction,
+  type SchemaDef,
   type TableDef,
   type TriggerDef,
   type ViewDef,
@@ -508,32 +512,46 @@ export const deleteFunction = (page: PageDef, id: number): PageDef => ({
   functions: page.functions.filter((one) => one.id !== id),
 });
 
-/** What a role may do with a function, which is to call it: grant() of it. */
-export function grantFunction(page: PageDef, id: number, role: string, to: Grant): PageDef {
+/** The rights of something, whatever it is, with the number its next one takes; and an edit of them. */
+type Held = Righted;
+export type RightsEdit = (held: Held) => Held;
+
+/**
+ * editRights, editFunctionRights, editSchemaRights
+ *
+ * Args:    of: a table or a view; or page, with a function's number or a schema's name; edit: grant(),
+ *          explainRight() or deleteRight() of its rights
+ * Returns: the same with them so, the very one given when the edit changes nothing. A schema is there as long as
+ *          something is said of it
+ */
+export function editRights<D extends TableDef | ViewDef>(of: D, edit: RightsEdit): D {
+  const held: Held = { rights: of.rights, next: of.next };
+  const now = edit(held);
+  // Its own actions alone are asked of it: the edits are written once for every kind of right
+  return now === held ? of : { ...of, rights: now.rights as RightDef[], next: now.next };
+}
+
+export function editFunctionRights(page: PageDef, id: number, edit: RightsEdit): PageDef {
   const one = page.functions.find((made) => made.id === id);
 
   if (!one) {
     return page;
   }
 
-  const held = { rights: one.rights, next: page.next };
-  const { rights, next } = grant(held, role, 'execute', to);
+  const held: Held = { rights: one.rights, next: page.next };
+  const now = edit(held);
+  const rights = now.rights as FunctionDef['rights'];
 
-  return {
-    ...page,
-    next,
-    functions: page.functions.map((made) => (made === one ? { ...one, rights } : made)),
-  };
+  return now === held
+    ? page
+    : {
+        ...page,
+        next: now.next,
+        functions: page.functions.map((made) => (made === one ? { ...one, rights } : made)),
+      };
 }
 
-/** What a role may do in a schema: grant() of it. A schema is there as long as something is said of it. */
-export function grantSchema(
-  page: PageDef,
-  schema: string,
-  role: string,
-  action: SchemaAction,
-  to: Grant,
-): PageDef {
+export function editSchemaRights(page: PageDef, schema: string, edit: RightsEdit): PageDef {
   const name = schema.trim();
   const one = page.schemas.find((held) => sameName(held.name, name));
 
@@ -541,14 +559,71 @@ export function grantSchema(
     return page;
   }
 
-  const held = { rights: one?.rights ?? [], next: page.next };
-  const { rights, next } = grant(held, role, action, to);
-  const now = { name: one?.name ?? name, rights };
+  const held: Held = { rights: one?.rights ?? [], next: page.next };
+  const edited = edit(held);
+
+  if (edited === held) {
+    return page;
+  }
+
+  const now = { name: one?.name ?? name, rights: edited.rights as SchemaDef['rights'] };
   const schemas = one
     ? page.schemas.map((was) => (was === one ? now : was))
     : [...page.schemas, now];
 
-  return { ...page, next, schemas: schemas.filter((left) => left.rights.length > 0) };
+  return {
+    ...page,
+    next: edited.next,
+    schemas: schemas.filter((left) => left.rights.length > 0),
+  };
+}
+
+/** What a role may do with a function, which is to call it: grant() of it. */
+export const grantFunction = (page: PageDef, id: number, role: string, to: Grant): PageDef =>
+  editFunctionRights(page, id, (held) => grant(held, role, 'execute', to));
+
+/** What a role may do in a schema: grant() of it. */
+export const grantSchema = (
+  page: PageDef,
+  schema: string,
+  role: string,
+  action: SchemaAction,
+  to: Grant,
+): PageDef => editSchemaRights(page, schema, (held) => grant(held, role, action, to));
+
+/**
+ * toggled
+ *
+ * Args:    all: the actions there are, in their order; on: those that are on; action: the one pressed
+ * Returns: those that are on from now on
+ */
+export const toggled = <A extends string>(all: readonly A[], on: readonly A[], action: A): A[] =>
+  all.filter((one) => (one === action ? !on.includes(one) : on.includes(one)));
+
+/**
+ * policyActions
+ *
+ * Args:    policy: a rule on the rows; action: the one pressed
+ * Returns: the actions it is for from now on, as they are kept. None is said for all four, so the last one is
+ *          not taken away: the rule would be for all of them
+ */
+export function policyActions({ actions }: PolicyDef, action: PolicyAction): PolicyAction[] {
+  const on = actions.length === 0 ? POLICY_ACTIONS : actions;
+  const next = toggled(POLICY_ACTIONS, on, action);
+  return next.length === 0 ? actions : next;
+}
+
+/**
+ * wordFor
+ *
+ * Args:    functions: the page's; one: one of them
+ * Returns: the shortest word a trigger names it by: its name, with its schema where another has the name, with what it takes
+ *          where that is not enough
+ */
+export function wordFor(functions: readonly FunctionDef[], one: FunctionDef): string {
+  const at = functions.indexOf(one);
+  const words = [one.name, fullName(one), functionName(one)];
+  return words.find((word) => functionAt(word, functions) === at) ?? functionName(one);
 }
 
 /** The page's extensions, by their names, each once. */

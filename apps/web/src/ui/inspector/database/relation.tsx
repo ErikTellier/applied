@@ -1,5 +1,5 @@
 // A relation's panel (docs/specs/database-diagram.md, item 8 and step DB6): the columns it joins, one pair or
-// more, how many rows stand at each end, what a deletion of the row pointed at does, whether a foreign key
+// more, how many rows stand at each end, the name of its foreign key, what a deletion of the row pointed at does, whether a foreign key
 // guarantees it, its state and its description.
 import { Fragment, type ReactElement } from 'react';
 import type {
@@ -22,7 +22,7 @@ import {
   Section,
   Switch,
 } from '../controls.js';
-import { DescriptionSection, Glyph, Labelled, StateRow } from './parts.js';
+import { DescriptionSection, Glyph, Labelled, StateRow, TextRow } from './parts.js';
 
 // One row to many is never drawn by the hand, which goes from the row that points: only an agent says so
 const ONE_TO_MANY = {
@@ -114,6 +114,14 @@ export function RelationPanel({
         />
       </Section>
       <Section title="Relation">
+        <TextRow
+          label="Name"
+          value={def.name}
+          hint="None"
+          set={(name) => {
+            set({ name });
+          }}
+        />
         <Labelled label="On delete">
           <OnDeleteMenu
             def={def}

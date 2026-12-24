@@ -8,6 +8,7 @@ import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import type { Notebook } from '../../api/notebook.js';
 import { searchProject, type Found } from '../../api/project.js';
 import { Marked, SEARCH_WAIT_MS, type Pick } from '../found-text.js';
+import { askPicked } from '../inspector/database/open-line.js';
 import { PageIcon } from '../page-icon.js';
 import {
   nextRunnable,
@@ -135,6 +136,7 @@ export function CommandPalette({
     } else if (item.kind === 'page') {
       onOpenPage(item.page.id);
     } else {
+      askPicked(item.text.pick);
       onPick(item.text.pick);
     }
   };
