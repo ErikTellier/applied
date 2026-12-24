@@ -78,6 +78,7 @@ async function openFlights(page: Page): Promise<void> {
     changes: [
       { op: 'add_role', name: 'reporting' },
       { op: 'add_function', name: 'refuse_rewrite' },
+      { op: 'add_function', name: 'add_cycle' },
       {
         op: 'add_table',
         name: 'flights',
@@ -301,7 +302,10 @@ test('lights what a role may touch, and the tables a function serves', async ({ 
   expect(await lit(page)).toEqual(['flights', 'live_flights']);
 
   const refuse = await page.evaluate(
-    () => (window as unknown as Hooks).__database?.()?.model.page.functions[0]?.id ?? 0,
+    () =>
+      (window as unknown as Hooks)
+        .__database?.()
+        ?.model.page.functions.find(({ name }) => name === 'refuse_rewrite')?.id ?? 0,
   );
   await light(page, { kind: 'function', id: refuse });
   await expect.poll(() => lit(page)).toEqual(['flights', 'photos']);
@@ -336,4 +340,35 @@ test('makes a view with the Table tool, in one step', async ({ page }) => {
   await expect.poll(() => place(page, 'late_reviews')).toBeTruthy();
   await page.keyboard.press('Control+z');
   await expect.poll(() => place(page, 'late_reviews')).toBeUndefined();
+});
+
+test('follows the panel: a role or a function open there, and what a view reads', async ({
+  page,
+}) => {
+  await openFlights(page);
+  const panel = page.getByRole('complementary', { name: 'Inspector' });
+  const role = panel.getByRole('button', { name: 'role reporting', exact: true });
+  await role.click();
+  await expect.poll(() => lit(page)).toEqual(['flights', 'live_flights']);
+  await expect.poll(() => saysRights(page, 'flights')).toBe(true);
+  // One line at a time: the function's light takes the place of the role's
+  const refuse = panel.getByRole('button', { name: 'function refuse_rewrite()', exact: true });
+  await refuse.click();
+  await expect.poll(() => lit(page)).toEqual(['flights', 'photos']);
+  // One that no trigger calls leaves the page as it is
+  await panel.getByRole('button', { name: 'function add_cycle()', exact: true }).click();
+  await expect.poll(() => lit(page)).toBeUndefined();
+
+  // A table added to what the view reads, in its panel: its line is on the board at once
+  const view = await placed(page, 'live_flights');
+  await page.mouse.click(view.x + view.width / 2, view.y + 10);
+  await expect(panel.getByRole('button', { name: /^Reads 1/u })).toContainText('flights');
+  await pointAway(page);
+  const lines = page.getByTestId('view-lines').locator('path');
+  await expect(lines).toHaveCount(1);
+  await panel.getByRole('button', { name: 'Add what it reads' }).click();
+  await page.getByRole('menuitemradio', { name: 'photos', exact: true }).click();
+  await expect(panel.getByRole('button', { name: /^Reads 2/u })).toContainText('photos');
+  await expect(lines).toHaveCount(2);
+  await expect.poll(() => lit(page)).toEqual(['flights', 'live_flights', 'photos']);
 });

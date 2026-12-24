@@ -125,6 +125,7 @@ export class ViewLines {
   // The origin the paths are written from: numbers as large as the board's lose their fractions there
   private originX = 0;
   private originY = 0;
+  private anchored = false;
   private readonly placed = { x: NaN, y: NaN, scale: NaN };
 
   /** Args: canvas: the board's, under the lines */
@@ -231,6 +232,7 @@ export class ViewLines {
     this.group.replaceChildren(...this.shown.flatMap(({ path, dot }) => [path, dot]));
     this.root.style.display = this.shown.length === 0 ? 'none' : 'block';
     this.placed.x = NaN;
+    this.anchored = false;
   }
 
   private write({ path, dot, boxes }: Shown, from: Box, to: Box): void {
@@ -247,7 +249,9 @@ export class ViewLines {
       return;
     }
 
-    if (Number.isNaN(this.placed.x)) {
+    // Of the first line written: all of them are placed together
+    if (!this.anchored) {
+      this.anchored = true;
       this.originX = from.x;
       this.originY = from.y;
     }

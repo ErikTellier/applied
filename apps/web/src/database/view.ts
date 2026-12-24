@@ -108,6 +108,8 @@ export class DatabaseView {
   lighting: Lighting | undefined;
   /** The selection's version when it was asked: one made since ends it (editing/desk.ts). */
   lightingSince = -1;
+  // What that lights, undefined too for a function that no trigger calls
+  private lights: Focus | undefined;
   // The page's own part as last seen, to follow a role by its number when it is called otherwise
   private pageSeen: DatabaseModel['page'] | undefined;
   private readonly abort = new AbortController();
@@ -453,7 +455,7 @@ export class DatabaseView {
   // The views whose lines are shown: those selected, and the one pointed at
   private linesOf(model: DatabaseModel, selected: readonly Target[]): [string, string][] {
     const { hoverTarget: hovered } = this;
-    const alone = this.lighting !== undefined || this.only !== undefined;
+    const alone = this.lights !== undefined || this.only !== undefined;
     const views = new Set(
       [...selected, ...(hovered && !alone && !this.hushed ? [hovered] : [])].flatMap(({ key }) =>
         model.views.has(key) ? [key] : [],
@@ -564,6 +566,8 @@ export class DatabaseView {
     const hovered = this.hoverTarget;
     const selected = this.selectedTargets(model);
     const { only, lighting } = this;
+    const lights = lighting && lightingOf(lighting, model);
+    this.lights = lights;
     const pairs = this.linesOf(model, selected);
     this.joined = new Set(pairs.map(([view]) => view));
 
@@ -571,15 +575,14 @@ export class DatabaseView {
       this.lines.pairs = pairs;
     }
 
-    this.blocks.faint = only !== undefined && lighting === undefined;
+    this.blocks.faint = only !== undefined && lights === undefined;
     const next = this.hushed
       ? undefined
-      : lighting !== undefined
-        ? lightingOf(lighting, model)
-        : only !== undefined
+      : (lights ??
+        (only !== undefined
           ? keptLit(inState(model, only), selected)
           : (keptLit(hovered && focusOf([hovered], model, this.typeOf), selected) ??
-            focusOf(selected, model, this.typeOf));
+            focusOf(selected, model, this.typeOf))));
 
     if (next === undefined && this.focus === undefined) {
       return;

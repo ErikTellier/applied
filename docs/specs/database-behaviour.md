@@ -202,7 +202,8 @@ BE1 first, then BE2 and BE3 side by side where their files allow it.
   lights the tables and the views it may do something on, by a line of its own: what was only taken back from it lights
   nothing, and what everyone may do is lit by "public". In the place of the bolt and the shield, in blue: read, add,
   change, delete, a dot on what holds for some columns only. Emptying a table at once is shown as deleting. Relations are
-  dimmed. A function lights the tables whose triggers call it.
+  dimmed. A function lights the tables whose triggers call it; one that no trigger calls lights nothing, and dims
+  nothing.
 - **How long it holds:** it wins over the pointer and over the state shown alone. It follows a role called otherwise, and
   ends when something is selected on the board (the panel that asked for it is then gone), when the role or the function is
   deleted, or when another page is opened. `view.lighting`, and `lighting` in the desk's state, say what is lit.

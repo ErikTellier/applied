@@ -220,12 +220,13 @@ export const mayOf = ({ given, partly }: Pick<RightDef, 'given' | 'partly'>): Ma
  * Args:    lighting: a role or a function; model: the page's
  * Returns: what it lights: the tables and the views a role may do something on, by a line of its own (one that
  *          only takes back lights nothing); the tables whose triggers call the function. No relation: they are
- *          not what is asked
+ *          not what is asked. Undefined for a function that no trigger calls: it is called otherwise, and a page
+ *          dimmed whole would say nothing of it
  */
-export function lightingOf(lighting: Lighting, model: DatabaseModel): Focus {
+export function lightingOf(lighting: Lighting, model: DatabaseModel): Focus | undefined {
   if (lighting.kind === 'function') {
     const keys = triggersUsing(model, lighting.id).map(({ key }) => key);
-    return { blocks: new Set(keys), relations: NOTHING, rows: [] };
+    return keys.length === 0 ? undefined : { blocks: new Set(keys), relations: NOTHING, rows: [] };
   }
 
   const may = new Map<string, readonly May[]>();

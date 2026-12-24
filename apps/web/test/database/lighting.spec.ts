@@ -68,8 +68,10 @@ const model: DatabaseModel = {
   page: addFunction(withRole, { name: 'refuse' })?.page ?? withRole,
 };
 
-const lit = (...given: Parameters<typeof lightingOf>): string[] =>
-  [...lightingOf(...given).blocks].sort();
+const lit = (...given: Parameters<typeof lightingOf>): string[] | undefined => {
+  const blocks = lightingOf(...given)?.blocks;
+  return blocks && [...blocks].sort();
+};
 
 describe('lightingOf', () => {
   it('lights what a role may touch: not what was taken back, nor what everyone may', () => {
@@ -78,10 +80,10 @@ describe('lightingOf', () => {
     expect(lit({ kind: 'role', role: 'nobody' }, model)).toEqual([]);
   });
 
-  it('lights the tables whose triggers call a function', () => {
+  it('lights the tables whose triggers call a function, and dims nothing when there is none', () => {
     const id = model.page.functions[0]?.id ?? 0;
     expect(lit({ kind: 'function', id }, model)).toEqual(['#4']);
-    expect(lit({ kind: 'function', id: 99 }, model)).toEqual([]);
+    expect(lit({ kind: 'function', id: 99 }, model)).toBeUndefined();
   });
 });
 

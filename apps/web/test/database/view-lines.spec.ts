@@ -46,4 +46,30 @@ describe('ViewLines', () => {
     lines.destroy();
     expect(host.children).toHaveLength(1);
   });
+
+  it('puts the lines of two views each at its own tables', () => {
+    const host = document.createElement('div');
+    const canvas = document.createElement('canvas');
+    host.append(canvas);
+    const lines = new ViewLines(canvas);
+    // Each view under the table it reads: the line ends on the left side of that table
+    const boxes = new Map([
+      ['a', box(0, 400, 84)],
+      ['under a', box(0, 0, 188)],
+      ['b', box(900, 700, 84)],
+      ['under b', box(900, 100, 188)],
+    ]);
+    lines.pairs = [
+      ['a', 'under a'],
+      ['b', 'under b'],
+    ];
+    const view = { centerX: 0, centerY: 0, scale: 1 };
+    lines.draw(view, { width: 0, height: 0 }, (key) => boxes.get(key));
+    const placed = host.querySelector('g')?.getAttribute('transform') ?? '';
+    const [x = NaN] = (/-?[\d.]+/u.exec(placed) ?? []).map(Number);
+    const ends = [...host.querySelectorAll('circle')].map(
+      (dot) => x + Number(dot.getAttribute('cx')),
+    );
+    expect(ends).toEqual([0, 900]);
+  });
 });
