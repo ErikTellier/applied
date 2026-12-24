@@ -1,6 +1,6 @@
 # One simple app: write first, settings beside the object, and what was missing
 
-- **Status:** Proposed on 2026-12-24, waiting for the user's approval. Nothing is built.
+- **Status:** Approved by the user on 2026-12-24 ("spec ok"), to be built all at once, as simply and as fast as possible.
 - **Depends on:** `whiteboard-shell.md`, `layers-and-modes.md`, `quick-connect.md`, `rich-text.md`, `copy-paste.md`,
   `variables-and-prefabs.md` (Play), `variables-pages.md`, `database-diagram.md`, `mcp.md`, all built.
 - **What it adds, plainly:** no new kind of page. The same app with fewer buttons; writing on the board makes the objects;
@@ -130,17 +130,19 @@ The measure is speed: in the prototype, five linked boxes, a note, a value and t
 
 ## How it is built
 
-Three lanes at most run together, each on its own files. Every step is usable alone and merged alone.
+Three lanes at most run together. The user asked for all of it in parallel, so steps 1, 2 and 3 start together, and 4 to 7
+each as soon as a lane ends. Each lane keeps its logic in files of its own and touches the shared ones (`board-engine.ts`,
+`board-page.tsx`) by a few lines, so that they join easily.
 
-| Step | What                                                        | With                          |
-| ---- | ----------------------------------------------------------- | ----------------------------- |
-| 1    | Design system in the code, one table of settings (A 1 to 8) | alone: the others stand on it |
-| 2    | Writing first, pasted lists (B)                             | 3 and 4                       |
-| 3    | The screens' bar, Play here, downloads (C)                  | 2 and 4                       |
-| 4    | Text that links (E)                                         | 2 and 3                       |
-| 5    | The small table and pasted cells (D)                        | 6 and 7                       |
-| 6    | Remarks (F)                                                 | 5 and 7                       |
-| 7    | Tidying (G)                                                 | 5 and 6                       |
+| Step | What                                                        |
+| ---- | ----------------------------------------------------------- |
+| 1    | Design system in the code, one table of settings (A 1 to 8) |
+| 2    | Writing first, pasted lists (B)                             |
+| 3    | The screens' bar, Play here, downloads (C)                  |
+| 4    | Text that links (E)                                         |
+| 5    | The small table and pasted cells (D)                        |
+| 6    | Remarks (F)                                                 |
+| 7    | Tidying (G)                                                 |
 
 ## Acceptance criteria
 
@@ -166,11 +168,9 @@ Three lanes at most run together, each on its own files. Every step is usable al
 
 ## Open questions
 
-1. **The page that plays, made of pictures** (recommended: exact, small to build, but its words cannot be selected), or
-   rebuilt as real HTML (words can be selected and it can stretch; a much larger step, and it may differ from the board)?
-2. **The keys C and E:** C for a remark and E for the eraser are not in the board's table of tool keys
-   (`board-engine.ts`). Is another pair wanted?
+Answered by the approval, as recommended: the page that plays is made of the screens' pictures; C pins a remark and E is the
+eraser (neither is in the board's table of tool keys today).
 
 ## Validation
 
-Approved by: _waiting_
+Approved by the user on 2026-12-24.
