@@ -50,7 +50,7 @@
   {
     "op": "add_function",
     "schema": "stock",
-    "name": "copy_no_delete",
+    "name": "copy_keep_rows",
     "purpose": "A copy is withdrawn, never deleted"
   },
   {
@@ -116,7 +116,7 @@
   {
     "op": "add_function",
     "schema": "lending",
-    "name": "loan_no_delete",
+    "name": "loan_keep_rows",
     "purpose": "A loan is never deleted"
   },
   {
@@ -188,7 +188,7 @@
   {
     "op": "add_function",
     "schema": "team",
-    "name": "person_no_delete",
+    "name": "person_keep_rows",
     "purpose": "Who left is marked as gone, never deleted"
   },
   {
@@ -709,7 +709,7 @@
       {
         "name": "no_orphan",
         "when": "before",
-        "function": "stock.copy_no_delete",
+        "function": "stock.copy_keep_rows",
         "purpose": "A shelf that holds copies is not deleted",
         "on": ["delete"]
       }
@@ -785,9 +785,9 @@
         "on": ["update"]
       },
       {
-        "name": "no_delete",
+        "name": "keep_rows",
         "when": "before",
-        "function": "stock.copy_no_delete",
+        "function": "stock.copy_keep_rows",
         "purpose": "A copy is withdrawn, never deleted",
         "on": ["delete"]
       },
@@ -1053,9 +1053,9 @@
         "on": ["insert", "update(back_at)"]
       },
       {
-        "name": "no_delete",
+        "name": "keep_rows",
         "when": "before",
-        "function": "lending.loan_no_delete",
+        "function": "lending.loan_keep_rows",
         "purpose": "A loan is never deleted",
         "on": ["delete"]
       },
@@ -1373,9 +1373,9 @@
         "on": ["update"]
       },
       {
-        "name": "no_delete",
+        "name": "keep_rows",
         "when": "before",
-        "function": "team.person_no_delete",
+        "function": "team.person_keep_rows",
         "purpose": "Who left is marked as gone, never deleted",
         "on": ["delete"]
       }
@@ -1606,7 +1606,7 @@
         "statement": true
       },
       {
-        "name": "no_delete",
+        "name": "keep_rows",
         "when": "before",
         "function": "intake.delivery_no_more",
         "purpose": "A supplier who delivered is kept",

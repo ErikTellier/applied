@@ -87,7 +87,7 @@ const own = [
     ['insert', 'update(number)'],
     'The number of an edition is a valid one',
   ],
-  ['stock.copy', 'no_delete', 'before', ['delete'], 'A copy is withdrawn, never deleted'],
+  ['stock.copy', 'keep_rows', 'before', ['delete'], 'A copy is withdrawn, never deleted'],
   [
     'stock.copy',
     'one_shelf',
@@ -149,7 +149,7 @@ const own = [
     ['insert', 'update(back_at)'],
     "A copy's state follows its loan",
   ],
-  ['lending.loan', 'no_delete', 'before', ['delete'], 'A loan is never deleted'],
+  ['lending.loan', 'keep_rows', 'before', ['delete'], 'A loan is never deleted'],
   [
     'lending.loan',
     'no_empty',
@@ -211,7 +211,7 @@ const own = [
     ['insert', 'delete'],
     'Loans due on a day of closure are pushed back',
   ],
-  ['team.person', 'no_delete', 'before', ['delete'], 'Who left is marked as gone, never deleted'],
+  ['team.person', 'keep_rows', 'before', ['delete'], 'Who left is marked as gone, never deleted'],
   ['team.shift', 'one_place', 'before', ['insert', 'update'], 'Nobody is on two shifts at once'],
   [
     'team.duty',
@@ -248,13 +248,13 @@ const own = [
     'Purchasing is told of every change',
     { statement: true },
   ],
-  ['intake.supplier', 'no_delete', 'before', ['delete'], 'A supplier who delivered is kept'],
+  ['intake.supplier', 'keep_rows', 'before', ['delete'], 'A supplier who delivered is kept'],
 ];
 // Three guards are shared by the tables of one schema: they refuse, whatever the table
 const shared = new Map([
   ['trail.signin final', 'trail.event_final'],
-  ['stock.shelf no_orphan', 'stock.copy_no_delete'],
-  ['intake.supplier no_delete', 'intake.delivery_no_more'],
+  ['stock.shelf no_orphan', 'stock.copy_keep_rows'],
+  ['intake.supplier keep_rows', 'intake.delivery_no_more'],
 ]);
 
 for (const [table, name, act, on, purpose, more] of own) {
