@@ -53,7 +53,7 @@ pub const MAX_PROPERTIES: usize = 3;
 /// flag). A brick's lock, order, groups and frame are always its copy's own; so are the place and
 /// the name of the copy itself. The last two are its links (play.rs), which are no values of the brick:
 /// what compares and takes fields passes over them, prefab_links.rs carries them.
-pub const FIELDS: [&str; 29] = [
+pub const FIELDS: [&str; 30] = [
     "place",
     "size",
     "fill",
@@ -83,6 +83,7 @@ pub const FIELDS: [&str; 29] = [
     "name",
     "pressLink",
     "hoverLink",
+    "definition",
 ];
 
 const PLACE: usize = 0;
@@ -172,6 +173,7 @@ pub fn field_differs(a: &BrickFields, b: &BrickFields, field: usize) -> bool {
         24 => a.style_more != b.style_more,
         25 => a.hidden != b.hidden,
         26 => a.name != b.name,
+        29 => a.definition != b.definition,
         _ => false,
     }
 }
@@ -229,6 +231,7 @@ fn take_field(into: &mut BrickFields, from: &BrickFields, field: usize) {
         24 => into.style_more = from.style_more.clone(),
         25 => into.hidden = from.hidden,
         26 => into.name = from.name.clone(),
+        29 => into.definition = from.definition.clone(),
         _ => {}
     }
 }
@@ -383,6 +386,7 @@ fn whole_patch(brick: &BrickFields) -> BrickPatch {
         clip: Some(brick.clip),
         layout_more: Some(brick.layout_more.clone()),
         style_more: Some(brick.style_more.clone()),
+        definition: Some(brick.definition.clone()),
         hidden: Some(brick.hidden),
         name: Some(brick.name.clone()),
     }
@@ -1530,6 +1534,7 @@ fn wrap_in_frame(
         clip: false,
         layout_more: String::new(),
         style_more: String::new(),
+        definition: String::new(),
         hidden: false,
         name: String::new(),
     };

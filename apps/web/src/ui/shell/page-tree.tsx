@@ -88,6 +88,7 @@ import {
   BoardKindIcon,
   FolderIcon,
   VariablesKindIcon,
+  DatabaseKindIcon,
   NewFolderIcon,
   TreeFoldIcon,
   TreeMoreIcon,
@@ -329,12 +330,12 @@ export function PageTree({
     }
   }
 
-  // A whiteboard (or a variables page) made in a folder, under a page or after one; its title then
+  // A whiteboard (or a page of another kind) made in a folder, under a page or after one; its title then
   // ready to type
   const addWhiteboard = (
     section: number,
     place: { parent?: number; after?: number },
-    kind: PageKind = 'whiteboard',
+    kind?: PageKind,
   ): void => {
     setAwaited({ kind: 'page', known: new Set(notebook.pages.map((entry) => entry.id)) });
     foldFolder(section, false);
@@ -345,7 +346,7 @@ export function PageTree({
 
     // Put after `after` by the engine, in the step of its making
     const options = {
-      ...(kind === 'variables' ? { kind } : {}),
+      ...(kind ? { kind } : {}),
       ...(place.after === undefined ? {} : { after: place.after }),
     };
 
@@ -357,8 +358,9 @@ export function PageTree({
   };
 
   // The header's + and N: a whiteboard in the current page's folder, right after it; the same for a
-  // variables page (docs/specs/variables-pages.md, item 1)
-  const newPage = (kind: PageKind): void => {
+  // variables page (docs/specs/variables-pages.md, item 1) and a database page
+  // (docs/specs/database-diagram.md, item 1)
+  const newPage = (kind?: PageKind): void => {
     const section = newPageFolder(notebook, page);
 
     if (section !== undefined) {
@@ -366,10 +368,13 @@ export function PageTree({
     }
   };
   const newWhiteboard = (): void => {
-    newPage('whiteboard');
+    newPage();
   };
   const newVariables = (): void => {
     newPage('variables');
+  };
+  const newDatabase = (): void => {
+    newPage('database');
   };
 
   const newFolder = (parent?: number): void => {
@@ -777,12 +782,15 @@ export function PageTree({
     return {
       label,
       entries: [
-        // A whiteboard or a variables page made in this folder, as the header's + offers them
+        // A page of each kind made in this folder, as the header's + offers them
         item('New whiteboard', <BoardKindIcon />, () => {
           addWhiteboard(section.id, {});
         }),
         item('New variables page', <VariablesKindIcon />, () => {
           addWhiteboard(section.id, {}, 'variables');
+        }),
+        item('New database page', <DatabaseKindIcon />, () => {
+          addWhiteboard(section.id, {}, 'database');
         }),
         item('New folder', <NewFolderIcon />, () => {
           newFolder(section.id);
@@ -991,6 +999,7 @@ export function PageTree({
     entries: [
       item('New whiteboard', <BoardKindIcon />, newWhiteboard, { shortcut: 'N' }),
       item('New variables page', <VariablesKindIcon />, newVariables),
+      item('New database page', <DatabaseKindIcon />, newDatabase),
       item('New folder', <NewFolderIcon />, () => {
         newFolder();
       }),
@@ -1018,7 +1027,7 @@ export function PageTree({
           ? pageMenu(menu)
           : spaceMenu();
 
-  // The + menu: a whiteboard or a folder
+  // The + menu: a page of each kind or a folder
   const newEntries: MenuEntry[] = [
     {
       kind: 'item',
@@ -1038,6 +1047,15 @@ export function PageTree({
       onPick: () => {
         setNewMenu(undefined);
         newVariables();
+      },
+    },
+    {
+      kind: 'item',
+      label: 'Database',
+      icon: <DatabaseKindIcon />,
+      onPick: () => {
+        setNewMenu(undefined);
+        newDatabase();
       },
     },
     separator,
@@ -1153,14 +1171,11 @@ export function PageTree({
         onRename={(name) => {
           setRenaming(undefined);
 
-          if (name === undefined) {
-            return;
-          }
-
-          if (row.kind === 'folder') {
+          // Given up, a page's title is written as it was: the keyboard then goes where it goes after one
+          if (row.kind === 'page') {
+            on.renamePage(row.page.id, name ?? row.page.title).catch(() => undefined);
+          } else if (name !== undefined) {
             on.renameSection(row.section.id, name);
-          } else {
-            on.renamePage(row.page.id, name).catch(() => undefined);
           }
         }}
         onMenu={(x, y) => {

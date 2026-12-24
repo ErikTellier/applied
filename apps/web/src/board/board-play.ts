@@ -1528,14 +1528,20 @@ export class BoardPlay {
   }
 
   // The line from the object selected to where its press leads, and the handle to drag onto a frame:
-  // in Advanced alone, as Simplified is a plain whiteboard (docs/specs/variables-and-prefabs.md, item 34)
+  // on nothing of a database, which is of no screen, and in Advanced alone, as Simplified is a plain whiteboard (docs/specs/variables-and-prefabs.md, item 34)
   private showLines(): void {
     const selected =
       this.state.playing || mode() === 'simplified' ? undefined : this.state.selected;
     const key = selected && `#${String(selected.id)}`;
     const fields = key === undefined ? undefined : this.board.fieldsOf(key);
 
-    if (!selected || key === undefined || !fields || fields.locked) {
+    if (
+      !selected ||
+      key === undefined ||
+      !fields ||
+      fields.locked ||
+      fields.definition !== undefined
+    ) {
       if (this.linesShown !== '') {
         this.lines.replaceChildren();
         this.linesShown = '';

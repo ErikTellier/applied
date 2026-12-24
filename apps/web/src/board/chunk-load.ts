@@ -105,6 +105,7 @@ export async function loadChunk(url: string, load: typeof fetch = fetch): Promis
             more: chunk.parents.more,
             name: chunk.parents.name,
             style: chunk.parents.style,
+            definition: chunk.parents.definition,
           },
   };
 }

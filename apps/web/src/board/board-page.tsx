@@ -31,7 +31,6 @@ import { selectionTab } from '../ui/inspector/selection-tab.js';
 import { PageTree, treeSearch } from '../ui/shell/page-tree.js';
 import { pagePath } from '../ui/shell/page-tree-rows.js';
 import { TopBar } from '../ui/shell/top-bar.js';
-import { PlayBar } from '../ui/shell/play-bar.js';
 import { PlayContext } from '../ui/inspector/play-context.js';
 import { Dock } from '../ui/shell/dock.js';
 import { ToolBar } from '../ui/shell/tool-bar.js';
@@ -40,7 +39,7 @@ import type { RibbonAction, RibbonCommand } from '../ui/shell/commands.js';
 import type { Pick as Found } from '../ui/found-text.js';
 import { loadedOnce } from '../ui/loaded.js';
 import { toggleMode, useSimplified } from '../ui/shell/mode.js';
-import { ZoomMenu } from '../ui/zoom-menu.js';
+import { loadZoomMenu, ZoomMenu } from '../ui/zoom-menu.js';
 import { CARD_SIZE, startBoard, ZOOM_STEP, type BoardEngine } from './board-engine.js';
 import { settingsOf, type Notebook } from '../api/notebook.js';
 import { probe } from '../session/probe.js';
@@ -114,6 +113,17 @@ const layers = loadedOnce(() =>
 // right-click comes later
 const ContextMenu = lazy(() =>
   import('../ui/shell/context-menu.js').then((module) => ({ default: module.ContextMenu })),
+);
+// Play's bar, fetched as the board is shown, outside the first script, to be there when Play starts. Not by
+// React.lazy: React spaces out what it reveals, and this one, which shows nothing yet, would hold back
+// the inspector, whose arrival moves the board's middle
+const playBar = loadedOnce(() =>
+  import('../ui/shell/play-bar.js').then((module) => module.PlayBar),
+);
+// What is written and dragged on a database page (docs/specs/database-diagram.md, items 5 to 11), over its
+// board; not by React.lazy either, for the same reason
+const databaseLayer = loadedOnce(() =>
+  import('../ui/database/database-layer.js').then((module) => module.DatabaseLayer),
 );
 // Where the inspector's being shown is remembered
 const INSPECTOR_KEY = 'applied.inspector';
@@ -516,6 +526,8 @@ function Shell({
   const page = shell?.notebook.pages.find((candidate) => candidate.id === shell.page);
   // A variables page covers the board's area with its lines, its inspector in the inspector's place
   const variablesPage = page?.kind === 'variables';
+  // A database page: a board whose shapes give way to tables (docs/specs/database-diagram.md)
+  const database = page?.kind === 'database';
   const projectKey = shell?.title ?? '';
   // The variables page last used (docs/specs/variables-pages.md, items 15 and 16)
   const lastVariables = shell
@@ -621,6 +633,7 @@ function Shell({
       void import('../ui/shell/context-menu.js');
       void treeSearch.load();
       void loadProjectMenu();
+      void loadZoomMenu();
       void cardDropTile.load();
     }
   }, [engine]);
@@ -916,7 +929,7 @@ function Shell({
 
   // What Ctrl+K or the tree's search found: its page opened on it
   const pickFound = (pick: Found): void => {
-    engine?.notebook.find(pick.page, pick.box, pick.object);
+    engine?.notebook.find(pick.page, pick.box, pick.object, pick.column);
   };
   // The inspector hidden or shown, from its header or from the top bar
   const toggleInspector = (): void => {
@@ -1042,14 +1055,11 @@ function Shell({
               openPage: (id) => {
                 engine.notebook.openPage(id);
               },
-              // A title kept in the tree: the keyboard back to the board, its tools' letters with
-              // it, as the page's header does
-              renamePage: async (id, title) => {
-                try {
-                  await engine.notebook.renamePage(id, title);
-                } finally {
-                  engine.focus();
-                }
+              // A title written in the tree, or left as it was: the keyboard back to the board at once,
+              // its tools' letters with it, as the page's header does
+              renamePage: (id, title) => {
+                engine.focus();
+                return engine.notebook.renamePage(id, title);
               },
             }}
             save={shell.save}
@@ -1198,7 +1208,7 @@ function Shell({
             {/* A page of the lists over the board: its card's tile where it would land */}
             {cardDrop && <cardDropTile.Slot drop={cardDrop} />}
             {/* Play's bar (docs/specs/variables-and-prefabs.md, item 34) */}
-            {engine && <PlayBar play={engine.play} />}
+            {engine && <playBar.Slot play={engine.play} />}
             {/* The blocks that calculate (docs/specs/formulas.md, step 3): none over a
                 variables page, whose engine sleeps, so that no loop follows the board's view there */}
             {engine && (
@@ -1209,6 +1219,7 @@ function Shell({
                 pages={shell?.notebook.pages}
               />
             )}
+            {database && shell?.desk && !hidden && <databaseLayer.Slot desk={shell.desk} />}
             {engine && shell && (
               <ZoomMenu
                 zoom={shell.zoom}
@@ -1249,8 +1260,9 @@ function Shell({
             )}
             {shell?.empty && !hidden && !variablesPage && (
               <p className="empty-hint">
-                An empty whiteboard. Draw with the tools below, paste an image or a text, or press +
-                to insert a picture, an icon or a page card.
+                {database
+                  ? 'An empty database. Press T for a table, then write: Enter gives the next column. Drag from a column to another table to relate them.'
+                  : 'An empty whiteboard. Draw with the tools below, paste an image or a text, or press + to insert a picture, an icon or a page card.'}
               </p>
             )}
             {engine && shell && !hidden && !variablesPage && (
@@ -1265,6 +1277,7 @@ function Shell({
                 </PageDesignContext>
                 <Dock
                   tool={shell.tool}
+                  database={database}
                   shape={(toolSettings ?? engine.toolSettings.get()).shapes.shape}
                   onTool={chooseTool}
                   onImage={() => {
@@ -1323,6 +1336,7 @@ function Shell({
                         set={(settings) => {
                           engine.notebook.setSettings(page.id, settings);
                         }}
+                        light={database}
                         agents={agents?.mode}
                         onAgents={() => {
                           setAgentsOpen(!agentsOpen);
@@ -1402,6 +1416,7 @@ function Shell({
                     engine.focus();
                   }}
                   selection={inspector}
+                  desk={database ? shell.desk : undefined}
                   selectionColours={<ColoursSection selection />}
                   formula={
                     // Waited for alone: the inspector stays, and the board beside it with it

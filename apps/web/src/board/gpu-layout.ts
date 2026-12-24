@@ -198,9 +198,12 @@ export const BORDER_HALVES_MASK = 0x1f;
  * one test what it leaves to another pass: a box filled with a picture, drawn whole by the
  * pictures' layer (board-images.ts), or with a style past its columns, drawn by the styled layer
  * (board-styled.ts, docs/specs/inspector-looks.md), and a note whose own shadow replaces the fixed one.
+ * On a frame, which has no such shadow, that last mark is a database's group (GROUP_FLAG), painted in pale
+ * shades of its colour (docs/specs/database-diagram.md, step DB6).
  */
 export const PICTURE_FLAG = 0x40;
 export const OWN_SHADOW_FLAG = 0x20;
+export const GROUP_FLAG = OWN_SHADOW_FLAG;
 
 /**
  * fillFlags
@@ -466,11 +469,16 @@ export function toGpuLayout(chunk: Chunk): ArrayBuffer {
   }
 
   // The bodies softened by their look, the notes with a shadow in it (docs/specs/inspector-looks.md)
-  const { index: styled, style } = chunk.parents;
+  const { index: styled, style, definition } = chunk.parents;
 
   for (let n = 0; n < styled.length; n += 1) {
+    const i = value(styled, n);
+
+    if (definition[n]) {
+      mark(bytes, i, GROUP_FLAG);
+    }
+
     if (style[n]) {
-      const i = value(styled, n);
       const pictured = (chunk.imageIndex[i] ?? NO_IMAGE_INDEX) !== NO_IMAGE_INDEX;
       mark(bytes, i, effectFlags(shapeAt(bytes, i), pictured, style[n]));
     }

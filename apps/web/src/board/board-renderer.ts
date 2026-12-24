@@ -64,6 +64,7 @@ import { showsEffects } from './effect-kinds.js';
 import type { EffectsSource } from './effects.js';
 import { BoardIcons } from './board-icons.js';
 import { BoardImages } from './board-images.js';
+import type { BoardDatabase } from '../database/board-database.js';
 import type { BoardPlots } from './board-plots.js';
 import type { BoardSurfaces } from './board-surfaces.js';
 import { UploadsLayer } from './uploads-layer.js';
@@ -272,6 +273,8 @@ export class BoardRenderer {
   // its code is there (plot-code.ts)
   private readonly plotLayer = new Container();
   private plots: BoardPlots | undefined;
+  // The tables of a page (docs/specs/database-diagram.md), once the engine has them
+  private tables: BoardDatabase | undefined;
   private surfaces: BoardSurfaces | undefined;
   private readonly icons: BoardIcons;
   /** The pictures being added: their waiting boxes, the drop outline, the messages. */
@@ -301,7 +304,7 @@ export class BoardRenderer {
     }
   >();
   // The live layer, its mesh, and the editing API over it
-  private readonly live: LiveLayer;
+  readonly live: LiveLayer;
   private liveMesh: Mesh<Geometry, Shader> | undefined;
   // The bricks drawn with a style past their columns (docs/specs/inspector-looks.md)
   private readonly styled: StyledLayer;
@@ -404,6 +407,7 @@ export class BoardRenderer {
   // The description's poll: its timer, and whether a request is out
   private syncTimer: number | undefined;
   private syncing = false;
+  private asking = Promise.resolve();
   /** Called once chunks held were baked again, by another page or an agent: their bricks may have
    * moved under the pointer. */
   onBaked: () => void = () => undefined;
@@ -771,6 +775,7 @@ export class BoardRenderer {
     this.images.destroy();
     this.icons.destroy();
     this.plots?.destroy();
+    this.tables?.destroy();
     this.surfaces?.destroy();
     this.backdrop?.destroy();
     this.uploads.destroy();
@@ -779,6 +784,29 @@ export class BoardRenderer {
     window.clearTimeout(this.programsTimer);
     boardPrograms.detach();
     this.gl.destroy({ removeView: true });
+  }
+
+  /** The tables drawn with the board from now on, with the plots, over the bricks. */
+  drawTables(tables: BoardDatabase): void {
+    if (this.abort.signal.aborted) {
+      tables.destroy();
+      return;
+    }
+
+    this.tables = tables;
+    this.plotLayer.addChild(tables.layer);
+    this.overlay.ringOf = tables.view.ringOf;
+    tables.view.attach({
+      canvas: this.gl.canvas,
+      selection: this.selection,
+      view: () => this.view,
+      viewport: () => this.viewport,
+      upload: (source) => {
+        this.gl.texture.initSource(source);
+      },
+    });
+    boardPrograms.prepare(tables.view.programs);
+    this.requestFrame();
   }
 
   // PixiJS initialised: the canvas in the host, its size followed, the first frame asked for
@@ -908,13 +936,30 @@ export class BoardRenderer {
     this.requestFrame();
   }
 
+  /**
+   * syncNow
+   *
+   * Purpose: the description asked for at once, for what this page asked the server to change (the sizes of
+   *          the tables at another level, docs/specs/database-diagram.md): it would else show at the next
+   *          poll, up to SYNC_EVERY_MS later. One asked for before the change may miss it: asked after it
+   */
+  async syncNow(): Promise<void> {
+    await this.asking;
+    await this.syncBoard();
+  }
+
   // The description asked again, when the page is visible and saves nothing (a description read
   // while a batch is in flight could miss it); applied when it changed
-  private async syncBoard(): Promise<void> {
+  private syncBoard(): Promise<void> {
     if (this.syncing || document.hidden || this.editor.busy) {
-      return;
+      return Promise.resolve();
     }
 
+    this.asking = this.askBoard();
+    return this.asking;
+  }
+
+  private async askBoard(): Promise<void> {
     this.syncing = true;
     const asked = performance.now();
 
@@ -1707,7 +1752,8 @@ export class BoardRenderer {
     const plotted = detailed ? squares : undefined;
     const plotDraws =
       (this.plots?.update(plotted, this.live, rect) ?? 0) +
-      (this.surfaces?.update(plotted, this.live, rect, this.view.scale) ?? 0);
+      (this.surfaces?.update(plotted, this.live, rect, this.view.scale) ?? 0) +
+      (this.tables?.update(plotted, rect, this.gl.resolution, this.background) ?? 0);
     this.placeAt(this.plotLayer, this.live.origin.x, this.live.origin.y, viewport, 1);
     probe.lap?.(PLOTS);
     this.stats.iconsDrawn = this.icons.drawn;

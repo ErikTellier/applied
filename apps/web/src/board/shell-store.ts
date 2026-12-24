@@ -4,11 +4,13 @@
 // a zoom at 60 frames a second re-renders the percent when its rounded value changes, never the
 // board.
 import type { Notebook } from '../api/notebook.js';
+import type { DatabaseDesk } from '../database/editing/desk.js';
 
 /**
  * Tool
  *
- * Usage:  the tool the left button uses on the board.
+ * Usage:  the tool the left button uses on the board; the last five on a database page alone
+ *         (docs/specs/database-diagram.md, item 4).
  */
 export type Tool =
   | 'select'
@@ -21,7 +23,12 @@ export type Tool =
   | 'frame'
   | 'arrow'
   | 'line'
-  | 'pencil';
+  | 'pencil'
+  | 'table'
+  | 'relation'
+  | 'enum'
+  | 'type'
+  | 'group';
 
 /**
  * SaveState
@@ -66,6 +73,8 @@ export interface ShellState {
   /** Whether the rulers and the page's guides are shown (docs/specs/variables-and-prefabs.md,
    * item 8); off, or absent, at first. */
   rulers?: boolean | undefined;
+  /** The hand on a database page (docs/specs/database-diagram.md), once its code has come. */
+  desk?: DatabaseDesk | undefined;
 }
 
 /**

@@ -130,6 +130,8 @@ const FIELDS: readonly (keyof BrickFields)[] = [
   'name',
   // What its look says past its other fields (docs/specs/inspector-looks.md)
   'styleMore',
+  // What a table, an enum or a group holds (docs/specs/database-diagram.md)
+  'definition',
 ];
 
 // The value a field has when a brick's fields leave it out: a brick made before the portals has
@@ -156,6 +158,7 @@ const ABSENT: Partial<Record<keyof BrickFields, unknown>> = {
   hidden: false,
   name: '',
   styleMore: '',
+  definition: '',
 };
 
 const ARROW_FIELDS: readonly (keyof PageArrow)[] = [
@@ -183,6 +186,8 @@ const ARROW_FIELDS: readonly (keyof PageArrow)[] = [
   // Hidden and named in the layers (docs/specs/layers-and-modes.md)
   'hidden',
   'name',
+  // The columns a relation joins (docs/specs/database-diagram.md)
+  'definition',
 ];
 
 // The value an arrow's field has when its fields leave it out: an arrow made before the POCs has
@@ -195,6 +200,7 @@ const ARROW_ABSENT: Partial<Record<keyof PageArrow, unknown>> = {
   order: null,
   hidden: false,
   name: '',
+  definition: '',
 };
 
 const isArrow = (state: State): state is PageArrow => 'start' in state;
@@ -322,6 +328,10 @@ export class History implements SelectionEditor {
 
   isPrefab(key: string): boolean {
     return this.editor.isPrefab?.(key) ?? false;
+  }
+
+  isTableGroup(key: string): boolean {
+    return this.editor.isTableGroup?.(key) ?? false;
   }
 
   float(keys: ReadonlySet<string>, x: number, y: number): void {

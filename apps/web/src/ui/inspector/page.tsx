@@ -26,7 +26,7 @@ export interface PanelFrame {
 }
 
 // The facts Simplified keeps (docs/specs/layers-and-modes.md, item 4)
-const EVERYDAY = new Set(['Folder', 'Created', 'Edited']);
+const EVERYDAY = new Set(['Folder', 'Created', 'Edited', 'Holds']);
 
 /**
  * PagePanel
@@ -81,7 +81,7 @@ export function PagePanel({
       {info && (
         <>
           <PanelHead
-            icon={<PageIcon size={16} />}
+            icon={<PageIcon size={16} kind={page?.kind} />}
             name={info.title === '' ? 'Untitled' : info.title}
             kind={info.kind}
             onHide={onHide}

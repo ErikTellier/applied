@@ -9,6 +9,7 @@
 import { HEAD_ARROW, HEAD_NONE, SIDE_E, SIDE_N, SIDE_S, SIDE_W } from '@applied/contracts/arrow';
 import {
   COLOR_INK,
+  insideAt,
   insideOrigin,
   isIconName,
   BRICK_COLORS,
@@ -46,6 +47,8 @@ import type { BrickFields } from '@applied/contracts/change';
 import { toBase64 } from '@applied/contracts/stroke';
 import { boardPaints, COLOR_ROW } from './palette-glsl.js';
 import { attachControls, type Ink, type KeyInput } from './board-controls.js';
+import type { BoardDatabase } from '../database/board-database.js';
+import type { DatabaseDesk } from '../database/editing/desk.js';
 import type { BoardEditor, EditChange } from './board-editor.js';
 import { iconBrick } from './icon-set.js';
 import { keyOf } from './live-layer.js';
@@ -114,7 +117,7 @@ import {
   drawingOrder,
 } from './inspector-edits.js';
 import { fillPictureEdits, isPictureProperty, pictureEdits } from './shadow-edits.js';
-import { pickedArrowOf, type PickedArrow } from './arrow-copies.js';
+import { pickedArrowOf, wholeRelations, type PickedArrow } from './arrow-copies.js';
 import { pastedText, pastedWith, readClipboard, toClipboard } from './clipboard.js';
 import {
   boardSize,
@@ -132,7 +135,7 @@ import {
 } from './images.js';
 import { arrowPaints, seenPaints } from './colour-usage.js';
 import { brickAt, frameInsideAt, MAX_SELECTED } from './hit-test.js';
-import { codeOf, holdsPlot } from './plot-code.js';
+import { codeOf, databaseCode, holdsPlot, untilLoaded } from './plot-code.js';
 import { intersects, type Rect } from './rect.js';
 import type { History } from './history.js';
 import {
@@ -148,7 +151,7 @@ import {
 } from './inspector-state.js';
 import { ownNumber } from './count.js';
 import { copyLook, pasteLookEdits, type CopiedLook } from './look-copy.js';
-import { RulerLayer } from './ruler-layer.js';
+import type { RulerLayer } from './ruler-layer.js';
 import { guideLines } from './rulers.js';
 import { childEdits, isChildProperty, isLayoutProperty, layoutEdits } from './layout-edits.js';
 import { type Restyle, styleEdits } from './style-edits.js';
@@ -278,6 +281,8 @@ const GRAPH_KEYS: Partial<Record<string, number>> = {
 const FLIGHT_MS = 250;
 // An object reached whose chunk is not read yet: how often it is looked for, and for how long, in ms
 const REACH_EVERY_MS = 30;
+// How often the saving is looked at by what waits for it, in ms
+const SAVED_EVERY_MS = 30;
 const REACH_MS = 15_000;
 
 // The tools' shortcuts (letters, any case, without Ctrl)
@@ -295,6 +300,20 @@ const TOOL_KEYS: Record<string, Tool> = {
   p: 'pencil',
 };
 
+// Those of a database page, whose shapes give way to its tables (docs/specs/database-diagram.md, item 4)
+const DATABASE_KEYS: Record<string, Tool> = {
+  v: 'select',
+  h: 'hand',
+  p: 'pencil',
+  n: 'note',
+  x: 'text',
+  t: 'table',
+  r: 'relation',
+  e: 'enum',
+  y: 'type',
+  g: 'group',
+};
+
 // Whether a tool draws a brick (a rectangle, an ellipse, a diamond, a note, a free text or a
 // frame), and which shape
 const drawsBricks = (tool: Tool): boolean =>
@@ -303,15 +322,25 @@ const drawsBricks = (tool: Tool): boolean =>
   tool === 'diamond' ||
   tool === 'note' ||
   tool === 'text' ||
-  tool === 'frame';
+  tool === 'frame' ||
+  tool === 'group';
 const TOOL_SHAPES: Partial<Record<Tool, number>> = {
   ellipse: SHAPE_ELLIPSE,
   diamond: SHAPE_DIAMOND,
   note: SHAPE_NOTE,
   text: SHAPE_TEXT,
   frame: SHAPE_FRAME,
+  group: SHAPE_FRAME,
 };
 const shapeOf = (tool: Tool): number => TOOL_SHAPES[tool] ?? SHAPE_RECTANGLE;
+
+// What makes a frame a group of tables, as writeDefinition writes one that says nothing yet (it is not in
+// the first script). Its colour is the desk's to choose (`tint`), blue before its code is there
+const GROUP = {
+  fill: 2,
+  color: 2,
+  definition: '{"kind":"group"}',
+};
 
 // Whether a tool draws an arrow or a line
 const drawsArrows = (tool: Tool): boolean => tool === 'arrow' || tool === 'line';
@@ -430,6 +459,9 @@ export interface BoardEngine {
    * once it is held, false when it does not come.
    */
   reach: (key: string, box: Rect) => Promise<boolean>;
+  /** The tables of the page shown (docs/specs/database-diagram.md), once their code is there: a page
+   * of that kind asks for it, a table met on another too; undefined until then. */
+  readonly database: BoardDatabase | undefined;
   /** Told of each change of the selection, the hover and the objects; gives what stops it. */
   onObjects: (listener: () => void) => () => void;
   /** The box of what the page shown holds, undefined for an empty one. */
@@ -555,12 +587,14 @@ interface NotebookActions {
   /**
    * A search's result: its page opened, the view flown to the object found on it, if any, and that
    * object, a brick or an arrow by its key, selected once there. Several objects (the objects that
-   * use a line, docs/specs/variables-pages.md, item 11) are all selected, `box` holding them all.
+   * use a line, docs/specs/variables-pages.md, item 11) are all selected, `box` holding them all. Of a
+   * database's table, `column` is the one found.
    */
   find: (
     id: number,
     box?: { x: number; y: number; width: number; height: number },
     object?: string | readonly string[],
+    column?: number,
   ) => void;
 }
 
@@ -689,6 +723,57 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   const groupIds = new GroupIds(reserveGroups);
   void groupIds.ready().catch(() => undefined);
 
+  // The tables of the page shown (docs/specs/database-diagram.md), once a page has some
+  let tables: BoardDatabase | undefined;
+  let desk: DatabaseDesk | undefined;
+  void databaseCode.arrived.then(() => {
+    const code = databaseCode.now;
+
+    if (code) {
+      tables = new code.BoardDatabase({
+        editor,
+        live: renderer.live,
+        apply: (changes) => {
+          history.apply(changes);
+        },
+        ref: nextRef,
+        reach,
+        redraw: () => {
+          renderer.requestFrame();
+        },
+        setLevel: (to) => {
+          notebookActions.setSettings(page.id, { level: to });
+        },
+        saved,
+        go: (key, box, column) => {
+          notebookActions.find(page.id, box, key, column);
+        },
+      });
+      renderer.drawTables(tables);
+      tables.show(page);
+      desk = new code.DatabaseDesk({
+        tables,
+        editor,
+        selection,
+        shell,
+        history,
+        view: () => view,
+        viewport: () => renderer.viewport,
+        setView,
+        setTool,
+        onObjects,
+        focus: focusBoard,
+        notice: (message) => {
+          renderer.uploads.notice(message);
+        },
+        go: (key, box) => {
+          notebookActions.find(page.id, box, key);
+        },
+      });
+      shell.set({ desk });
+    }
+  });
+
   // The bricks selected, with their fields
   const picked = (keys: Iterable<string> = selection.selected): Picked[] => {
     // One object at a time while a counted field sets each from its own value (editEach)
@@ -717,7 +802,12 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       const drawn = isArrowKey(key) ? editor.arrowRoute(key) : undefined;
 
       if (drawn) {
-        arrows.push(pickedArrowOf(key, drawn));
+        // Its ends' bricks by the keys the selection has: one saved and not baked yet has two
+        const now = <E extends { brick: string | null }>(end: E): E =>
+          end.brick === null ? end : { ...end, brick: editor.keyNow(end.brick) };
+        const { fields } = drawn;
+        const ends = { start: now(fields.start), end: now(fields.end) };
+        arrows.push(pickedArrowOf(key, { ...drawn, fields: { ...fields, ...ends } }));
       }
     }
 
@@ -1006,8 +1096,10 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
 
   // The rulers and the page's guides (docs/specs/variables-and-prefabs.md, item 8), off at first:
   // their layer made when they are shown and taken away when hidden, so that nothing of them is
-  // drawn nor computed while they are off. The guides snap the gestures only while they are shown
+  // drawn nor computed while they are off, and its code fetched the first time, out of the first script.
+  // The guides snap the gestures only while they are shown
   let rulerLayer: RulerLayer | undefined;
+  let rulersOn = false;
   const showRulers = (): void => {
     if (!rulerLayer) {
       return;
@@ -1019,18 +1111,25 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     selection.rulerGuides = guideLines(guides, origin);
   };
   const toggleRulers = (): void => {
-    if (rulerLayer) {
-      rulerLayer.destroy();
+    rulersOn = !rulersOn;
+    shell.set({ rulers: rulersOn });
+
+    if (!rulersOn) {
+      rulerLayer?.destroy();
       rulerLayer = undefined;
       selection.rulerGuides = undefined;
-    } else {
-      rulerLayer = new RulerLayer(host, (guides) => {
-        notebookActions.setSettings(page.id, { guides });
-      });
-      showRulers();
+      return;
     }
 
-    shell.set({ rulers: rulerLayer !== undefined });
+    void untilLoaded(() => import('./ruler-layer.js')).then((code) => {
+      // Hidden again, or the page gone, meanwhile
+      if (rulersOn && !rulerLayer) {
+        rulerLayer = new code.RulerLayer(host, (guides) => {
+          notebookActions.setSettings(page.id, { guides });
+        });
+        showRulers();
+      }
+    });
   };
 
   // The view set, kept within its level, the zoom and the path shown
@@ -1042,9 +1141,15 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     showRulers();
   };
 
-  // What the page shown holds: the board's bounds for the board's page, else its region's
+  // What the page shown holds: the board's bounds for the board's page, else its region's, which the
+  // server tells of a few seconds late, and what was made or moved on it since
   const pageBounds = (): Rect | undefined =>
-    page.region === 0 ? boundsOf(renderer.description) : (page.bounds ?? undefined);
+    page.region === 0
+      ? boundsOf(renderer.description)
+      : renderer.live.boundsWith(
+          page.bounds ?? undefined,
+          (x, y) => insideAt(x, y) === page.region,
+        );
 
   // Whether the page shown holds nothing, as its hint says. Told with each page shown: the page left
   // may have been empty (a variables page always is), and the next description is seconds away
@@ -1415,6 +1520,12 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     // item 15): the palette is the page's
     boardPaints.setDark(page.dark ?? false);
     showRulers();
+
+    if (page.kind === 'database') {
+      void databaseCode.ask();
+    }
+
+    tables?.show(page);
   };
 
   // The notebook shown: the page shown followed (renamed, moved), or another shown when it is
@@ -1455,6 +1566,13 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       .finally(() => {
         notebookPending -= 1;
       });
+  };
+
+  // Once every edit made is saved, or given up
+  const saved = async (): Promise<void> => {
+    while (editor.pending > 0 && !editor.givenUp) {
+      await new Promise((resolve) => setTimeout(resolve, SAVED_EVERY_MS));
+    }
   };
 
   // Several requests one after the other (a page given back, then the arrangement it was in)
@@ -1529,8 +1647,12 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     addCard: (id, point) => {
       addCard(id, point);
     },
-    find: (id, box, object) => {
+    find: (id, box, object, column) => {
       openPage(id);
+
+      if (column !== undefined && typeof object === 'string') {
+        void databaseCode.arrived.then(() => desk?.expect(object, column));
+      }
 
       if (page.id === id && box) {
         fly(
@@ -1538,7 +1660,8 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
             { minX: box.x, minY: box.y, maxX: box.x + box.width, maxY: box.y + box.height },
             renderer.viewport,
             SELECTION_MARGIN_PX,
-            SELECTION_MAX_SCALE,
+            // A table is read with those around it, never as large as the screen
+            page.kind === 'database' ? 1 : SELECTION_MAX_SCALE,
           ),
           () => {
             // Selected once there, its chunk loaded by the flight, so it shows which one it was
@@ -1633,7 +1756,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
         section,
         title: options.title ?? 'Untitled page',
         ...(parent ? { parent } : {}),
-        ...(options.kind === 'variables' ? { kind: options.kind } : {}),
+        ...(options.kind ? { kind: options.kind } : {}),
         ...(options.first ? { first: true } : {}),
       };
       notebookPending += 1;
@@ -1852,7 +1975,12 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
           setNotebook(withPage(notebook, { ...now, ...to }));
           // One after the other: a list is written whole, so the last must arrive last
           sending(() => {
-            settingsSent = settingsSent.catch(() => undefined).then(() => updatePage(id, to));
+            settingsSent = settingsSent
+              .catch(() => undefined)
+              // The server gives the tables their size at another level: once it has the edits made before
+              .then(() => (to.level === undefined ? undefined : saved()))
+              .then(() => updatePage(id, to))
+              .then(() => (to.level === undefined ? undefined : renderer.syncNow()));
             return settingsSent;
           });
         }
@@ -2033,6 +2161,8 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       void askHidden();
     }
 
+    tables?.changed();
+    tables?.described(description.baked);
     refreshInspector();
     tellObjects();
   };
@@ -2603,9 +2733,10 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     }
 
     try {
-      history.apply(
-        freshGroups<EditChange & { op: 'create' }>([...pairs, ...arrows].map((pair) => pair.copy)),
+      const made = freshGroups<EditChange & { op: 'create' }>(
+        [...pairs, ...arrows].map((pair) => pair.copy),
       );
+      history.apply(tables?.land(made) ?? made);
     } catch {
       // Out of the board's extent: nothing copied
       return undefined;
@@ -2820,11 +2951,14 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   // free text's creation and its writing are one step of the history, so one left empty, removed
   // when its text closes, leaves no step (docs/specs/free-text.md)
   const create = (released: PointerInput): void => {
-    const brick = creation.release(released);
+    const drawn = creation.release(released);
 
-    if (!brick) {
+    if (!drawn) {
       return;
     }
+
+    // A frame drawn with the Group tool is a group of tables (docs/specs/database-diagram.md, item 4)
+    const brick = shell.get().tool === 'group' ? { ...drawn, ...GROUP, ...desk?.tint } : drawn;
 
     const ref = nextRef();
 
@@ -3567,9 +3701,8 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       reverting = false;
     }
 
-    selection.selectOnly(
-      reverted.keys.filter((key) => editor.fieldsOf(key) ?? editor.arrowOf(key)),
-    );
+    const back = reverted.keys.filter((key) => editor.fieldsOf(key) ?? editor.arrowOf(key));
+    selection.selectOnly(tables?.reverted(back) ?? back);
   };
 
   // Whether a change would touch a locked object, or one a locked frame holds: anything but its
@@ -3681,7 +3814,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
 
     const keys = carried();
     const bricks = picked(keys);
-    const arrows = pickedArrows(keys);
+    const arrows = wholeRelations(pickedArrows(keys), new Set(keys));
 
     if (bricks.length + arrows.length === 0) {
       return undefined;
@@ -3774,6 +3907,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       }
     }
 
+    let landing = false;
     const changes: (EditChange & { op: 'create' })[] = made
       ? freshGroups<EditChange & { op: 'create' }>([...made.bricks, ...made.arrows])
       : [pastedText(text, at, nextRef, renderer.measure)].flatMap((one) => (one ? [one] : []));
@@ -3783,11 +3917,21 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     }
 
     const land = (landed: (EditChange & { op: 'create' })[]): boolean => {
+      // Tables are named apart from the page's own, which must be known first
+      if (!landing && landed.some((one) => 'brick' in one && one.brick.definition)) {
+        landing = true;
+        void databaseCode
+          .ask()
+          .then(() => tables?.ready)
+          .then(() => land(landed));
+        return true;
+      }
+
       // An open text closed first: its step ends, the paste makes its own
       selection.close();
 
       try {
-        history.apply(landed);
+        history.apply(tables?.land(landed) ?? landed);
       } catch {
         // Refused: nothing pasted
         return false;
@@ -4094,6 +4238,10 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   };
 
   const key = (pressed: KeyInput): boolean => {
+    if (desk?.key(pressed)) {
+      return true;
+    }
+
     const tool = shell.get().tool;
     const letter = pressed.key.toLowerCase();
 
@@ -4295,7 +4443,8 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       }
     }
 
-    const chosen = pressed.shift ? undefined : TOOL_KEYS[letter];
+    const keys = page.kind === 'database' ? DATABASE_KEYS : TOOL_KEYS;
+    const chosen = pressed.shift ? undefined : keys[letter];
 
     if (chosen && !creation.busy && !arrowCreation.busy && !selection.busy && !pencil.busy) {
       // R, O and D choose the Shapes tool's shape too (docs/specs/whiteboard-shell.md, §3)
@@ -4527,6 +4676,10 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     zoom: zoomed,
     leftPans: () => shell.get().tool === 'hand',
     press: (point, shift, ink, ctrl = false) => {
+      if (desk?.press(input(point, shift, false, ctrl))) {
+        return;
+      }
+
       if (shell.get().tool === 'pencil') {
         pencil.press(inkOf(ink ?? { ...point, pressure: undefined, time: performance.now() }));
       } else if (drawsBricks(shell.get().tool)) {
@@ -4550,6 +4703,10 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     move: (point, shift, alt, trail, ctrl = false) => {
       pointer = { point, shift };
 
+      if (desk?.move(input(point, shift, alt, ctrl))) {
+        return;
+      }
+
       if (shell.get().tool === 'pencil') {
         if (pencil.busy) {
           pencil.add(
@@ -4566,6 +4723,10 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       }
     },
     release: (point, shift, alt, ctrl = false) => {
+      if (desk?.release(input(point, shift, alt, ctrl))) {
+        return;
+      }
+
       if (shell.get().tool === 'pencil') {
         draw();
       } else if (drawsBricks(shell.get().tool)) {
@@ -4591,7 +4752,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
         return;
       }
 
-      if (onPlot(input(point, false).board)) {
+      if (desk?.doubleClick(input(point, false)) || onPlot(input(point, false).board)) {
         return;
       }
 
@@ -4613,6 +4774,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     },
     leave: () => {
       pointer = undefined;
+      desk?.leave();
       selection.leave();
 
       if (!arrowCreation.busy) {
@@ -4620,7 +4782,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       }
     },
     key,
-    cursor: () => cursorOf(shell.get().tool, selection.cursor),
+    cursor: () => desk?.cursor ?? cursorOf(shell.get().tool, selection.cursor),
     copy,
     cut,
     paste,
@@ -5133,15 +5295,20 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     // The variables pages' changes (docs/specs/variables-pages.md), steps of the same history
     lines,
     blocks,
+    get database() {
+      return tables;
+    },
     play,
     focus: focusBoard,
     stop: () => {
       play.dispose();
+      desk?.destroy();
       keepPageView();
       window.removeEventListener('popstate', onPop);
       host.removeEventListener('pointerdown', onPress, { capture: true });
       detach();
       tools.detach();
+      rulersOn = false;
       rulerLayer?.destroy();
       setPipetteBoard(undefined);
       renderer.destroy();

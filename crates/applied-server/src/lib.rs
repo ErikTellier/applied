@@ -17,6 +17,8 @@ pub mod changes;
 pub mod clips;
 pub mod colours;
 pub mod containers;
+pub mod database;
+pub mod database_search;
 pub mod db;
 pub mod flows;
 pub mod formulas_set;

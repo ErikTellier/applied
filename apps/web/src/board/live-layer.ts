@@ -68,6 +68,7 @@ import {
   fillFlags,
   FILL_OFFSET,
   BORDER_OFFSET,
+  GROUP_FLAG,
   LOCKED_FLAG,
   INSTANCE_BYTES,
   letteringAt,
@@ -81,7 +82,7 @@ import {
   effectFlags,
 } from './gpu-layout.js';
 import type { LargeBricks } from './large-bricks.js';
-import { codeOf, holdsPlot } from './plot-code.js';
+import { codeOf, databaseCode, holdsPlot } from './plot-code.js';
 import type { Rect } from './rect.js';
 import { KIND_HIDDEN, setStrokeKind, type ChunkStrokes } from './stroke-shape.js';
 import { drawnStyled } from './styled-bricks.js';
@@ -239,6 +240,30 @@ export class LiveLayer {
   /** The live bricks. */
   get all(): IterableIterator<LiveBrick> {
     return this.bricks.values();
+  }
+
+  /**
+   * boundsWith
+   *
+   * Args:    bounds: a rectangle, undefined for none; of: whether a place is of what is asked about
+   * Returns: the rectangle holding it and the live bricks there, undefined when there is neither
+   */
+  boundsWith(bounds: Rect | undefined, of: (x: number, y: number) => boolean): Rect | undefined {
+    let all = bounds;
+
+    for (const { fields } of this.bricks.values()) {
+      if (fields && of(fields.x, fields.y)) {
+        const { x, y, width, height } = fields;
+        all = {
+          minX: Math.min(all?.minX ?? x, x),
+          minY: Math.min(all?.minY ?? y, y),
+          maxX: Math.max(all?.maxX ?? x, x + width),
+          maxY: Math.max(all?.maxY ?? y, y + height),
+        };
+      }
+    }
+
+    return all;
   }
 
   /** The number of live bricks, deleted ones included. */
@@ -607,6 +632,10 @@ export class LiveLayer {
     // A plot's code is asked for as it is written, not at the frame that draws it
     if (fields?.rich === true && fields.text !== brick.fields?.text && holdsPlot(fields.text)) {
       void codeOf(fields.text).ask();
+    }
+
+    if (fields?.definition) {
+      void databaseCode.ask();
     }
 
     brick.fields = fields;
@@ -993,6 +1022,7 @@ export function writeLiveInstance(
         drawnStyled(fields.shape, fields.look ?? 0, parseStyle(fields.styleMore)),
       ) |
       effectFlags(fields.shape, fields.image !== NO_IMAGE, fields.styleMore) |
+      (fields.definition ? GROUP_FLAG : 0) |
       ((fields.textPx ?? 0) << 8),
   ]);
   // The look (docs/specs/shape-settings.md, more-shapes.md)
@@ -1031,14 +1061,17 @@ function layoutFieldsOf(layouts: ChunkLayouts | undefined, index: number): { lay
 }
 
 // The frame holding a baked brick, whether its layout leaves it where it is, whether it clips what it
-// holds, its layout settings' text, whether it is hidden, its name and its look's settings, as its
-// chunk lists them;
+// holds, its layout settings' text, whether it is hidden, its name, its look's settings and what a
+// table, an enum or a group holds (docs/specs/database-diagram.md), as its chunk lists them;
 // nothing for a brick with none of them (docs/specs/layouts-without-limits.md, steps 2 to 4;
 // docs/specs/layers-and-modes.md)
 function parentFieldsOf(
   parents: ChunkParents | undefined,
   index: number,
-): Pick<BrickFields, 'absolute' | 'clip' | 'layoutMore' | 'hidden' | 'name' | 'styleMore'> & {
+): Pick<
+  BrickFields,
+  'absolute' | 'clip' | 'layoutMore' | 'hidden' | 'name' | 'styleMore' | 'definition'
+> & {
   parent?: number;
 } {
   const at = parentAtIndex(parents, index);
@@ -1052,6 +1085,7 @@ function parentFieldsOf(
   const layoutMore = parents?.more[at] ?? '';
   const name = parents?.name[at] ?? '';
   const styleMore = parents?.style[at] ?? '';
+  const definition = parents?.definition[at] ?? '';
 
   return {
     ...(parent === 0 ? {} : { parent }),
@@ -1061,6 +1095,7 @@ function parentFieldsOf(
     ...((placing & PLACING_HIDDEN) === 0 ? {} : { hidden: true }),
     ...(name === '' ? {} : { name }),
     ...(styleMore === '' ? {} : { styleMore }),
+    ...(definition === '' ? {} : { definition }),
   };
 }
 

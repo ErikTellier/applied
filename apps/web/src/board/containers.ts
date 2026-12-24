@@ -194,6 +194,18 @@ export function settled(
 }
 
 /**
+ * isTableGroup
+ *
+ * Args:    fields: a brick's
+ * Returns: whether it is a group of a database page (docs/specs/database-diagram.md, item 10): a frame with
+ *          a definition. A table is in it when its middle is: one that hangs over the edge is still of it,
+ *          and one pulled mostly out is not, where a frame keeps what it touches
+ */
+export function isTableGroup(fields: BrickFields | undefined): boolean {
+  return fields !== undefined && isFrame(fields) && (fields.definition ?? '') !== '';
+}
+
+/**
  * dropFrame
  *
  * Args:
@@ -402,7 +414,7 @@ class Tree {
     for (const other of frames) {
       const frame = other === key ? undefined : this.fieldsOf(other);
 
-      if (!frame || !covers(frame, fields)) {
+      if (!frame || !holds(frame, fields)) {
         continue;
       }
 
@@ -422,7 +434,7 @@ class Tree {
 
     const parent = keeps ? this.parentOf(key) : undefined;
     const frame = parent === undefined ? undefined : this.fieldsOf(parent);
-    return frame && touches(frame, fields) ? parent : undefined;
+    return frame && !isTableGroup(frame) && touches(frame, fields) ? parent : undefined;
   }
 
   // The bricks a frame now covers put in it: the free ones, and those of the frames around it, but
@@ -548,6 +560,17 @@ interface Box {
   y: number;
   width: number;
   height: number;
+}
+
+// Whether a brick lies in a frame: wholly, or by its middle in a group of tables
+function holds(frame: BrickFields, brick: BrickFields): boolean {
+  if (brick.shape === SHAPE_FRAME || !isTableGroup(frame)) {
+    return covers(frame, brick);
+  }
+
+  const x = brick.x + brick.width / 2;
+  const y = brick.y + brick.height / 2;
+  return x >= frame.x && y >= frame.y && x < frame.x + frame.width && y < frame.y + frame.height;
 }
 
 // Whether a frame's box holds a brick's wholly

@@ -6,6 +6,34 @@ import { decodeArrows, encodeArrows, type ArrowFields } from '../src/board.arrow
 import { allocateBricks, type Bricks, NO_STROKE_COLOR } from '../src/board.brick.js';
 import { parseChanges } from '../src/board.change.js';
 import { chunkBricks, decodeChunk, encodeChunk } from '../src/board.chunk.js';
+import {
+  type TypeLayout,
+  partAt,
+  type PlacedColumn,
+  relationEnds,
+  type TableLayout,
+  tableLayout,
+  type TablePart,
+  textWidth,
+  typeLayout,
+} from '../src/board.database-layout.js';
+import {
+  type Definition,
+  type Named,
+  type RelationDef,
+  type TypeDef,
+  type Level,
+  drawnPair,
+  holdsOnce,
+  linkingColumn,
+  namedAt,
+  nextTint,
+  renamedWord,
+  readDefinition,
+  sameType,
+  type TableDef,
+  writeDefinition,
+} from '../src/board.database.js';
 import { arrangeGraph, type GraphLink, type GraphPlaced } from '../src/board.graph.js';
 import {
   formatMore,
@@ -92,7 +120,20 @@ type Row = Record<
   name?: string;
   // Only in the case of looks past the columns (docs/specs/inspector-looks.md)
   styleMore?: string;
+  // Only in the case of a database page (docs/specs/database-diagram.md)
+  definition?: string;
 };
+
+// A table's block and the column a relation holds there, as the fixture says them
+interface PlacedCase {
+  definition: string;
+  level: Level;
+  x: number;
+  y: number;
+  column: number;
+}
+
+const tableOf = (definition: string): TableDef => readDefinition(definition) as TableDef;
 
 const read = <T>(name: string): T[] =>
   JSON.parse(readFileSync(new URL(`../fixtures/${name}.json`, import.meta.url), 'utf8')) as T[];
@@ -164,6 +205,11 @@ describe('the shared fixtures', () => {
         bricks.hidden[i] = row.hidden ?? 0;
         bricks.name[i] = row.name ?? '';
         bricks.styleMore[i] = row.styleMore ?? '';
+
+        if (row.definition !== undefined) {
+          bricks.definitions.set(i, row.definition);
+        }
+
         bricks.text[i] = row.text;
         bricks.points[i] = bytesOf(row.points);
         bricks.groups[i] = row.groups;
@@ -201,6 +247,8 @@ describe('the shared fixtures', () => {
       expect(back.layoutMore, fixture.name).toEqual(bricks.layoutMore);
       expect(back.name, fixture.name).toEqual(bricks.name);
       expect(back.styleMore, fixture.name).toEqual(bricks.styleMore);
+      expect(back.definitions, fixture.name).toEqual(bricks.definitions);
+      expect(Array.from(back.shape), fixture.name).toEqual(Array.from(bricks.shape));
     }
   });
 
@@ -219,8 +267,113 @@ describe('the shared fixtures', () => {
         fixture.arrows.map((arrow) => arrow.order),
       );
       expect(
-        decodeArrows(bytesOf(fixture.bytes)).arrows.map(({ hidden, name }) => ({ hidden, name })),
-      ).toEqual(fixture.arrows.map(({ hidden, name }) => ({ hidden, name })));
+        decodeArrows(bytesOf(fixture.bytes)).arrows.map(({ hidden, name, definition }) => ({
+          hidden,
+          name,
+          definition,
+        })),
+      ).toEqual(
+        fixture.arrows.map(({ hidden, name, definition }) => ({ hidden, name, definition })),
+      );
+    }
+  });
+
+  it('reads each definition of a database page, and lays its blocks out, as recorded', () => {
+    interface Cases {
+      definitions: { text: string; read: Definition | null; valid: boolean }[];
+      layouts: {
+        definition: string;
+        level: Level;
+        linked: number[];
+        layout: TableLayout;
+        parts: {
+          x: number;
+          y: number;
+          whole: TablePart | null;
+          first: TablePart | null;
+          none: TablePart | null;
+        }[];
+      }[];
+      names: { word: string; at: number }[];
+      renames: { word: string; at: number; before: Named[]; after: Named[]; now: string | null }[];
+      tints: { used: number[]; next: number }[];
+      types: { definition: string; level: Level; layout: TypeLayout }[];
+      ends: { name: string; from: PlacedCase; to: PlacedCase; ends: unknown }[];
+      drawn: { definition: string; pair: number[] }[];
+      once: { definition: string; columns: number[]; once: boolean }[];
+      widths: { text: string; regular: number; bold: number }[];
+      links: {
+        table: string;
+        type: string;
+        size: string;
+        taken: string[];
+        column: { name: string; type: string };
+        same: boolean;
+      }[];
+    }
+    const [
+      { definitions, layouts, types, names, renames, tints, ends, drawn, once, widths, links },
+    ] = read('database') as [Cases];
+
+    for (const { text, read: recorded, valid } of definitions) {
+      const got = readDefinition(text);
+      expect(got, text).toEqual(recorded);
+      expect(got !== null && writeDefinition(got) === text, text).toBe(valid);
+    }
+
+    for (const { definition, level, linked, layout, parts } of layouts) {
+      const got = tableLayout(tableOf(definition), level, new Set(linked));
+      expect(got, definition).toEqual(layout);
+
+      for (const { x, y, whole, first, none } of parts) {
+        expect(partAt(got, x, y, { column: null })).toEqual(whole);
+        expect(partAt(got, x, y, { column: got.rows[0]?.column ?? null })).toEqual(first);
+        expect(partAt(got, x, y)).toEqual(none);
+      }
+    }
+
+    for (const { definition, level, layout } of types) {
+      expect(typeLayout(readDefinition(definition) as TypeDef, level)).toEqual(layout);
+    }
+
+    for (const { word, at } of names) {
+      expect(namedAt(word, renames[0]?.before ?? []), word).toBe(at);
+    }
+
+    for (const { word, at, before, after, now } of renames) {
+      expect(renamedWord(word, at, before, after), word).toBe(now);
+    }
+
+    for (const { used, next } of tints) {
+      expect(nextTint(used), String(used)).toBe(next);
+    }
+
+    for (const { name, from, to, ends: recorded } of ends) {
+      const placed = ({ definition, level, x, y, column }: PlacedCase): PlacedColumn => ({
+        x,
+        y,
+        layout: tableLayout(tableOf(definition), level, new Set([column])),
+        column,
+      });
+      expect(relationEnds(placed(from), placed(to)), name).toEqual(recorded);
+    }
+
+    for (const { definition, pair } of drawn) {
+      expect(drawnPair(readDefinition(definition) as RelationDef), definition).toEqual(pair);
+    }
+
+    for (const { definition, columns, once: recorded } of once) {
+      expect(holdsOnce(tableOf(definition), columns), definition).toBe(recorded);
+    }
+
+    for (const { text, regular, bold } of widths) {
+      expect([textWidth(text, 13, false), textWidth(text, 14, true)]).toEqual([regular, bold]);
+    }
+
+    for (const { table, type, size, taken, column, same } of links) {
+      const got = linkingColumn({ name: table }, { type, size }, taken);
+      expect(got, table).toMatchObject({ ...column, size });
+      expect(sameType(type, got.type), table).toBe(same);
     }
   });
 

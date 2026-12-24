@@ -44,7 +44,7 @@ macro_rules! files {
     };
 }
 
-const FILES: [(&str, &str); 36] = files![
+const FILES: [(&str, &str); 37] = files![
     "welcome",
     "presentation",
     "idea",
@@ -62,6 +62,7 @@ const FILES: [(&str, &str); 36] = files![
     "sorting",
     "judging",
     "data",
+    "workshop",
     "states",
     "plan",
     "handbook",

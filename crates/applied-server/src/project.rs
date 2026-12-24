@@ -19,6 +19,7 @@ use rusqlite::functions::FunctionFlags;
 use serde_json::{Value, json};
 
 use crate::agents::{AgentLink, AgentMode};
+use crate::database_search::{DatabaseHit, find_in_databases};
 use crate::db::{DbError, migrate, open};
 use crate::gallery::{GALLERY_TITLE, draw_new_project, holds_gallery, seed_gallery};
 use crate::rebake::bake_changes;
@@ -357,7 +358,45 @@ pub fn search(connection: &Connection, query: &str) -> Result<Value, DbError> {
         }
     }
 
+    for hit in find_in_databases(connection, &wanted)? {
+        if bricks.len() >= SEARCH_LIMIT {
+            break;
+        }
+
+        // The arrows are not in this list: what a relation is for is the tree's search's
+        if let (false, Some(page)) = (
+            hit.arrow,
+            page_of(i64::from(inside_at(hit.at[0], hit.at[1]))),
+        ) {
+            bricks.push(hit_json(hit, page));
+        }
+    }
+
     Ok(json!({ "pages": pages, "bricks": bricks }))
+}
+
+// What is found in a database, as a brick found by its text is, with what it is said of and its column
+fn hit_json(hit: DatabaseHit, page: i64) -> Value {
+    let [x, y, width, height] = hit.at;
+    let mut result = json!({
+        "id": hit.id,
+        "text": hit.text,
+        "x": x,
+        "y": y,
+        "width": width,
+        "height": height,
+        "page": page,
+    });
+
+    if !hit.of.is_empty() {
+        result["of"] = hit.of.into();
+    }
+
+    if let Some(column) = hit.column {
+        result["column"] = column.into();
+    }
+
+    result
 }
 
 // A page's region and its id, every page's
@@ -471,7 +510,8 @@ const ARROWS_HOLDING: &str =
 ///          `{ pages, here, elsewhere }`, each `{ found, more }`, SEARCH_LIMIT found at most: the
 ///          pages by title, then the bricks by name or text and the arrows by name or label, `{ kind, id, text, x,
 ///          y, width, height, page }`, those of the page shown apart, with their frame's title
-///          (`frame`) when they are in one
+///          (`frame`) when they are in one; then what the databases hold (database_search.rs), with what
+///          a text is said of (`of`) and the column it is about (`column`)
 pub fn search_from(connection: &Connection, query: &str, page: i64) -> Result<Value, DbError> {
     let wanted = fold(query.trim());
     let mut here = Group::default();
@@ -531,6 +571,26 @@ pub fn search_from(connection: &Connection, query: &str, page: i64) -> Result<Va
             if here.more && elsewhere.more {
                 break;
             }
+        }
+    }
+
+    for hit in find_in_databases(connection, &wanted)? {
+        let Some(on) = page_of(&regions, i64::from(inside_at(hit.at[0], hit.at[1]))) else {
+            continue;
+        };
+        let kind = if hit.arrow { "arrow" } else { "brick" };
+        let group = hit.group.clone();
+        let mut result = hit_json(hit, on);
+        result["kind"] = kind.into();
+
+        if on == page {
+            if let Some(group) = group {
+                result["frame"] = group.into();
+            }
+
+            here.push(result);
+        } else {
+            elsewhere.push(result);
         }
     }
 

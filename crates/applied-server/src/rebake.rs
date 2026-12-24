@@ -282,7 +282,7 @@ fn bricks_in_chunk(
     let mut statement = connection.prepare_cached(
         "SELECT id, x, y, width, height, fill, border, dashed, text, text_size, shape, hand_sized, color, align, points, ord, groups, angle, locked, image,
          (SELECT average FROM image WHERE image.hash = brick.image), inside, inside_scale, layout, look, rich, border_width, text_px,
-         font, line_height, shadow, sizing, image_fit, stroke_color, parent, absolute, clip, layout_more, hidden, name, style_more FROM brick
+         font, line_height, shadow, sizing, image_fit, stroke_color, parent, absolute, clip, layout_more, hidden, name, style_more, definition FROM brick
          WHERE cell_y BETWEEN ?2 AND ?2 + ?3 - 1 AND cell_x BETWEEN ?1 AND ?1 + ?3 - 1 ORDER BY ord, id",
     )?;
     let mut rows = statement.query(params![cx * CHUNK_CELLS, cy * CHUNK_CELLS, CHUNK_CELLS])?;
@@ -352,6 +352,7 @@ fn bricks_in_chunk(
         bricks.push_layer(row.get(38)?, row.get_ref(39)?.as_str()?);
         // What its look says past its columns (docs/specs/inspector-looks.md)
         bricks.push_style(row.get_ref(40)?.as_str()?);
+        bricks.push_definition(row.get_ref(41)?.as_str()?);
     }
 
     Ok((ids, bricks))

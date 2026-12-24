@@ -52,17 +52,26 @@ export function headScale(width: number): number {
   return Math.max(1, 1 + steps * (THICK_HEAD_SCALE - 1));
 }
 
+/** The two small heads of a database's relation (docs/specs/database-diagram.md, step DB6): many rows, a
+ * crow's foot, and one, a bar. Drawn alone, never kept: what is kept is HEAD_MANY and HEAD_ONE. */
+export const SMALL_MANY = 14;
+export const SMALL_ONE = 15;
+
 /** Where the line stops under each head, from the anchor, thin: at a filled or hollow head's
  * back (never inside it); at the anchor under a stroke head, or at a compound head's circle's
  * back, the head drawing the line from there on itself. */
-export const HEAD_BACK: readonly number[] = [0, 10, 0, 15, 20, 20, 10, 10, 0, 0, 0, 25, 0, 29];
+export const HEAD_BACK: readonly number[] = [
+  0, 10, 0, 15, 20, 20, 10, 10, 0, 0, 0, 25, 0, 29, 0, 0,
+];
 
 /** How far each head reaches back from the anchor, thin: a label keeps clear of it, the shader's
  * quad covers it. */
-export const HEAD_REACH: readonly number[] = [0, 12, 11, 15, 20, 20, 10, 10, 7, 14, 14, 25, 18, 29];
+export const HEAD_REACH: readonly number[] = [
+  0, 12, 11, 15, 20, 20, 10, 10, 7, 14, 14, 25, 18, 29, 8, 6,
+];
 
 /** How far each head reaches across the line on each side, thin: the hit test of a wide line's. */
-export const HEAD_HALF: readonly number[] = [0, 5.5, 6, 7, 6, 6, 5, 5, 7, 9, 7, 7, 9, 9];
+export const HEAD_HALF: readonly number[] = [0, 5.5, 6, 7, 6, 6, 5, 5, 7, 9, 7, 7, 9, 9, 4.5, 4];
 
 /** How far any head reaches across the line on each side, thin (the crow's foot's half width). */
 export const HEAD_ACROSS = 9;

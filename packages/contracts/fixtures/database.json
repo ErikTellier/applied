@@ -1,0 +1,5515 @@
+[
+  {
+    "definitions": [
+      {
+        "text": "{\"kind\":\"table\",\"name\":\"customers\",\"purpose\":\"Whoever ordered once: \\\"guests\\\" too.\\nNever deleted.\",\"next\":9,\"columns\":[{\"id\":1,\"name\":\"id\",\"type\":\"bigint\",\"key\":true,\"increment\":true},{\"id\":2,\"name\":\"email\",\"type\":\"varchar\",\"size\":\"320\",\"unique\":true,\"purpose\":\"Where invoices go\"},{\"id\":7,\"name\":\"referred_by\",\"type\":\"bigint\",\"empty\":true},{\"id\":4,\"name\":\"nickname\",\"type\":\"text\",\"empty\":true,\"unique\":true,\"state\":\"remove\"}]}",
+        "read": {
+          "kind": "table",
+          "schema": "",
+          "name": "customers",
+          "purpose": "Whoever ordered once: \"guests\" too.\nNever deleted.",
+          "state": "inPlace",
+          "level": null,
+          "next": 9,
+          "columns": [
+            {
+              "id": 1,
+              "name": "id",
+              "type": "bigint",
+              "size": "",
+              "key": true,
+              "empty": false,
+              "unique": false,
+              "increment": true,
+              "default": "",
+              "check": "",
+              "purpose": "",
+              "state": "inPlace"
+            },
+            {
+              "id": 2,
+              "name": "email",
+              "type": "varchar",
+              "size": "320",
+              "key": false,
+              "empty": false,
+              "unique": true,
+              "increment": false,
+              "default": "",
+              "check": "",
+              "purpose": "Where invoices go",
+              "state": "inPlace"
+            },
+            {
+              "id": 7,
+              "name": "referred_by",
+              "type": "bigint",
+              "size": "",
+              "key": false,
+              "empty": true,
+              "unique": false,
+              "increment": false,
+              "default": "",
+              "check": "",
+              "purpose": "",
+              "state": "inPlace"
+            },
+            {
+              "id": 4,
+              "name": "nickname",
+              "type": "text",
+              "size": "",
+              "key": false,
+              "empty": true,
+              "unique": true,
+              "increment": false,
+              "default": "",
+              "check": "",
+              "purpose": "",
+              "state": "remove"
+            }
+          ],
+          "indexes": [],
+          "rules": []
+        },
+        "valid": true
+      },
+      {
+        "text": "{\"kind\":\"table\",\"name\":\"orders\",\"state\":\"planned\",\"level\":\"keys\",\"next\":5,\"columns\":[{\"id\":1,\"name\":\"id\",\"type\":\"bigint\",\"key\":true},{\"id\":2,\"name\":\"customer_id\",\"type\":\"bigint\"},{\"id\":3,\"name\":\"total\",\"type\":\"numeric\",\"size\":\"12,2\",\"default\":\"0\",\"check\":\"total >= 0\"},{\"id\":4,\"name\":\"état\",\"type\":\"order_status\",\"state\":\"planned\"}],\"indexes\":[{\"columns\":[2,3]},{\"name\":\"orders_once\",\"unique\":true,\"columns\":[4],\"condition\":\"état <> 'closed'\"}],\"rules\":[{\"check\":\"total >= 0\"},{\"name\":\"paid_once\",\"check\":\"paid = 0 or\\ntotal > 0\",\"purpose\":\"A free order\\nis never paid\"}]}",
+        "read": {
+          "kind": "table",
+          "schema": "",
+          "name": "orders",
+          "purpose": "",
+          "state": "planned",
+          "level": "keys",
+          "next": 5,
+          "columns": [
+            {
+              "id": 1,
+              "name": "id",
+              "type": "bigint",
+              "size": "",
+              "key": true,
+              "empty": false,
+              "unique": false,
+              "increment": false,
+              "default": "",
+              "check": "",
+              "purpose": "",
+              "state": "inPlace"
+            },
+            {
+              "id": 2,
+              "name": "customer_id",
+              "type": "bigint",
+              "size": "",
+              "key": false,
+              "empty": false,
+              "unique": false,
+              "increment": false,
+              "default": "",
+              "check": "",
+              "purpose": "",
+              "state": "inPlace"
+            },
+            {
+              "id": 3,
+              "name": "total",
+              "type": "numeric",
+              "size": "12,2",
+              "key": false,
+              "empty": false,
+              "unique": false,
+              "increment": false,
+              "default": "0",
+              "check": "total >= 0",
+              "purpose": "",
+              "state": "inPlace"
+            },
+            {
+              "id": 4,
+              "name": "état",
+              "type": "order_status",
+              "size": "",
+              "key": false,
+              "empty": false,
+              "unique": false,
+              "increment": false,
+              "default": "",
+              "check": "",
+              "purpose": "",
+              "state": "planned"
+            }
+          ],
+          "indexes": [
+            {
+              "name": "",
+              "unique": false,
+              "columns": [2, 3],
+              "descending": [],
+              "condition": "",
+              "purpose": ""
+            },
+            {
+              "name": "orders_once",
+              "unique": true,
+              "columns": [4],
+              "descending": [],
+              "condition": "état <> 'closed'",
+              "purpose": ""
+            }
+          ],
+          "rules": [
+            {
+              "name": "",
+              "check": "total >= 0",
+              "purpose": ""
+            },
+            {
+              "name": "paid_once",
+              "check": "paid = 0 or\ntotal > 0",
+              "purpose": "A free order\nis never paid"
+            }
+          ]
+        },
+        "valid": true
+      },
+      {
+        "text": "{\"kind\":\"table\",\"name\":\"a_table_whose_name_is_longer_than_any_other_name_that_a_person_would_write\",\"next\":2,\"columns\":[{\"id\":1,\"name\":\"顧客番号\",\"type\":\"timestamp with time zone and a very long word that goes on\",\"size\":\"6\",\"empty\":true}]}",
+        "read": {
+          "kind": "table",
+          "schema": "",
+          "name": "a_table_whose_name_is_longer_than_any_other_name_that_a_person_would_write",
+          "purpose": "",
+          "state": "inPlace",
+          "level": null,
+          "next": 2,
+          "columns": [
+            {
+              "id": 1,
+              "name": "顧客番号",
+              "type": "timestamp with time zone and a very long word that goes on",
+              "size": "6",
+              "key": false,
+              "empty": true,
+              "unique": false,
+              "increment": false,
+              "default": "",
+              "check": "",
+              "purpose": "",
+              "state": "inPlace"
+            }
+          ],
+          "indexes": [],
+          "rules": []
+        },
+        "valid": true
+      },
+      {
+        "text": "{\"kind\":\"table\",\"name\":\"t\",\"next\":1,\"columns\":[]}",
+        "read": {
+          "kind": "table",
+          "schema": "",
+          "name": "t",
+          "purpose": "",
+          "state": "inPlace",
+          "level": null,
+          "next": 1,
+          "columns": [],
+          "indexes": [],
+          "rules": []
+        },
+        "valid": true
+      },
+      {
+        "text": "{\"kind\":\"enum\",\"name\":\"order_status\",\"purpose\":\"Where an order stands\",\"values\":[{\"name\":\"paid\"},{\"name\":\"shipped\",\"purpose\":\"It left the warehouse\"}]}",
+        "read": {
+          "kind": "enum",
+          "schema": "",
+          "name": "order_status",
+          "purpose": "Where an order stands",
+          "state": "inPlace",
+          "values": [
+            {
+              "name": "paid",
+              "purpose": ""
+            },
+            {
+              "name": "shipped",
+              "purpose": "It left the warehouse"
+            }
+          ]
+        },
+        "valid": true
+      },
+      {
+        "text": "{\"kind\":\"enum\",\"name\":\"none\",\"state\":\"remove\",\"values\":[]}",
+        "read": {
+          "kind": "enum",
+          "schema": "",
+          "name": "none",
+          "purpose": "",
+          "state": "remove",
+          "values": []
+        },
+        "valid": true
+      },
+      {
+        "text": "{\"kind\":\"group\",\"purpose\":\"All that is sold\",\"state\":\"planned\"}",
+        "read": {
+          "kind": "group",
+          "purpose": "All that is sold",
+          "state": "planned"
+        },
+        "valid": true
+      },
+      {
+        "text": "{\"kind\":\"group\"}",
+        "read": {
+          "kind": "group",
+          "purpose": "",
+          "state": "inPlace"
+        },
+        "valid": true
+      },
+      {
+        "text": "{\"kind\":\"relation\",\"pairs\":[[2,1]],\"fromEnd\":\"many\",\"toEnd\":\"one\",\"onDelete\":\"cascade\"}",
+        "read": {
+          "kind": "relation",
+          "pairs": [[2, 1]],
+          "fromEnd": "many",
+          "toEnd": "one",
+          "onDelete": "cascade",
+          "unenforced": false,
+          "purpose": "",
+          "state": "inPlace"
+        },
+        "valid": true
+      },
+      {
+        "text": "{\"kind\":\"relation\",\"pairs\":[[2,1]],\"fromEnd\":\"many\",\"toEnd\":\"one\",\"unenforced\":true,\"state\":\"planned\"}",
+        "read": {
+          "kind": "relation",
+          "pairs": [[2, 1]],
+          "fromEnd": "many",
+          "toEnd": "one",
+          "onDelete": "",
+          "unenforced": true,
+          "purpose": "",
+          "state": "planned"
+        },
+        "valid": true
+      },
+      {
+        "text": "{\"kind\":\"table\",\"schema\":\"auth\",\"name\":\"session\",\"next\":2,\"columns\":[{\"id\":1,\"name\":\"id\",\"type\":\"uuid\",\"key\":true}]}",
+        "read": {
+          "kind": "table",
+          "schema": "auth",
+          "name": "session",
+          "purpose": "",
+          "state": "inPlace",
+          "level": null,
+          "next": 2,
+          "columns": [
+            {
+              "id": 1,
+              "name": "id",
+              "type": "uuid",
+              "size": "",
+              "key": true,
+              "empty": false,
+              "unique": false,
+              "increment": false,
+              "default": "",
+              "check": "",
+              "purpose": "",
+              "state": "inPlace"
+            }
+          ],
+          "indexes": [],
+          "rules": []
+        },
+        "valid": true
+      },
+      {
+        "text": "{\"kind\":\"table\",\"schema\":\"a_schema_of_a_name_that_no_header_would_ever_show_whole\",\"name\":\"a_name_that_is_long_enough_to_be_the_widest_part\",\"state\":\"planned\",\"next\":1,\"columns\":[]}",
+        "read": {
+          "kind": "table",
+          "schema": "a_schema_of_a_name_that_no_header_would_ever_show_whole",
+          "name": "a_name_that_is_long_enough_to_be_the_widest_part",
+          "purpose": "",
+          "state": "planned",
+          "level": null,
+          "next": 1,
+          "columns": [],
+          "indexes": [],
+          "rules": []
+        },
+        "valid": true
+      },
+      {
+        "text": "{\"kind\":\"enum\",\"schema\":\"shop\",\"name\":\"order_status\",\"purpose\":\"Where an order stands\",\"values\":[{\"name\":\"paid\"},{\"name\":\"shipped\",\"purpose\":\"It left the warehouse\"}]}",
+        "read": {
+          "kind": "enum",
+          "schema": "shop",
+          "name": "order_status",
+          "purpose": "Where an order stands",
+          "state": "inPlace",
+          "values": [
+            {
+              "name": "paid",
+              "purpose": ""
+            },
+            {
+              "name": "shipped",
+              "purpose": "It left the warehouse"
+            }
+          ]
+        },
+        "valid": true
+      },
+      {
+        "text": "{\"kind\":\"type\",\"schema\":\"shop\",\"name\":\"amount\",\"purpose\":\"Money, never negative\",\"state\":\"planned\",\"type\":\"numeric\",\"size\":\"12,2\",\"check\":\"value >= 0\\nand value < 1000000000 and value is a very long rule that goes on\"}",
+        "read": {
+          "kind": "type",
+          "schema": "shop",
+          "name": "amount",
+          "type": "numeric",
+          "size": "12,2",
+          "check": "value >= 0\nand value < 1000000000 and value is a very long rule that goes on",
+          "purpose": "Money, never negative",
+          "state": "planned"
+        },
+        "valid": true
+      },
+      {
+        "text": "{\"kind\":\"type\",\"name\":\"amount\"}",
+        "read": {
+          "kind": "type",
+          "schema": "",
+          "name": "amount",
+          "type": "",
+          "size": "",
+          "check": "",
+          "purpose": "",
+          "state": "inPlace"
+        },
+        "valid": true
+      },
+      {
+        "text": "{\"kind\":\"relation\",\"pairs\":[[2,1]],\"fromEnd\":\"one\",\"toEnd\":\"one\",\"purpose\":\"Who placed it\",\"state\":\"remove\"}",
+        "read": {
+          "kind": "relation",
+          "pairs": [[2, 1]],
+          "fromEnd": "one",
+          "toEnd": "one",
+          "onDelete": "",
+          "unenforced": false,
+          "purpose": "Who placed it",
+          "state": "remove"
+        },
+        "valid": true
+      },
+      {
+        "text": "{\"kind\":\"relation\",\"pairs\":[[1,3],[4,1]],\"fromEnd\":\"many\",\"toEnd\":\"one\",\"onDelete\":\"cascade\"}",
+        "read": {
+          "kind": "relation",
+          "pairs": [
+            [1, 3],
+            [4, 1]
+          ],
+          "fromEnd": "many",
+          "toEnd": "one",
+          "onDelete": "cascade",
+          "unenforced": false,
+          "purpose": "",
+          "state": "inPlace"
+        },
+        "valid": true
+      },
+      {
+        "text": "{\"kind\":\"relation\",\"pairs\":[[1,40],[2,39],[3,38],[4,37],[5,36],[6,35],[7,34],[8,33],[9,32],[10,31],[11,30],[12,29],[13,28],[14,27],[15,26],[16,25],[17,24],[18,23],[19,22],[20,21],[21,20],[22,19],[23,18],[24,17],[25,16],[26,15],[27,14],[28,13],[29,12],[30,11],[31,10],[32,9]],\"fromEnd\":\"many\",\"toEnd\":\"one\",\"onDelete\":\"cascade\"}",
+        "read": {
+          "kind": "relation",
+          "pairs": [
+            [1, 40],
+            [2, 39],
+            [3, 38],
+            [4, 37],
+            [5, 36],
+            [6, 35],
+            [7, 34],
+            [8, 33],
+            [9, 32],
+            [10, 31],
+            [11, 30],
+            [12, 29],
+            [13, 28],
+            [14, 27],
+            [15, 26],
+            [16, 25],
+            [17, 24],
+            [18, 23],
+            [19, 22],
+            [20, 21],
+            [21, 20],
+            [22, 19],
+            [23, 18],
+            [24, 17],
+            [25, 16],
+            [26, 15],
+            [27, 14],
+            [28, 13],
+            [29, 12],
+            [30, 11],
+            [31, 10],
+            [32, 9]
+          ],
+          "fromEnd": "many",
+          "toEnd": "one",
+          "onDelete": "cascade",
+          "unenforced": false,
+          "purpose": "",
+          "state": "inPlace"
+        },
+        "valid": true
+      },
+      {
+        "text": "{\"kind\":\"table\",\"name\":\"visits\",\"next\":4,\"columns\":[{\"id\":1,\"name\":\"c1\",\"type\":\"text\"},{\"id\":2,\"name\":\"c2\",\"type\":\"text\"},{\"id\":3,\"name\":\"c3\",\"type\":\"text\"}],\"indexes\":[{\"name\":\"last_first\",\"columns\":[3,1,2],\"descending\":[3,2],\"purpose\":\"The list of the last visits\\nof a day\"},{\"unique\":true,\"columns\":[1],\"descending\":[1],\"condition\":\"c2 > 0\"}]}",
+        "read": {
+          "kind": "table",
+          "schema": "",
+          "name": "visits",
+          "purpose": "",
+          "state": "inPlace",
+          "level": null,
+          "next": 4,
+          "columns": [
+            {
+              "id": 1,
+              "name": "c1",
+              "type": "text",
+              "size": "",
+              "key": false,
+              "empty": false,
+              "unique": false,
+              "increment": false,
+              "default": "",
+              "check": "",
+              "purpose": "",
+              "state": "inPlace"
+            },
+            {
+              "id": 2,
+              "name": "c2",
+              "type": "text",
+              "size": "",
+              "key": false,
+              "empty": false,
+              "unique": false,
+              "increment": false,
+              "default": "",
+              "check": "",
+              "purpose": "",
+              "state": "inPlace"
+            },
+            {
+              "id": 3,
+              "name": "c3",
+              "type": "text",
+              "size": "",
+              "key": false,
+              "empty": false,
+              "unique": false,
+              "increment": false,
+              "default": "",
+              "check": "",
+              "purpose": "",
+              "state": "inPlace"
+            }
+          ],
+          "indexes": [
+            {
+              "name": "last_first",
+              "unique": false,
+              "columns": [3, 1, 2],
+              "descending": [3, 2],
+              "condition": "",
+              "purpose": "The list of the last visits\nof a day"
+            },
+            {
+              "name": "",
+              "unique": true,
+              "columns": [1],
+              "descending": [1],
+              "condition": "c2 > 0",
+              "purpose": ""
+            }
+          ],
+          "rules": []
+        },
+        "valid": true
+      },
+      {
+        "text": "",
+        "read": null,
+        "valid": false
+      },
+      {
+        "text": "text",
+        "read": null,
+        "valid": false
+      },
+      {
+        "text": "[]",
+        "read": null,
+        "valid": false
+      },
+      {
+        "text": "{\"kind\":\"view\",\"name\":\"a\"}",
+        "read": null,
+        "valid": false
+      },
+      {
+        "text": "{\"kind\":\"table\",\"name\":\"a\",\"next\":1}",
+        "read": {
+          "kind": "table",
+          "schema": "",
+          "name": "a",
+          "purpose": "",
+          "state": "inPlace",
+          "level": null,
+          "next": 1,
+          "columns": [],
+          "indexes": [],
+          "rules": []
+        },
+        "valid": false
+      },
+      {
+        "text": "{\"kind\":\"table\",\"name\":\"a\",\"purpose\":\"\",\"next\":1,\"columns\":[]}",
+        "read": {
+          "kind": "table",
+          "schema": "",
+          "name": "a",
+          "purpose": "",
+          "state": "inPlace",
+          "level": null,
+          "next": 1,
+          "columns": [],
+          "indexes": [],
+          "rules": []
+        },
+        "valid": false
+      },
+      {
+        "text": "{\"kind\":\"table\",\"next\":1,\"name\":\"a\",\"columns\":[]}",
+        "read": {
+          "kind": "table",
+          "schema": "",
+          "name": "a",
+          "purpose": "",
+          "state": "inPlace",
+          "level": null,
+          "next": 1,
+          "columns": [],
+          "indexes": [],
+          "rules": []
+        },
+        "valid": false
+      },
+      {
+        "text": "{\"kind\":\"table\",\"name\":\"a\",\"next\":1,\"columns\":[],\"colour\":2}",
+        "read": {
+          "kind": "table",
+          "schema": "",
+          "name": "a",
+          "purpose": "",
+          "state": "inPlace",
+          "level": null,
+          "next": 1,
+          "columns": [],
+          "indexes": [],
+          "rules": []
+        },
+        "valid": false
+      },
+      {
+        "text": "{\"kind\":\"table\",\"name\":\"\",\"next\":1,\"columns\":[]}",
+        "read": null,
+        "valid": false
+      },
+      {
+        "text": "{\"kind\":\"table\",\"name\":\"a\\nb\",\"next\":1,\"columns\":[]}",
+        "read": null,
+        "valid": false
+      },
+      {
+        "text": "{\"kind\":\"table\",\"name\":\"a\",\"next\":0,\"columns\":[]}",
+        "read": null,
+        "valid": false
+      },
+      {
+        "text": "{\"kind\":\"table\",\"name\":\"a\",\"next\":2,\"columns\":[{\"id\":2,\"name\":\"b\"}]}",
+        "read": null,
+        "valid": false
+      },
+      {
+        "text": "{\"kind\":\"table\",\"name\":\"a\",\"next\":3,\"columns\":[{\"id\":2,\"name\":\"b\"},{\"id\":2,\"name\":\"c\"}]}",
+        "read": null,
+        "valid": false
+      },
+      {
+        "text": "{\"kind\":\"table\",\"name\":\"a\",\"next\":3,\"columns\":[{\"id\":2,\"name\":\"b\",\"key\":1}]}",
+        "read": null,
+        "valid": false
+      },
+      {
+        "text": "{\"kind\":\"table\",\"name\":\"a\",\"next\":3,\"columns\":[{\"id\":2,\"name\":\"b\"}],\"indexes\":[{\"columns\":[1]}]}",
+        "read": null,
+        "valid": false
+      },
+      {
+        "text": "{\"kind\":\"table\",\"name\":\"a\",\"next\":3,\"columns\":[{\"id\":2,\"name\":\"b\"}],\"indexes\":[{\"columns\":[]}]}",
+        "read": null,
+        "valid": false
+      },
+      {
+        "text": "{\"kind\":\"table\",\"name\":\"a\",\"level\":\"half\",\"next\":1,\"columns\":[]}",
+        "read": null,
+        "valid": false
+      },
+      {
+        "text": "{\"kind\":\"table\",\"name\":\"a\",\"state\":\"inPlace\",\"next\":1,\"columns\":[]}",
+        "read": {
+          "kind": "table",
+          "schema": "",
+          "name": "a",
+          "purpose": "",
+          "state": "inPlace",
+          "level": null,
+          "next": 1,
+          "columns": [],
+          "indexes": [],
+          "rules": []
+        },
+        "valid": false
+      },
+      {
+        "text": "{\"kind\":\"enum\",\"name\":\"a\",\"values\":[{\"name\":\"\"}]}",
+        "read": null,
+        "valid": false
+      },
+      {
+        "text": "{\"kind\":\"enum\",\"name\":\"a\",\"values\":[\"b\"]}",
+        "read": null,
+        "valid": false
+      },
+      {
+        "text": "{\"kind\":\"table\",\"name\":\"a\",\"schema\":\"b\",\"next\":1,\"columns\":[]}",
+        "read": {
+          "kind": "table",
+          "schema": "b",
+          "name": "a",
+          "purpose": "",
+          "state": "inPlace",
+          "level": null,
+          "next": 1,
+          "columns": [],
+          "indexes": [],
+          "rules": []
+        },
+        "valid": false
+      },
+      {
+        "text": "{\"kind\":\"table\",\"schema\":\"\",\"name\":\"a\",\"next\":1,\"columns\":[]}",
+        "read": {
+          "kind": "table",
+          "schema": "",
+          "name": "a",
+          "purpose": "",
+          "state": "inPlace",
+          "level": null,
+          "next": 1,
+          "columns": [],
+          "indexes": [],
+          "rules": []
+        },
+        "valid": false
+      },
+      {
+        "text": "{\"kind\":\"table\",\"schema\":2,\"name\":\"a\",\"next\":1,\"columns\":[]}",
+        "read": null,
+        "valid": false
+      },
+      {
+        "text": "{\"kind\":\"table\",\"schema\":\"a\\nb\",\"name\":\"a\",\"next\":1,\"columns\":[]}",
+        "read": null,
+        "valid": false
+      },
+      {
+        "text": "{\"kind\":\"table\",\"name\":\"a\",\"next\":1,\"columns\":[],\"rules\":[]}",
+        "read": {
+          "kind": "table",
+          "schema": "",
+          "name": "a",
+          "purpose": "",
+          "state": "inPlace",
+          "level": null,
+          "next": 1,
+          "columns": [],
+          "indexes": [],
+          "rules": []
+        },
+        "valid": false
+      },
+      {
+        "text": "{\"kind\":\"table\",\"name\":\"a\",\"next\":1,\"columns\":[],\"rules\":[{\"name\":\"b\"}]}",
+        "read": null,
+        "valid": false
+      },
+      {
+        "text": "{\"kind\":\"table\",\"name\":\"a\",\"next\":1,\"columns\":[],\"rules\":[{\"check\":\"\"}]}",
+        "read": null,
+        "valid": false
+      },
+      {
+        "text": "{\"kind\":\"table\",\"name\":\"a\",\"next\":1,\"columns\":[],\"rules\":[\"b > 0\"]}",
+        "read": null,
+        "valid": false
+      },
+      {
+        "text": "{\"kind\":\"table\",\"name\":\"a\",\"next\":1,\"columns\":[],\"rules\":[{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"},{\"check\":\"b\"}]}",
+        "read": null,
+        "valid": false
+      },
+      {
+        "text": "{\"kind\":\"table\",\"name\":\"a\",\"next\":3,\"columns\":[{\"id\":2,\"name\":\"b\"}],\"indexes\":[{\"columns\":[2],\"condition\":3}]}",
+        "read": null,
+        "valid": false
+      },
+      {
+        "text": "{\"kind\":\"table\",\"name\":\"a\",\"next\":4,\"columns\":[{\"id\":2,\"name\":\"b\"},{\"id\":3,\"name\":\"c\"}],\"indexes\":[{\"columns\":[2,3],\"descending\":[3,2]}]}",
+        "read": null,
+        "valid": false
+      },
+      {
+        "text": "{\"kind\":\"table\",\"name\":\"a\",\"next\":4,\"columns\":[{\"id\":2,\"name\":\"b\"},{\"id\":3,\"name\":\"c\"}],\"indexes\":[{\"columns\":[2,3],\"descending\":[2,2]}]}",
+        "read": null,
+        "valid": false
+      },
+      {
+        "text": "{\"kind\":\"table\",\"name\":\"a\",\"next\":4,\"columns\":[{\"id\":2,\"name\":\"b\"},{\"id\":3,\"name\":\"c\"}],\"indexes\":[{\"columns\":[2],\"descending\":[3]}]}",
+        "read": null,
+        "valid": false
+      },
+      {
+        "text": "{\"kind\":\"table\",\"name\":\"a\",\"next\":4,\"columns\":[{\"id\":2,\"name\":\"b\"},{\"id\":3,\"name\":\"c\"}],\"indexes\":[{\"columns\":[2],\"descending\":[4]}]}",
+        "read": null,
+        "valid": false
+      },
+      {
+        "text": "{\"kind\":\"table\",\"name\":\"a\",\"next\":4,\"columns\":[{\"id\":2,\"name\":\"b\"},{\"id\":3,\"name\":\"c\"}],\"indexes\":[{\"columns\":[2],\"descending\":true}]}",
+        "read": null,
+        "valid": false
+      },
+      {
+        "text": "{\"kind\":\"table\",\"name\":\"a\",\"next\":4,\"columns\":[{\"id\":2,\"name\":\"b\"},{\"id\":3,\"name\":\"c\"}],\"indexes\":[{\"columns\":[2],\"purpose\":1}]}",
+        "read": null,
+        "valid": false
+      },
+      {
+        "text": "{\"kind\":\"table\",\"name\":\"a\",\"next\":4,\"columns\":[{\"id\":2,\"name\":\"b\"},{\"id\":3,\"name\":\"c\"}],\"indexes\":[{\"columns\":[2],\"descending\":[]}]}",
+        "read": {
+          "kind": "table",
+          "schema": "",
+          "name": "a",
+          "purpose": "",
+          "state": "inPlace",
+          "level": null,
+          "next": 4,
+          "columns": [
+            {
+              "id": 2,
+              "name": "b",
+              "type": "",
+              "size": "",
+              "key": false,
+              "empty": false,
+              "unique": false,
+              "increment": false,
+              "default": "",
+              "check": "",
+              "purpose": "",
+              "state": "inPlace"
+            },
+            {
+              "id": 3,
+              "name": "c",
+              "type": "",
+              "size": "",
+              "key": false,
+              "empty": false,
+              "unique": false,
+              "increment": false,
+              "default": "",
+              "check": "",
+              "purpose": "",
+              "state": "inPlace"
+            }
+          ],
+          "indexes": [
+            {
+              "name": "",
+              "unique": false,
+              "columns": [2],
+              "descending": [],
+              "condition": "",
+              "purpose": ""
+            }
+          ],
+          "rules": []
+        },
+        "valid": false
+      },
+      {
+        "text": "{\"kind\":\"table\",\"name\":\"a\",\"next\":4,\"columns\":[{\"id\":2,\"name\":\"b\"},{\"id\":3,\"name\":\"c\"}],\"indexes\":[{\"descending\":[2],\"columns\":[2]}]}",
+        "read": {
+          "kind": "table",
+          "schema": "",
+          "name": "a",
+          "purpose": "",
+          "state": "inPlace",
+          "level": null,
+          "next": 4,
+          "columns": [
+            {
+              "id": 2,
+              "name": "b",
+              "type": "",
+              "size": "",
+              "key": false,
+              "empty": false,
+              "unique": false,
+              "increment": false,
+              "default": "",
+              "check": "",
+              "purpose": "",
+              "state": "inPlace"
+            },
+            {
+              "id": 3,
+              "name": "c",
+              "type": "",
+              "size": "",
+              "key": false,
+              "empty": false,
+              "unique": false,
+              "increment": false,
+              "default": "",
+              "check": "",
+              "purpose": "",
+              "state": "inPlace"
+            }
+          ],
+          "indexes": [
+            {
+              "name": "",
+              "unique": false,
+              "columns": [2],
+              "descending": [2],
+              "condition": "",
+              "purpose": ""
+            }
+          ],
+          "rules": []
+        },
+        "valid": false
+      },
+      {
+        "text": "{\"kind\":\"table\",\"name\":\"a\",\"next\":4,\"columns\":[{\"id\":2,\"name\":\"b\"},{\"id\":3,\"name\":\"c\"}],\"indexes\":[{\"columns\":[2],\"purpose\":\"a\",\"condition\":\"b\"}]}",
+        "read": {
+          "kind": "table",
+          "schema": "",
+          "name": "a",
+          "purpose": "",
+          "state": "inPlace",
+          "level": null,
+          "next": 4,
+          "columns": [
+            {
+              "id": 2,
+              "name": "b",
+              "type": "",
+              "size": "",
+              "key": false,
+              "empty": false,
+              "unique": false,
+              "increment": false,
+              "default": "",
+              "check": "",
+              "purpose": "",
+              "state": "inPlace"
+            },
+            {
+              "id": 3,
+              "name": "c",
+              "type": "",
+              "size": "",
+              "key": false,
+              "empty": false,
+              "unique": false,
+              "increment": false,
+              "default": "",
+              "check": "",
+              "purpose": "",
+              "state": "inPlace"
+            }
+          ],
+          "indexes": [
+            {
+              "name": "",
+              "unique": false,
+              "columns": [2],
+              "descending": [],
+              "condition": "b",
+              "purpose": "a"
+            }
+          ],
+          "rules": []
+        },
+        "valid": false
+      },
+      {
+        "text": "{\"kind\":\"type\",\"name\":\"\"}",
+        "read": null,
+        "valid": false
+      },
+      {
+        "text": "{\"kind\":\"type\",\"name\":\"a\",\"values\":[]}",
+        "read": {
+          "kind": "type",
+          "schema": "",
+          "name": "a",
+          "type": "",
+          "size": "",
+          "check": "",
+          "purpose": "",
+          "state": "inPlace"
+        },
+        "valid": false
+      },
+      {
+        "text": "{\"kind\":\"type\",\"name\":\"a\",\"check\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"}",
+        "read": null,
+        "valid": false
+      },
+      {
+        "text": "{\"kind\":\"relation\",\"pairs\":[[1,2]],\"fromEnd\":\"many\",\"toEnd\":\"one\",\"onDelete\":\"cascade\",\"unenforced\":true}",
+        "read": null,
+        "valid": false
+      },
+      {
+        "text": "{\"kind\":\"relation\",\"pairs\":[[1,2]],\"fromEnd\":\"many\",\"toEnd\":\"one\",\"unenforced\":false}",
+        "read": {
+          "kind": "relation",
+          "pairs": [[1, 2]],
+          "fromEnd": "many",
+          "toEnd": "one",
+          "onDelete": "",
+          "unenforced": false,
+          "purpose": "",
+          "state": "inPlace"
+        },
+        "valid": false
+      },
+      {
+        "text": "{\"kind\":\"relation\",\"pairs\":[[1,2]]}",
+        "read": null,
+        "valid": false
+      },
+      {
+        "text": "{\"kind\":\"relation\",\"fromEnd\":\"many\",\"toEnd\":\"one\"}",
+        "read": null,
+        "valid": false
+      },
+      {
+        "text": "{\"kind\":\"relation\",\"from\":1,\"to\":2,\"fromEnd\":\"many\",\"toEnd\":\"one\"}",
+        "read": null,
+        "valid": false
+      },
+      {
+        "text": "{\"kind\":\"relation\",\"pairs\":[],\"fromEnd\":\"many\",\"toEnd\":\"one\"}",
+        "read": null,
+        "valid": false
+      },
+      {
+        "text": "{\"kind\":\"relation\",\"pairs\":[[0,2]],\"fromEnd\":\"many\",\"toEnd\":\"one\"}",
+        "read": null,
+        "valid": false
+      },
+      {
+        "text": "{\"kind\":\"relation\",\"pairs\":[[1]],\"fromEnd\":\"many\",\"toEnd\":\"one\"}",
+        "read": null,
+        "valid": false
+      },
+      {
+        "text": "{\"kind\":\"relation\",\"pairs\":[[1,2,3]],\"fromEnd\":\"many\",\"toEnd\":\"one\"}",
+        "read": null,
+        "valid": false
+      },
+      {
+        "text": "{\"kind\":\"relation\",\"pairs\":[1,2],\"fromEnd\":\"many\",\"toEnd\":\"one\"}",
+        "read": null,
+        "valid": false
+      },
+      {
+        "text": "{\"kind\":\"relation\",\"pairs\":[[1,2],[1,3]],\"fromEnd\":\"many\",\"toEnd\":\"one\"}",
+        "read": null,
+        "valid": false
+      },
+      {
+        "text": "{\"kind\":\"relation\",\"pairs\":[[1,2],[3,2]],\"fromEnd\":\"many\",\"toEnd\":\"one\"}",
+        "read": null,
+        "valid": false
+      },
+      {
+        "text": "{\"kind\":\"relation\",\"pairs\":[[1,1],[2,2],[3,3],[4,4],[5,5],[6,6],[7,7],[8,8],[9,9],[10,10],[11,11],[12,12],[13,13],[14,14],[15,15],[16,16],[17,17],[18,18],[19,19],[20,20],[21,21],[22,22],[23,23],[24,24],[25,25],[26,26],[27,27],[28,28],[29,29],[30,30],[31,31],[32,32],[33,33]],\"fromEnd\":\"many\",\"toEnd\":\"one\"}",
+        "read": null,
+        "valid": false
+      },
+      {
+        "text": "{\"kind\":\"relation\",\"pairs\":[[1,2]],\"fromEnd\":\"many\",\"toEnd\":\"one\",\"onDelete\":\"drop\"}",
+        "read": null,
+        "valid": false
+      }
+    ],
+    "layouts": [
+      {
+        "definition": "{\"kind\":\"table\",\"name\":\"customers\",\"purpose\":\"Whoever ordered once: \\\"guests\\\" too.\\nNever deleted.\",\"next\":9,\"columns\":[{\"id\":1,\"name\":\"id\",\"type\":\"bigint\",\"key\":true,\"increment\":true},{\"id\":2,\"name\":\"email\",\"type\":\"varchar\",\"size\":\"320\",\"unique\":true,\"purpose\":\"Where invoices go\"},{\"id\":7,\"name\":\"referred_by\",\"type\":\"bigint\",\"empty\":true},{\"id\":4,\"name\":\"nickname\",\"type\":\"text\",\"empty\":true,\"unique\":true,\"state\":\"remove\"}]}",
+        "level": "all",
+        "linked": [1, 7],
+        "layout": {
+          "width": 232,
+          "height": 136,
+          "card": {
+            "x": 0,
+            "y": 22,
+            "width": 232,
+            "height": 114
+          },
+          "header": {
+            "x": 0,
+            "y": 0,
+            "width": 232,
+            "height": 22
+          },
+          "icon": {
+            "x": 0,
+            "y": 2,
+            "width": 14,
+            "height": 14
+          },
+          "schema": null,
+          "name": {
+            "x": 19,
+            "y": 0,
+            "width": 213,
+            "height": 18
+          },
+          "state": null,
+          "rows": [
+            {
+              "column": 1,
+              "box": {
+                "x": 0,
+                "y": 27,
+                "width": 232,
+                "height": 26
+              },
+              "icon": {
+                "x": 11,
+                "y": 33,
+                "width": 14,
+                "height": 14
+              },
+              "name": {
+                "x": 33,
+                "y": 27,
+                "width": 143,
+                "height": 26
+              },
+              "type": {
+                "x": 192,
+                "y": 27,
+                "width": 29,
+                "height": 26
+              },
+              "empty": null,
+              "unique": null,
+              "handles": {
+                "left": {
+                  "x": -6,
+                  "y": 34,
+                  "width": 12,
+                  "height": 12
+                },
+                "right": {
+                  "x": 226,
+                  "y": 34,
+                  "width": 12,
+                  "height": 12
+                }
+              }
+            },
+            {
+              "column": 2,
+              "box": {
+                "x": 0,
+                "y": 53,
+                "width": 232,
+                "height": 26
+              },
+              "icon": {
+                "x": 11,
+                "y": 59,
+                "width": 14,
+                "height": 14
+              },
+              "name": {
+                "x": 33,
+                "y": 53,
+                "width": 86,
+                "height": 26
+              },
+              "type": {
+                "x": 152,
+                "y": 53,
+                "width": 69,
+                "height": 26
+              },
+              "empty": null,
+              "unique": {
+                "x": 135,
+                "y": 60,
+                "width": 12,
+                "height": 12
+              },
+              "handles": {
+                "left": {
+                  "x": -6,
+                  "y": 60,
+                  "width": 12,
+                  "height": 12
+                },
+                "right": {
+                  "x": 226,
+                  "y": 60,
+                  "width": 12,
+                  "height": 12
+                }
+              }
+            },
+            {
+              "column": 7,
+              "box": {
+                "x": 0,
+                "y": 79,
+                "width": 232,
+                "height": 26
+              },
+              "icon": {
+                "x": 11,
+                "y": 85,
+                "width": 14,
+                "height": 14
+              },
+              "name": {
+                "x": 33,
+                "y": 79,
+                "width": 132,
+                "height": 26
+              },
+              "type": {
+                "x": 181,
+                "y": 79,
+                "width": 29,
+                "height": 26
+              },
+              "empty": {
+                "x": 215,
+                "y": 79,
+                "width": 6,
+                "height": 26
+              },
+              "unique": null,
+              "handles": {
+                "left": {
+                  "x": -6,
+                  "y": 86,
+                  "width": 12,
+                  "height": 12
+                },
+                "right": {
+                  "x": 226,
+                  "y": 86,
+                  "width": 12,
+                  "height": 12
+                }
+              }
+            },
+            {
+              "column": 4,
+              "box": {
+                "x": 0,
+                "y": 105,
+                "width": 232,
+                "height": 26
+              },
+              "icon": {
+                "x": 11,
+                "y": 111,
+                "width": 14,
+                "height": 14
+              },
+              "name": {
+                "x": 33,
+                "y": 105,
+                "width": 124,
+                "height": 26
+              },
+              "type": {
+                "x": 190,
+                "y": 105,
+                "width": 20,
+                "height": 26
+              },
+              "empty": {
+                "x": 215,
+                "y": 105,
+                "width": 6,
+                "height": 26
+              },
+              "unique": {
+                "x": 173,
+                "y": 112,
+                "width": 12,
+                "height": 12
+              },
+              "handles": {
+                "left": {
+                  "x": -6,
+                  "y": 112,
+                  "width": 12,
+                  "height": 12
+                },
+                "right": {
+                  "x": 226,
+                  "y": 112,
+                  "width": 12,
+                  "height": 12
+                }
+              }
+            }
+          ],
+          "handles": {
+            "left": {
+              "x": -6,
+              "y": 73,
+              "width": 12,
+              "height": 12
+            },
+            "right": {
+              "x": 226,
+              "y": 73,
+              "width": 12,
+              "height": 12
+            }
+          },
+          "add": {
+            "x": 106,
+            "y": 126,
+            "width": 20,
+            "height": 20
+          }
+        },
+        "parts": [
+          {
+            "x": 2,
+            "y": 2,
+            "whole": {
+              "part": "header"
+            },
+            "first": {
+              "part": "header"
+            },
+            "none": {
+              "part": "header"
+            }
+          },
+          {
+            "x": 40,
+            "y": 10,
+            "whole": {
+              "part": "title"
+            },
+            "first": {
+              "part": "title"
+            },
+            "none": {
+              "part": "title"
+            }
+          },
+          {
+            "x": 18,
+            "y": 40,
+            "whole": {
+              "part": "icon",
+              "column": 1
+            },
+            "first": {
+              "part": "icon",
+              "column": 1
+            },
+            "none": {
+              "part": "icon",
+              "column": 1
+            }
+          },
+          {
+            "x": 40,
+            "y": 66,
+            "whole": {
+              "part": "name",
+              "column": 2
+            },
+            "first": {
+              "part": "name",
+              "column": 2
+            },
+            "none": {
+              "part": "name",
+              "column": 2
+            }
+          },
+          {
+            "x": 218,
+            "y": 66,
+            "whole": {
+              "part": "type",
+              "column": 2
+            },
+            "first": {
+              "part": "type",
+              "column": 2
+            },
+            "none": {
+              "part": "type",
+              "column": 2
+            }
+          },
+          {
+            "x": 235,
+            "y": 40,
+            "whole": null,
+            "first": {
+              "part": "handle",
+              "column": 1,
+              "side": "right"
+            },
+            "none": null
+          },
+          {
+            "x": 229,
+            "y": 79,
+            "whole": {
+              "part": "handle",
+              "column": null,
+              "side": "right"
+            },
+            "first": {
+              "part": "row",
+              "column": 7
+            },
+            "none": {
+              "part": "row",
+              "column": 7
+            }
+          },
+          {
+            "x": 116,
+            "y": 140,
+            "whole": {
+              "part": "add"
+            },
+            "first": {
+              "part": "add"
+            },
+            "none": null
+          },
+          {
+            "x": 116,
+            "y": 134,
+            "whole": {
+              "part": "add"
+            },
+            "first": {
+              "part": "add"
+            },
+            "none": {
+              "part": "card"
+            }
+          }
+        ]
+      },
+      {
+        "definition": "{\"kind\":\"table\",\"name\":\"customers\",\"purpose\":\"Whoever ordered once: \\\"guests\\\" too.\\nNever deleted.\",\"next\":9,\"columns\":[{\"id\":1,\"name\":\"id\",\"type\":\"bigint\",\"key\":true,\"increment\":true},{\"id\":2,\"name\":\"email\",\"type\":\"varchar\",\"size\":\"320\",\"unique\":true,\"purpose\":\"Where invoices go\"},{\"id\":7,\"name\":\"referred_by\",\"type\":\"bigint\",\"empty\":true},{\"id\":4,\"name\":\"nickname\",\"type\":\"text\",\"empty\":true,\"unique\":true,\"state\":\"remove\"}]}",
+        "level": "keys",
+        "linked": [1, 7],
+        "layout": {
+          "width": 232,
+          "height": 84,
+          "card": {
+            "x": 0,
+            "y": 22,
+            "width": 232,
+            "height": 62
+          },
+          "header": {
+            "x": 0,
+            "y": 0,
+            "width": 232,
+            "height": 22
+          },
+          "icon": {
+            "x": 0,
+            "y": 2,
+            "width": 14,
+            "height": 14
+          },
+          "schema": null,
+          "name": {
+            "x": 19,
+            "y": 0,
+            "width": 213,
+            "height": 18
+          },
+          "state": null,
+          "rows": [
+            {
+              "column": 1,
+              "box": {
+                "x": 0,
+                "y": 27,
+                "width": 232,
+                "height": 26
+              },
+              "icon": {
+                "x": 11,
+                "y": 33,
+                "width": 14,
+                "height": 14
+              },
+              "name": {
+                "x": 33,
+                "y": 27,
+                "width": 143,
+                "height": 26
+              },
+              "type": {
+                "x": 192,
+                "y": 27,
+                "width": 29,
+                "height": 26
+              },
+              "empty": null,
+              "unique": null,
+              "handles": {
+                "left": {
+                  "x": -6,
+                  "y": 34,
+                  "width": 12,
+                  "height": 12
+                },
+                "right": {
+                  "x": 226,
+                  "y": 34,
+                  "width": 12,
+                  "height": 12
+                }
+              }
+            },
+            {
+              "column": 7,
+              "box": {
+                "x": 0,
+                "y": 53,
+                "width": 232,
+                "height": 26
+              },
+              "icon": {
+                "x": 11,
+                "y": 59,
+                "width": 14,
+                "height": 14
+              },
+              "name": {
+                "x": 33,
+                "y": 53,
+                "width": 132,
+                "height": 26
+              },
+              "type": {
+                "x": 181,
+                "y": 53,
+                "width": 29,
+                "height": 26
+              },
+              "empty": {
+                "x": 215,
+                "y": 53,
+                "width": 6,
+                "height": 26
+              },
+              "unique": null,
+              "handles": {
+                "left": {
+                  "x": -6,
+                  "y": 60,
+                  "width": 12,
+                  "height": 12
+                },
+                "right": {
+                  "x": 226,
+                  "y": 60,
+                  "width": 12,
+                  "height": 12
+                }
+              }
+            }
+          ],
+          "handles": {
+            "left": {
+              "x": -6,
+              "y": 47,
+              "width": 12,
+              "height": 12
+            },
+            "right": {
+              "x": 226,
+              "y": 47,
+              "width": 12,
+              "height": 12
+            }
+          },
+          "add": {
+            "x": 106,
+            "y": 74,
+            "width": 20,
+            "height": 20
+          }
+        },
+        "parts": [
+          {
+            "x": 2,
+            "y": 2,
+            "whole": {
+              "part": "header"
+            },
+            "first": {
+              "part": "header"
+            },
+            "none": {
+              "part": "header"
+            }
+          },
+          {
+            "x": 40,
+            "y": 10,
+            "whole": {
+              "part": "title"
+            },
+            "first": {
+              "part": "title"
+            },
+            "none": {
+              "part": "title"
+            }
+          },
+          {
+            "x": 18,
+            "y": 40,
+            "whole": {
+              "part": "icon",
+              "column": 1
+            },
+            "first": {
+              "part": "icon",
+              "column": 1
+            },
+            "none": {
+              "part": "icon",
+              "column": 1
+            }
+          },
+          {
+            "x": 40,
+            "y": 66,
+            "whole": {
+              "part": "name",
+              "column": 7
+            },
+            "first": {
+              "part": "name",
+              "column": 7
+            },
+            "none": {
+              "part": "name",
+              "column": 7
+            }
+          },
+          {
+            "x": 218,
+            "y": 66,
+            "whole": {
+              "part": "empty",
+              "column": 7
+            },
+            "first": {
+              "part": "empty",
+              "column": 7
+            },
+            "none": {
+              "part": "empty",
+              "column": 7
+            }
+          },
+          {
+            "x": 235,
+            "y": 40,
+            "whole": null,
+            "first": {
+              "part": "handle",
+              "column": 1,
+              "side": "right"
+            },
+            "none": null
+          },
+          {
+            "x": 229,
+            "y": 53,
+            "whole": {
+              "part": "handle",
+              "column": null,
+              "side": "right"
+            },
+            "first": {
+              "part": "row",
+              "column": 7
+            },
+            "none": {
+              "part": "row",
+              "column": 7
+            }
+          },
+          {
+            "x": 116,
+            "y": 88,
+            "whole": {
+              "part": "add"
+            },
+            "first": {
+              "part": "add"
+            },
+            "none": null
+          },
+          {
+            "x": 116,
+            "y": 82,
+            "whole": {
+              "part": "add"
+            },
+            "first": {
+              "part": "add"
+            },
+            "none": {
+              "part": "card"
+            }
+          }
+        ]
+      },
+      {
+        "definition": "{\"kind\":\"table\",\"name\":\"customers\",\"purpose\":\"Whoever ordered once: \\\"guests\\\" too.\\nNever deleted.\",\"next\":9,\"columns\":[{\"id\":1,\"name\":\"id\",\"type\":\"bigint\",\"key\":true,\"increment\":true},{\"id\":2,\"name\":\"email\",\"type\":\"varchar\",\"size\":\"320\",\"unique\":true,\"purpose\":\"Where invoices go\"},{\"id\":7,\"name\":\"referred_by\",\"type\":\"bigint\",\"empty\":true},{\"id\":4,\"name\":\"nickname\",\"type\":\"text\",\"empty\":true,\"unique\":true,\"state\":\"remove\"}]}",
+        "level": "names",
+        "linked": [1, 7],
+        "layout": {
+          "width": 140,
+          "height": 30,
+          "card": {
+            "x": 0,
+            "y": 0,
+            "width": 140,
+            "height": 30
+          },
+          "header": {
+            "x": 0,
+            "y": 0,
+            "width": 140,
+            "height": 30
+          },
+          "icon": {
+            "x": 11,
+            "y": 8,
+            "width": 14,
+            "height": 14
+          },
+          "schema": null,
+          "name": {
+            "x": 30,
+            "y": 0,
+            "width": 99,
+            "height": 30
+          },
+          "state": null,
+          "rows": [],
+          "handles": {
+            "left": {
+              "x": -6,
+              "y": 9,
+              "width": 12,
+              "height": 12
+            },
+            "right": {
+              "x": 134,
+              "y": 9,
+              "width": 12,
+              "height": 12
+            }
+          },
+          "add": {
+            "x": 60,
+            "y": 20,
+            "width": 20,
+            "height": 20
+          }
+        },
+        "parts": [
+          {
+            "x": 2,
+            "y": 2,
+            "whole": {
+              "part": "header"
+            },
+            "first": {
+              "part": "header"
+            },
+            "none": {
+              "part": "header"
+            }
+          },
+          {
+            "x": 40,
+            "y": 10,
+            "whole": {
+              "part": "title"
+            },
+            "first": {
+              "part": "title"
+            },
+            "none": {
+              "part": "title"
+            }
+          },
+          {
+            "x": 18,
+            "y": 40,
+            "whole": null,
+            "first": null,
+            "none": null
+          },
+          {
+            "x": 40,
+            "y": 66,
+            "whole": null,
+            "first": null,
+            "none": null
+          },
+          {
+            "x": 126,
+            "y": 66,
+            "whole": null,
+            "first": null,
+            "none": null
+          },
+          {
+            "x": 143,
+            "y": 40,
+            "whole": null,
+            "first": null,
+            "none": null
+          },
+          {
+            "x": 137,
+            "y": 15,
+            "whole": {
+              "part": "handle",
+              "column": null,
+              "side": "right"
+            },
+            "first": {
+              "part": "handle",
+              "column": null,
+              "side": "right"
+            },
+            "none": {
+              "part": "header"
+            }
+          },
+          {
+            "x": 70,
+            "y": 34,
+            "whole": {
+              "part": "add"
+            },
+            "first": {
+              "part": "add"
+            },
+            "none": null
+          },
+          {
+            "x": 70,
+            "y": 28,
+            "whole": {
+              "part": "add"
+            },
+            "first": {
+              "part": "add"
+            },
+            "none": {
+              "part": "title"
+            }
+          }
+        ]
+      },
+      {
+        "definition": "{\"kind\":\"table\",\"name\":\"orders\",\"state\":\"planned\",\"level\":\"keys\",\"next\":5,\"columns\":[{\"id\":1,\"name\":\"id\",\"type\":\"bigint\",\"key\":true},{\"id\":2,\"name\":\"customer_id\",\"type\":\"bigint\"},{\"id\":3,\"name\":\"total\",\"type\":\"numeric\",\"size\":\"12,2\",\"default\":\"0\",\"check\":\"total >= 0\"},{\"id\":4,\"name\":\"état\",\"type\":\"order_status\",\"state\":\"planned\"}],\"indexes\":[{\"columns\":[2,3]},{\"name\":\"orders_once\",\"unique\":true,\"columns\":[4],\"condition\":\"état <> 'closed'\"}],\"rules\":[{\"check\":\"total >= 0\"},{\"name\":\"paid_once\",\"check\":\"paid = 0 or\\ntotal > 0\",\"purpose\":\"A free order\\nis never paid\"}]}",
+        "level": "all",
+        "linked": [],
+        "layout": {
+          "width": 232,
+          "height": 58,
+          "card": {
+            "x": 0,
+            "y": 22,
+            "width": 232,
+            "height": 36
+          },
+          "header": {
+            "x": 0,
+            "y": 0,
+            "width": 232,
+            "height": 22
+          },
+          "icon": {
+            "x": 0,
+            "y": 2,
+            "width": 14,
+            "height": 14
+          },
+          "schema": null,
+          "name": {
+            "x": 19,
+            "y": 0,
+            "width": 162,
+            "height": 18
+          },
+          "state": {
+            "x": 189,
+            "y": 0,
+            "width": 43,
+            "height": 18
+          },
+          "rows": [
+            {
+              "column": 1,
+              "box": {
+                "x": 0,
+                "y": 27,
+                "width": 232,
+                "height": 26
+              },
+              "icon": {
+                "x": 11,
+                "y": 33,
+                "width": 14,
+                "height": 14
+              },
+              "name": {
+                "x": 33,
+                "y": 27,
+                "width": 143,
+                "height": 26
+              },
+              "type": {
+                "x": 192,
+                "y": 27,
+                "width": 29,
+                "height": 26
+              },
+              "empty": null,
+              "unique": null,
+              "handles": {
+                "left": {
+                  "x": -6,
+                  "y": 34,
+                  "width": 12,
+                  "height": 12
+                },
+                "right": {
+                  "x": 226,
+                  "y": 34,
+                  "width": 12,
+                  "height": 12
+                }
+              }
+            }
+          ],
+          "handles": {
+            "left": {
+              "x": -6,
+              "y": 34,
+              "width": 12,
+              "height": 12
+            },
+            "right": {
+              "x": 226,
+              "y": 34,
+              "width": 12,
+              "height": 12
+            }
+          },
+          "add": {
+            "x": 106,
+            "y": 48,
+            "width": 20,
+            "height": 20
+          }
+        },
+        "parts": [
+          {
+            "x": 2,
+            "y": 2,
+            "whole": {
+              "part": "header"
+            },
+            "first": {
+              "part": "header"
+            },
+            "none": {
+              "part": "header"
+            }
+          },
+          {
+            "x": 40,
+            "y": 10,
+            "whole": {
+              "part": "title"
+            },
+            "first": {
+              "part": "title"
+            },
+            "none": {
+              "part": "title"
+            }
+          },
+          {
+            "x": 18,
+            "y": 40,
+            "whole": {
+              "part": "icon",
+              "column": 1
+            },
+            "first": {
+              "part": "icon",
+              "column": 1
+            },
+            "none": {
+              "part": "icon",
+              "column": 1
+            }
+          },
+          {
+            "x": 40,
+            "y": 66,
+            "whole": null,
+            "first": null,
+            "none": null
+          },
+          {
+            "x": 218,
+            "y": 66,
+            "whole": null,
+            "first": null,
+            "none": null
+          },
+          {
+            "x": 235,
+            "y": 40,
+            "whole": {
+              "part": "handle",
+              "column": null,
+              "side": "right"
+            },
+            "first": {
+              "part": "handle",
+              "column": 1,
+              "side": "right"
+            },
+            "none": null
+          },
+          {
+            "x": 229,
+            "y": 40,
+            "whole": {
+              "part": "handle",
+              "column": null,
+              "side": "right"
+            },
+            "first": {
+              "part": "handle",
+              "column": 1,
+              "side": "right"
+            },
+            "none": {
+              "part": "row",
+              "column": 1
+            }
+          },
+          {
+            "x": 116,
+            "y": 62,
+            "whole": {
+              "part": "add"
+            },
+            "first": {
+              "part": "add"
+            },
+            "none": null
+          },
+          {
+            "x": 116,
+            "y": 56,
+            "whole": {
+              "part": "add"
+            },
+            "first": {
+              "part": "add"
+            },
+            "none": {
+              "part": "card"
+            }
+          }
+        ]
+      },
+      {
+        "definition": "{\"kind\":\"table\",\"name\":\"orders\",\"state\":\"planned\",\"level\":\"keys\",\"next\":5,\"columns\":[{\"id\":1,\"name\":\"id\",\"type\":\"bigint\",\"key\":true},{\"id\":2,\"name\":\"customer_id\",\"type\":\"bigint\"},{\"id\":3,\"name\":\"total\",\"type\":\"numeric\",\"size\":\"12,2\",\"default\":\"0\",\"check\":\"total >= 0\"},{\"id\":4,\"name\":\"état\",\"type\":\"order_status\",\"state\":\"planned\"}],\"indexes\":[{\"columns\":[2,3]},{\"name\":\"orders_once\",\"unique\":true,\"columns\":[4],\"condition\":\"état <> 'closed'\"}],\"rules\":[{\"check\":\"total >= 0\"},{\"name\":\"paid_once\",\"check\":\"paid = 0 or\\ntotal > 0\",\"purpose\":\"A free order\\nis never paid\"}]}",
+        "level": "all",
+        "linked": [2],
+        "layout": {
+          "width": 232,
+          "height": 84,
+          "card": {
+            "x": 0,
+            "y": 22,
+            "width": 232,
+            "height": 62
+          },
+          "header": {
+            "x": 0,
+            "y": 0,
+            "width": 232,
+            "height": 22
+          },
+          "icon": {
+            "x": 0,
+            "y": 2,
+            "width": 14,
+            "height": 14
+          },
+          "schema": null,
+          "name": {
+            "x": 19,
+            "y": 0,
+            "width": 162,
+            "height": 18
+          },
+          "state": {
+            "x": 189,
+            "y": 0,
+            "width": 43,
+            "height": 18
+          },
+          "rows": [
+            {
+              "column": 1,
+              "box": {
+                "x": 0,
+                "y": 27,
+                "width": 232,
+                "height": 26
+              },
+              "icon": {
+                "x": 11,
+                "y": 33,
+                "width": 14,
+                "height": 14
+              },
+              "name": {
+                "x": 33,
+                "y": 27,
+                "width": 143,
+                "height": 26
+              },
+              "type": {
+                "x": 192,
+                "y": 27,
+                "width": 29,
+                "height": 26
+              },
+              "empty": null,
+              "unique": null,
+              "handles": {
+                "left": {
+                  "x": -6,
+                  "y": 34,
+                  "width": 12,
+                  "height": 12
+                },
+                "right": {
+                  "x": 226,
+                  "y": 34,
+                  "width": 12,
+                  "height": 12
+                }
+              }
+            },
+            {
+              "column": 2,
+              "box": {
+                "x": 0,
+                "y": 53,
+                "width": 232,
+                "height": 26
+              },
+              "icon": {
+                "x": 11,
+                "y": 59,
+                "width": 14,
+                "height": 14
+              },
+              "name": {
+                "x": 33,
+                "y": 53,
+                "width": 143,
+                "height": 26
+              },
+              "type": {
+                "x": 192,
+                "y": 53,
+                "width": 29,
+                "height": 26
+              },
+              "empty": null,
+              "unique": null,
+              "handles": {
+                "left": {
+                  "x": -6,
+                  "y": 60,
+                  "width": 12,
+                  "height": 12
+                },
+                "right": {
+                  "x": 226,
+                  "y": 60,
+                  "width": 12,
+                  "height": 12
+                }
+              }
+            }
+          ],
+          "handles": {
+            "left": {
+              "x": -6,
+              "y": 47,
+              "width": 12,
+              "height": 12
+            },
+            "right": {
+              "x": 226,
+              "y": 47,
+              "width": 12,
+              "height": 12
+            }
+          },
+          "add": {
+            "x": 106,
+            "y": 74,
+            "width": 20,
+            "height": 20
+          }
+        },
+        "parts": [
+          {
+            "x": 2,
+            "y": 2,
+            "whole": {
+              "part": "header"
+            },
+            "first": {
+              "part": "header"
+            },
+            "none": {
+              "part": "header"
+            }
+          },
+          {
+            "x": 40,
+            "y": 10,
+            "whole": {
+              "part": "title"
+            },
+            "first": {
+              "part": "title"
+            },
+            "none": {
+              "part": "title"
+            }
+          },
+          {
+            "x": 18,
+            "y": 40,
+            "whole": {
+              "part": "icon",
+              "column": 1
+            },
+            "first": {
+              "part": "icon",
+              "column": 1
+            },
+            "none": {
+              "part": "icon",
+              "column": 1
+            }
+          },
+          {
+            "x": 40,
+            "y": 66,
+            "whole": {
+              "part": "name",
+              "column": 2
+            },
+            "first": {
+              "part": "name",
+              "column": 2
+            },
+            "none": {
+              "part": "name",
+              "column": 2
+            }
+          },
+          {
+            "x": 218,
+            "y": 66,
+            "whole": {
+              "part": "type",
+              "column": 2
+            },
+            "first": {
+              "part": "type",
+              "column": 2
+            },
+            "none": {
+              "part": "type",
+              "column": 2
+            }
+          },
+          {
+            "x": 235,
+            "y": 40,
+            "whole": null,
+            "first": {
+              "part": "handle",
+              "column": 1,
+              "side": "right"
+            },
+            "none": null
+          },
+          {
+            "x": 229,
+            "y": 53,
+            "whole": {
+              "part": "handle",
+              "column": null,
+              "side": "right"
+            },
+            "first": {
+              "part": "row",
+              "column": 2
+            },
+            "none": {
+              "part": "row",
+              "column": 2
+            }
+          },
+          {
+            "x": 116,
+            "y": 88,
+            "whole": {
+              "part": "add"
+            },
+            "first": {
+              "part": "add"
+            },
+            "none": null
+          },
+          {
+            "x": 116,
+            "y": 82,
+            "whole": {
+              "part": "add"
+            },
+            "first": {
+              "part": "add"
+            },
+            "none": {
+              "part": "card"
+            }
+          }
+        ]
+      },
+      {
+        "definition": "{\"kind\":\"table\",\"name\":\"a_table_whose_name_is_longer_than_any_other_name_that_a_person_would_write\",\"next\":2,\"columns\":[{\"id\":1,\"name\":\"顧客番号\",\"type\":\"timestamp with time zone and a very long word that goes on\",\"size\":\"6\",\"empty\":true}]}",
+        "level": "all",
+        "linked": [],
+        "layout": {
+          "width": 496,
+          "height": 58,
+          "card": {
+            "x": 0,
+            "y": 22,
+            "width": 496,
+            "height": 36
+          },
+          "header": {
+            "x": 0,
+            "y": 0,
+            "width": 496,
+            "height": 22
+          },
+          "icon": {
+            "x": 0,
+            "y": 2,
+            "width": 14,
+            "height": 14
+          },
+          "schema": null,
+          "name": {
+            "x": 19,
+            "y": 0,
+            "width": 477,
+            "height": 18
+          },
+          "state": null,
+          "rows": [
+            {
+              "column": 1,
+              "box": {
+                "x": 0,
+                "y": 27,
+                "width": 496,
+                "height": 26
+              },
+              "icon": {
+                "x": 11,
+                "y": 33,
+                "width": 14,
+                "height": 14
+              },
+              "name": {
+                "x": 33,
+                "y": 27,
+                "width": 185,
+                "height": 26
+              },
+              "type": {
+                "x": 234,
+                "y": 27,
+                "width": 240,
+                "height": 26
+              },
+              "empty": {
+                "x": 479,
+                "y": 27,
+                "width": 6,
+                "height": 26
+              },
+              "unique": null,
+              "handles": {
+                "left": {
+                  "x": -6,
+                  "y": 34,
+                  "width": 12,
+                  "height": 12
+                },
+                "right": {
+                  "x": 490,
+                  "y": 34,
+                  "width": 12,
+                  "height": 12
+                }
+              }
+            }
+          ],
+          "handles": {
+            "left": {
+              "x": -6,
+              "y": 34,
+              "width": 12,
+              "height": 12
+            },
+            "right": {
+              "x": 490,
+              "y": 34,
+              "width": 12,
+              "height": 12
+            }
+          },
+          "add": {
+            "x": 238,
+            "y": 48,
+            "width": 20,
+            "height": 20
+          }
+        },
+        "parts": [
+          {
+            "x": 2,
+            "y": 2,
+            "whole": {
+              "part": "header"
+            },
+            "first": {
+              "part": "header"
+            },
+            "none": {
+              "part": "header"
+            }
+          },
+          {
+            "x": 40,
+            "y": 10,
+            "whole": {
+              "part": "title"
+            },
+            "first": {
+              "part": "title"
+            },
+            "none": {
+              "part": "title"
+            }
+          },
+          {
+            "x": 18,
+            "y": 40,
+            "whole": {
+              "part": "icon",
+              "column": 1
+            },
+            "first": {
+              "part": "icon",
+              "column": 1
+            },
+            "none": {
+              "part": "icon",
+              "column": 1
+            }
+          },
+          {
+            "x": 40,
+            "y": 66,
+            "whole": null,
+            "first": null,
+            "none": null
+          },
+          {
+            "x": 482,
+            "y": 66,
+            "whole": null,
+            "first": null,
+            "none": null
+          },
+          {
+            "x": 499,
+            "y": 40,
+            "whole": {
+              "part": "handle",
+              "column": null,
+              "side": "right"
+            },
+            "first": {
+              "part": "handle",
+              "column": 1,
+              "side": "right"
+            },
+            "none": null
+          },
+          {
+            "x": 493,
+            "y": 40,
+            "whole": {
+              "part": "handle",
+              "column": null,
+              "side": "right"
+            },
+            "first": {
+              "part": "handle",
+              "column": 1,
+              "side": "right"
+            },
+            "none": {
+              "part": "row",
+              "column": 1
+            }
+          },
+          {
+            "x": 248,
+            "y": 62,
+            "whole": {
+              "part": "add"
+            },
+            "first": {
+              "part": "add"
+            },
+            "none": null
+          },
+          {
+            "x": 248,
+            "y": 56,
+            "whole": {
+              "part": "add"
+            },
+            "first": {
+              "part": "add"
+            },
+            "none": {
+              "part": "card"
+            }
+          }
+        ]
+      },
+      {
+        "definition": "{\"kind\":\"table\",\"name\":\"t\",\"next\":1,\"columns\":[]}",
+        "level": "all",
+        "linked": [],
+        "layout": {
+          "width": 140,
+          "height": 30,
+          "card": {
+            "x": 0,
+            "y": 0,
+            "width": 140,
+            "height": 30
+          },
+          "header": {
+            "x": 0,
+            "y": 0,
+            "width": 140,
+            "height": 30
+          },
+          "icon": {
+            "x": 11,
+            "y": 8,
+            "width": 14,
+            "height": 14
+          },
+          "schema": null,
+          "name": {
+            "x": 30,
+            "y": 0,
+            "width": 99,
+            "height": 30
+          },
+          "state": null,
+          "rows": [],
+          "handles": {
+            "left": {
+              "x": -6,
+              "y": 9,
+              "width": 12,
+              "height": 12
+            },
+            "right": {
+              "x": 134,
+              "y": 9,
+              "width": 12,
+              "height": 12
+            }
+          },
+          "add": {
+            "x": 60,
+            "y": 20,
+            "width": 20,
+            "height": 20
+          }
+        },
+        "parts": [
+          {
+            "x": 2,
+            "y": 2,
+            "whole": {
+              "part": "header"
+            },
+            "first": {
+              "part": "header"
+            },
+            "none": {
+              "part": "header"
+            }
+          },
+          {
+            "x": 40,
+            "y": 10,
+            "whole": {
+              "part": "title"
+            },
+            "first": {
+              "part": "title"
+            },
+            "none": {
+              "part": "title"
+            }
+          },
+          {
+            "x": 18,
+            "y": 40,
+            "whole": null,
+            "first": null,
+            "none": null
+          },
+          {
+            "x": 40,
+            "y": 66,
+            "whole": null,
+            "first": null,
+            "none": null
+          },
+          {
+            "x": 126,
+            "y": 66,
+            "whole": null,
+            "first": null,
+            "none": null
+          },
+          {
+            "x": 143,
+            "y": 40,
+            "whole": null,
+            "first": null,
+            "none": null
+          },
+          {
+            "x": 137,
+            "y": 15,
+            "whole": {
+              "part": "handle",
+              "column": null,
+              "side": "right"
+            },
+            "first": {
+              "part": "handle",
+              "column": null,
+              "side": "right"
+            },
+            "none": {
+              "part": "header"
+            }
+          },
+          {
+            "x": 70,
+            "y": 34,
+            "whole": {
+              "part": "add"
+            },
+            "first": {
+              "part": "add"
+            },
+            "none": null
+          },
+          {
+            "x": 70,
+            "y": 28,
+            "whole": {
+              "part": "add"
+            },
+            "first": {
+              "part": "add"
+            },
+            "none": {
+              "part": "title"
+            }
+          }
+        ]
+      },
+      {
+        "definition": "{\"kind\":\"table\",\"name\":\"t\",\"next\":1,\"columns\":[]}",
+        "level": "keys",
+        "linked": [],
+        "layout": {
+          "width": 140,
+          "height": 30,
+          "card": {
+            "x": 0,
+            "y": 0,
+            "width": 140,
+            "height": 30
+          },
+          "header": {
+            "x": 0,
+            "y": 0,
+            "width": 140,
+            "height": 30
+          },
+          "icon": {
+            "x": 11,
+            "y": 8,
+            "width": 14,
+            "height": 14
+          },
+          "schema": null,
+          "name": {
+            "x": 30,
+            "y": 0,
+            "width": 99,
+            "height": 30
+          },
+          "state": null,
+          "rows": [],
+          "handles": {
+            "left": {
+              "x": -6,
+              "y": 9,
+              "width": 12,
+              "height": 12
+            },
+            "right": {
+              "x": 134,
+              "y": 9,
+              "width": 12,
+              "height": 12
+            }
+          },
+          "add": {
+            "x": 60,
+            "y": 20,
+            "width": 20,
+            "height": 20
+          }
+        },
+        "parts": [
+          {
+            "x": 2,
+            "y": 2,
+            "whole": {
+              "part": "header"
+            },
+            "first": {
+              "part": "header"
+            },
+            "none": {
+              "part": "header"
+            }
+          },
+          {
+            "x": 40,
+            "y": 10,
+            "whole": {
+              "part": "title"
+            },
+            "first": {
+              "part": "title"
+            },
+            "none": {
+              "part": "title"
+            }
+          },
+          {
+            "x": 18,
+            "y": 40,
+            "whole": null,
+            "first": null,
+            "none": null
+          },
+          {
+            "x": 40,
+            "y": 66,
+            "whole": null,
+            "first": null,
+            "none": null
+          },
+          {
+            "x": 126,
+            "y": 66,
+            "whole": null,
+            "first": null,
+            "none": null
+          },
+          {
+            "x": 143,
+            "y": 40,
+            "whole": null,
+            "first": null,
+            "none": null
+          },
+          {
+            "x": 137,
+            "y": 15,
+            "whole": {
+              "part": "handle",
+              "column": null,
+              "side": "right"
+            },
+            "first": {
+              "part": "handle",
+              "column": null,
+              "side": "right"
+            },
+            "none": {
+              "part": "header"
+            }
+          },
+          {
+            "x": 70,
+            "y": 34,
+            "whole": {
+              "part": "add"
+            },
+            "first": {
+              "part": "add"
+            },
+            "none": null
+          },
+          {
+            "x": 70,
+            "y": 28,
+            "whole": {
+              "part": "add"
+            },
+            "first": {
+              "part": "add"
+            },
+            "none": {
+              "part": "title"
+            }
+          }
+        ]
+      },
+      {
+        "definition": "{\"kind\":\"table\",\"schema\":\"auth\",\"name\":\"session\",\"next\":2,\"columns\":[{\"id\":1,\"name\":\"id\",\"type\":\"uuid\",\"key\":true}]}",
+        "level": "all",
+        "linked": [],
+        "layout": {
+          "width": 232,
+          "height": 58,
+          "card": {
+            "x": 0,
+            "y": 22,
+            "width": 232,
+            "height": 36
+          },
+          "header": {
+            "x": 0,
+            "y": 0,
+            "width": 232,
+            "height": 22
+          },
+          "icon": {
+            "x": 0,
+            "y": 2,
+            "width": 14,
+            "height": 14
+          },
+          "schema": {
+            "x": 19,
+            "y": 0,
+            "width": 29,
+            "height": 18
+          },
+          "name": {
+            "x": 48,
+            "y": 0,
+            "width": 184,
+            "height": 18
+          },
+          "state": null,
+          "rows": [
+            {
+              "column": 1,
+              "box": {
+                "x": 0,
+                "y": 27,
+                "width": 232,
+                "height": 26
+              },
+              "icon": {
+                "x": 11,
+                "y": 33,
+                "width": 14,
+                "height": 14
+              },
+              "name": {
+                "x": 33,
+                "y": 27,
+                "width": 149,
+                "height": 26
+              },
+              "type": {
+                "x": 198,
+                "y": 27,
+                "width": 23,
+                "height": 26
+              },
+              "empty": null,
+              "unique": null,
+              "handles": {
+                "left": {
+                  "x": -6,
+                  "y": 34,
+                  "width": 12,
+                  "height": 12
+                },
+                "right": {
+                  "x": 226,
+                  "y": 34,
+                  "width": 12,
+                  "height": 12
+                }
+              }
+            }
+          ],
+          "handles": {
+            "left": {
+              "x": -6,
+              "y": 34,
+              "width": 12,
+              "height": 12
+            },
+            "right": {
+              "x": 226,
+              "y": 34,
+              "width": 12,
+              "height": 12
+            }
+          },
+          "add": {
+            "x": 106,
+            "y": 48,
+            "width": 20,
+            "height": 20
+          }
+        },
+        "parts": [
+          {
+            "x": 2,
+            "y": 2,
+            "whole": {
+              "part": "header"
+            },
+            "first": {
+              "part": "header"
+            },
+            "none": {
+              "part": "header"
+            }
+          },
+          {
+            "x": 40,
+            "y": 10,
+            "whole": {
+              "part": "header"
+            },
+            "first": {
+              "part": "header"
+            },
+            "none": {
+              "part": "header"
+            }
+          },
+          {
+            "x": 18,
+            "y": 40,
+            "whole": {
+              "part": "icon",
+              "column": 1
+            },
+            "first": {
+              "part": "icon",
+              "column": 1
+            },
+            "none": {
+              "part": "icon",
+              "column": 1
+            }
+          },
+          {
+            "x": 40,
+            "y": 66,
+            "whole": null,
+            "first": null,
+            "none": null
+          },
+          {
+            "x": 218,
+            "y": 66,
+            "whole": null,
+            "first": null,
+            "none": null
+          },
+          {
+            "x": 235,
+            "y": 40,
+            "whole": {
+              "part": "handle",
+              "column": null,
+              "side": "right"
+            },
+            "first": {
+              "part": "handle",
+              "column": 1,
+              "side": "right"
+            },
+            "none": null
+          },
+          {
+            "x": 229,
+            "y": 40,
+            "whole": {
+              "part": "handle",
+              "column": null,
+              "side": "right"
+            },
+            "first": {
+              "part": "handle",
+              "column": 1,
+              "side": "right"
+            },
+            "none": {
+              "part": "row",
+              "column": 1
+            }
+          },
+          {
+            "x": 116,
+            "y": 62,
+            "whole": {
+              "part": "add"
+            },
+            "first": {
+              "part": "add"
+            },
+            "none": null
+          },
+          {
+            "x": 116,
+            "y": 56,
+            "whole": {
+              "part": "add"
+            },
+            "first": {
+              "part": "add"
+            },
+            "none": {
+              "part": "card"
+            }
+          }
+        ]
+      },
+      {
+        "definition": "{\"kind\":\"table\",\"schema\":\"a_schema_of_a_name_that_no_header_would_ever_show_whole\",\"name\":\"a_name_that_is_long_enough_to_be_the_widest_part\",\"state\":\"planned\",\"next\":1,\"columns\":[]}",
+        "level": "names",
+        "linked": [],
+        "layout": {
+          "width": 520,
+          "height": 30,
+          "card": {
+            "x": 0,
+            "y": 0,
+            "width": 520,
+            "height": 30
+          },
+          "header": {
+            "x": 0,
+            "y": 0,
+            "width": 520,
+            "height": 30
+          },
+          "icon": {
+            "x": 11,
+            "y": 8,
+            "width": 14,
+            "height": 14
+          },
+          "schema": {
+            "x": 30,
+            "y": 0,
+            "width": 160,
+            "height": 30
+          },
+          "name": {
+            "x": 190,
+            "y": 0,
+            "width": 268,
+            "height": 30
+          },
+          "state": {
+            "x": 466,
+            "y": 0,
+            "width": 43,
+            "height": 30
+          },
+          "rows": [],
+          "handles": {
+            "left": {
+              "x": -6,
+              "y": 9,
+              "width": 12,
+              "height": 12
+            },
+            "right": {
+              "x": 514,
+              "y": 9,
+              "width": 12,
+              "height": 12
+            }
+          },
+          "add": {
+            "x": 250,
+            "y": 20,
+            "width": 20,
+            "height": 20
+          }
+        },
+        "parts": [
+          {
+            "x": 2,
+            "y": 2,
+            "whole": {
+              "part": "header"
+            },
+            "first": {
+              "part": "header"
+            },
+            "none": {
+              "part": "header"
+            }
+          },
+          {
+            "x": 40,
+            "y": 10,
+            "whole": {
+              "part": "header"
+            },
+            "first": {
+              "part": "header"
+            },
+            "none": {
+              "part": "header"
+            }
+          },
+          {
+            "x": 18,
+            "y": 40,
+            "whole": null,
+            "first": null,
+            "none": null
+          },
+          {
+            "x": 40,
+            "y": 66,
+            "whole": null,
+            "first": null,
+            "none": null
+          },
+          {
+            "x": 506,
+            "y": 66,
+            "whole": null,
+            "first": null,
+            "none": null
+          },
+          {
+            "x": 523,
+            "y": 40,
+            "whole": null,
+            "first": null,
+            "none": null
+          },
+          {
+            "x": 517,
+            "y": 15,
+            "whole": {
+              "part": "handle",
+              "column": null,
+              "side": "right"
+            },
+            "first": {
+              "part": "handle",
+              "column": null,
+              "side": "right"
+            },
+            "none": {
+              "part": "header"
+            }
+          },
+          {
+            "x": 260,
+            "y": 34,
+            "whole": {
+              "part": "add"
+            },
+            "first": {
+              "part": "add"
+            },
+            "none": null
+          },
+          {
+            "x": 260,
+            "y": 28,
+            "whole": {
+              "part": "add"
+            },
+            "first": {
+              "part": "add"
+            },
+            "none": {
+              "part": "title"
+            }
+          }
+        ]
+      },
+      {
+        "definition": "{\"kind\":\"table\",\"name\":\"orders\",\"state\":\"planned\",\"next\":5,\"columns\":[{\"id\":1,\"name\":\"id\",\"type\":\"bigint\",\"key\":true},{\"id\":2,\"name\":\"customer_id\",\"type\":\"bigint\"},{\"id\":3,\"name\":\"total\",\"type\":\"numeric\",\"size\":\"12,2\",\"default\":\"0\",\"check\":\"total >= 0\"},{\"id\":4,\"name\":\"état\",\"type\":\"order_status\",\"state\":\"planned\"}],\"indexes\":[{\"columns\":[2,3]},{\"name\":\"orders_once\",\"unique\":true,\"columns\":[4],\"condition\":\"état <> 'closed'\"}],\"rules\":[{\"check\":\"total >= 0\"},{\"name\":\"paid_once\",\"check\":\"paid = 0 or\\ntotal > 0\",\"purpose\":\"A free order\\nis never paid\"}]}",
+        "level": "all",
+        "linked": [2],
+        "layout": {
+          "width": 232,
+          "height": 136,
+          "card": {
+            "x": 0,
+            "y": 22,
+            "width": 232,
+            "height": 114
+          },
+          "header": {
+            "x": 0,
+            "y": 0,
+            "width": 232,
+            "height": 22
+          },
+          "icon": {
+            "x": 0,
+            "y": 2,
+            "width": 14,
+            "height": 14
+          },
+          "schema": null,
+          "name": {
+            "x": 19,
+            "y": 0,
+            "width": 162,
+            "height": 18
+          },
+          "state": {
+            "x": 189,
+            "y": 0,
+            "width": 43,
+            "height": 18
+          },
+          "rows": [
+            {
+              "column": 1,
+              "box": {
+                "x": 0,
+                "y": 27,
+                "width": 232,
+                "height": 26
+              },
+              "icon": {
+                "x": 11,
+                "y": 33,
+                "width": 14,
+                "height": 14
+              },
+              "name": {
+                "x": 33,
+                "y": 27,
+                "width": 143,
+                "height": 26
+              },
+              "type": {
+                "x": 192,
+                "y": 27,
+                "width": 29,
+                "height": 26
+              },
+              "empty": null,
+              "unique": null,
+              "handles": {
+                "left": {
+                  "x": -6,
+                  "y": 34,
+                  "width": 12,
+                  "height": 12
+                },
+                "right": {
+                  "x": 226,
+                  "y": 34,
+                  "width": 12,
+                  "height": 12
+                }
+              }
+            },
+            {
+              "column": 2,
+              "box": {
+                "x": 0,
+                "y": 53,
+                "width": 232,
+                "height": 26
+              },
+              "icon": {
+                "x": 11,
+                "y": 59,
+                "width": 14,
+                "height": 14
+              },
+              "name": {
+                "x": 33,
+                "y": 53,
+                "width": 143,
+                "height": 26
+              },
+              "type": {
+                "x": 192,
+                "y": 53,
+                "width": 29,
+                "height": 26
+              },
+              "empty": null,
+              "unique": null,
+              "handles": {
+                "left": {
+                  "x": -6,
+                  "y": 60,
+                  "width": 12,
+                  "height": 12
+                },
+                "right": {
+                  "x": 226,
+                  "y": 60,
+                  "width": 12,
+                  "height": 12
+                }
+              }
+            },
+            {
+              "column": 3,
+              "box": {
+                "x": 0,
+                "y": 79,
+                "width": 232,
+                "height": 26
+              },
+              "icon": {
+                "x": 11,
+                "y": 85,
+                "width": 14,
+                "height": 14
+              },
+              "name": {
+                "x": 33,
+                "y": 79,
+                "width": 100,
+                "height": 26
+              },
+              "type": {
+                "x": 149,
+                "y": 79,
+                "width": 72,
+                "height": 26
+              },
+              "empty": null,
+              "unique": null,
+              "handles": {
+                "left": {
+                  "x": -6,
+                  "y": 86,
+                  "width": 12,
+                  "height": 12
+                },
+                "right": {
+                  "x": 226,
+                  "y": 86,
+                  "width": 12,
+                  "height": 12
+                }
+              }
+            },
+            {
+              "column": 4,
+              "box": {
+                "x": 0,
+                "y": 105,
+                "width": 232,
+                "height": 26
+              },
+              "icon": {
+                "x": 11,
+                "y": 111,
+                "width": 14,
+                "height": 14
+              },
+              "name": {
+                "x": 33,
+                "y": 105,
+                "width": 107,
+                "height": 26
+              },
+              "type": {
+                "x": 156,
+                "y": 105,
+                "width": 65,
+                "height": 26
+              },
+              "empty": null,
+              "unique": null,
+              "handles": {
+                "left": {
+                  "x": -6,
+                  "y": 112,
+                  "width": 12,
+                  "height": 12
+                },
+                "right": {
+                  "x": 226,
+                  "y": 112,
+                  "width": 12,
+                  "height": 12
+                }
+              }
+            }
+          ],
+          "handles": {
+            "left": {
+              "x": -6,
+              "y": 73,
+              "width": 12,
+              "height": 12
+            },
+            "right": {
+              "x": 226,
+              "y": 73,
+              "width": 12,
+              "height": 12
+            }
+          },
+          "add": {
+            "x": 106,
+            "y": 126,
+            "width": 20,
+            "height": 20
+          }
+        },
+        "parts": [
+          {
+            "x": 2,
+            "y": 2,
+            "whole": {
+              "part": "header"
+            },
+            "first": {
+              "part": "header"
+            },
+            "none": {
+              "part": "header"
+            }
+          },
+          {
+            "x": 40,
+            "y": 10,
+            "whole": {
+              "part": "title"
+            },
+            "first": {
+              "part": "title"
+            },
+            "none": {
+              "part": "title"
+            }
+          },
+          {
+            "x": 18,
+            "y": 40,
+            "whole": {
+              "part": "icon",
+              "column": 1
+            },
+            "first": {
+              "part": "icon",
+              "column": 1
+            },
+            "none": {
+              "part": "icon",
+              "column": 1
+            }
+          },
+          {
+            "x": 40,
+            "y": 66,
+            "whole": {
+              "part": "name",
+              "column": 2
+            },
+            "first": {
+              "part": "name",
+              "column": 2
+            },
+            "none": {
+              "part": "name",
+              "column": 2
+            }
+          },
+          {
+            "x": 218,
+            "y": 66,
+            "whole": {
+              "part": "type",
+              "column": 2
+            },
+            "first": {
+              "part": "type",
+              "column": 2
+            },
+            "none": {
+              "part": "type",
+              "column": 2
+            }
+          },
+          {
+            "x": 235,
+            "y": 40,
+            "whole": null,
+            "first": {
+              "part": "handle",
+              "column": 1,
+              "side": "right"
+            },
+            "none": null
+          },
+          {
+            "x": 229,
+            "y": 79,
+            "whole": {
+              "part": "handle",
+              "column": null,
+              "side": "right"
+            },
+            "first": {
+              "part": "row",
+              "column": 3
+            },
+            "none": {
+              "part": "row",
+              "column": 3
+            }
+          },
+          {
+            "x": 116,
+            "y": 140,
+            "whole": {
+              "part": "add"
+            },
+            "first": {
+              "part": "add"
+            },
+            "none": null
+          },
+          {
+            "x": 116,
+            "y": 134,
+            "whole": {
+              "part": "add"
+            },
+            "first": {
+              "part": "add"
+            },
+            "none": {
+              "part": "card"
+            }
+          }
+        ]
+      },
+      {
+        "definition": "{\"kind\":\"table\",\"name\":\"orders\",\"state\":\"planned\",\"level\":\"names\",\"next\":5,\"columns\":[{\"id\":1,\"name\":\"id\",\"type\":\"bigint\",\"key\":true},{\"id\":2,\"name\":\"customer_id\",\"type\":\"bigint\"},{\"id\":3,\"name\":\"total\",\"type\":\"numeric\",\"size\":\"12,2\",\"default\":\"0\",\"check\":\"total >= 0\"},{\"id\":4,\"name\":\"état\",\"type\":\"order_status\",\"state\":\"planned\"}],\"indexes\":[{\"columns\":[2,3]},{\"name\":\"orders_once\",\"unique\":true,\"columns\":[4],\"condition\":\"état <> 'closed'\"}],\"rules\":[{\"check\":\"total >= 0\"},{\"name\":\"paid_once\",\"check\":\"paid = 0 or\\ntotal > 0\",\"purpose\":\"A free order\\nis never paid\"}]}",
+        "level": "all",
+        "linked": [2],
+        "layout": {
+          "width": 140,
+          "height": 30,
+          "card": {
+            "x": 0,
+            "y": 0,
+            "width": 140,
+            "height": 30
+          },
+          "header": {
+            "x": 0,
+            "y": 0,
+            "width": 140,
+            "height": 30
+          },
+          "icon": {
+            "x": 11,
+            "y": 8,
+            "width": 14,
+            "height": 14
+          },
+          "schema": null,
+          "name": {
+            "x": 30,
+            "y": 0,
+            "width": 48,
+            "height": 30
+          },
+          "state": {
+            "x": 86,
+            "y": 0,
+            "width": 43,
+            "height": 30
+          },
+          "rows": [],
+          "handles": {
+            "left": {
+              "x": -6,
+              "y": 9,
+              "width": 12,
+              "height": 12
+            },
+            "right": {
+              "x": 134,
+              "y": 9,
+              "width": 12,
+              "height": 12
+            }
+          },
+          "add": {
+            "x": 60,
+            "y": 20,
+            "width": 20,
+            "height": 20
+          }
+        },
+        "parts": [
+          {
+            "x": 2,
+            "y": 2,
+            "whole": {
+              "part": "header"
+            },
+            "first": {
+              "part": "header"
+            },
+            "none": {
+              "part": "header"
+            }
+          },
+          {
+            "x": 40,
+            "y": 10,
+            "whole": {
+              "part": "title"
+            },
+            "first": {
+              "part": "title"
+            },
+            "none": {
+              "part": "title"
+            }
+          },
+          {
+            "x": 18,
+            "y": 40,
+            "whole": null,
+            "first": null,
+            "none": null
+          },
+          {
+            "x": 40,
+            "y": 66,
+            "whole": null,
+            "first": null,
+            "none": null
+          },
+          {
+            "x": 126,
+            "y": 66,
+            "whole": null,
+            "first": null,
+            "none": null
+          },
+          {
+            "x": 143,
+            "y": 40,
+            "whole": null,
+            "first": null,
+            "none": null
+          },
+          {
+            "x": 137,
+            "y": 15,
+            "whole": {
+              "part": "handle",
+              "column": null,
+              "side": "right"
+            },
+            "first": {
+              "part": "handle",
+              "column": null,
+              "side": "right"
+            },
+            "none": {
+              "part": "header"
+            }
+          },
+          {
+            "x": 70,
+            "y": 34,
+            "whole": {
+              "part": "add"
+            },
+            "first": {
+              "part": "add"
+            },
+            "none": null
+          },
+          {
+            "x": 70,
+            "y": 28,
+            "whole": {
+              "part": "add"
+            },
+            "first": {
+              "part": "add"
+            },
+            "none": {
+              "part": "title"
+            }
+          }
+        ]
+      },
+      {
+        "definition": "{\"kind\":\"table\",\"schema\":\"shop\",\"name\":\"customers\",\"purpose\":\"Whoever ordered once: \\\"guests\\\" too.\\nNever deleted.\",\"state\":\"remove\",\"next\":9,\"columns\":[{\"id\":1,\"name\":\"id\",\"type\":\"bigint\",\"key\":true,\"increment\":true},{\"id\":2,\"name\":\"email\",\"type\":\"varchar\",\"size\":\"320\",\"unique\":true,\"purpose\":\"Where invoices go\"},{\"id\":7,\"name\":\"referred_by\",\"type\":\"bigint\",\"empty\":true},{\"id\":4,\"name\":\"nickname\",\"type\":\"text\",\"empty\":true,\"unique\":true,\"state\":\"remove\"}]}",
+        "level": "all",
+        "linked": [],
+        "layout": {
+          "width": 232,
+          "height": 136,
+          "card": {
+            "x": 0,
+            "y": 22,
+            "width": 232,
+            "height": 114
+          },
+          "header": {
+            "x": 0,
+            "y": 0,
+            "width": 232,
+            "height": 22
+          },
+          "icon": {
+            "x": 0,
+            "y": 2,
+            "width": 14,
+            "height": 14
+          },
+          "schema": {
+            "x": 19,
+            "y": 0,
+            "width": 32,
+            "height": 18
+          },
+          "name": {
+            "x": 51,
+            "y": 0,
+            "width": 116,
+            "height": 18
+          },
+          "state": {
+            "x": 175,
+            "y": 0,
+            "width": 57,
+            "height": 18
+          },
+          "rows": [
+            {
+              "column": 1,
+              "box": {
+                "x": 0,
+                "y": 27,
+                "width": 232,
+                "height": 26
+              },
+              "icon": {
+                "x": 11,
+                "y": 33,
+                "width": 14,
+                "height": 14
+              },
+              "name": {
+                "x": 33,
+                "y": 27,
+                "width": 143,
+                "height": 26
+              },
+              "type": {
+                "x": 192,
+                "y": 27,
+                "width": 29,
+                "height": 26
+              },
+              "empty": null,
+              "unique": null,
+              "handles": {
+                "left": {
+                  "x": -6,
+                  "y": 34,
+                  "width": 12,
+                  "height": 12
+                },
+                "right": {
+                  "x": 226,
+                  "y": 34,
+                  "width": 12,
+                  "height": 12
+                }
+              }
+            },
+            {
+              "column": 2,
+              "box": {
+                "x": 0,
+                "y": 53,
+                "width": 232,
+                "height": 26
+              },
+              "icon": {
+                "x": 11,
+                "y": 59,
+                "width": 14,
+                "height": 14
+              },
+              "name": {
+                "x": 33,
+                "y": 53,
+                "width": 86,
+                "height": 26
+              },
+              "type": {
+                "x": 152,
+                "y": 53,
+                "width": 69,
+                "height": 26
+              },
+              "empty": null,
+              "unique": {
+                "x": 135,
+                "y": 60,
+                "width": 12,
+                "height": 12
+              },
+              "handles": {
+                "left": {
+                  "x": -6,
+                  "y": 60,
+                  "width": 12,
+                  "height": 12
+                },
+                "right": {
+                  "x": 226,
+                  "y": 60,
+                  "width": 12,
+                  "height": 12
+                }
+              }
+            },
+            {
+              "column": 7,
+              "box": {
+                "x": 0,
+                "y": 79,
+                "width": 232,
+                "height": 26
+              },
+              "icon": {
+                "x": 11,
+                "y": 85,
+                "width": 14,
+                "height": 14
+              },
+              "name": {
+                "x": 33,
+                "y": 79,
+                "width": 132,
+                "height": 26
+              },
+              "type": {
+                "x": 181,
+                "y": 79,
+                "width": 29,
+                "height": 26
+              },
+              "empty": {
+                "x": 215,
+                "y": 79,
+                "width": 6,
+                "height": 26
+              },
+              "unique": null,
+              "handles": {
+                "left": {
+                  "x": -6,
+                  "y": 86,
+                  "width": 12,
+                  "height": 12
+                },
+                "right": {
+                  "x": 226,
+                  "y": 86,
+                  "width": 12,
+                  "height": 12
+                }
+              }
+            },
+            {
+              "column": 4,
+              "box": {
+                "x": 0,
+                "y": 105,
+                "width": 232,
+                "height": 26
+              },
+              "icon": {
+                "x": 11,
+                "y": 111,
+                "width": 14,
+                "height": 14
+              },
+              "name": {
+                "x": 33,
+                "y": 105,
+                "width": 124,
+                "height": 26
+              },
+              "type": {
+                "x": 190,
+                "y": 105,
+                "width": 20,
+                "height": 26
+              },
+              "empty": {
+                "x": 215,
+                "y": 105,
+                "width": 6,
+                "height": 26
+              },
+              "unique": {
+                "x": 173,
+                "y": 112,
+                "width": 12,
+                "height": 12
+              },
+              "handles": {
+                "left": {
+                  "x": -6,
+                  "y": 112,
+                  "width": 12,
+                  "height": 12
+                },
+                "right": {
+                  "x": 226,
+                  "y": 112,
+                  "width": 12,
+                  "height": 12
+                }
+              }
+            }
+          ],
+          "handles": {
+            "left": {
+              "x": -6,
+              "y": 73,
+              "width": 12,
+              "height": 12
+            },
+            "right": {
+              "x": 226,
+              "y": 73,
+              "width": 12,
+              "height": 12
+            }
+          },
+          "add": {
+            "x": 106,
+            "y": 126,
+            "width": 20,
+            "height": 20
+          }
+        },
+        "parts": [
+          {
+            "x": 2,
+            "y": 2,
+            "whole": {
+              "part": "header"
+            },
+            "first": {
+              "part": "header"
+            },
+            "none": {
+              "part": "header"
+            }
+          },
+          {
+            "x": 40,
+            "y": 10,
+            "whole": {
+              "part": "header"
+            },
+            "first": {
+              "part": "header"
+            },
+            "none": {
+              "part": "header"
+            }
+          },
+          {
+            "x": 18,
+            "y": 40,
+            "whole": {
+              "part": "icon",
+              "column": 1
+            },
+            "first": {
+              "part": "icon",
+              "column": 1
+            },
+            "none": {
+              "part": "icon",
+              "column": 1
+            }
+          },
+          {
+            "x": 40,
+            "y": 66,
+            "whole": {
+              "part": "name",
+              "column": 2
+            },
+            "first": {
+              "part": "name",
+              "column": 2
+            },
+            "none": {
+              "part": "name",
+              "column": 2
+            }
+          },
+          {
+            "x": 218,
+            "y": 66,
+            "whole": {
+              "part": "type",
+              "column": 2
+            },
+            "first": {
+              "part": "type",
+              "column": 2
+            },
+            "none": {
+              "part": "type",
+              "column": 2
+            }
+          },
+          {
+            "x": 235,
+            "y": 40,
+            "whole": null,
+            "first": {
+              "part": "handle",
+              "column": 1,
+              "side": "right"
+            },
+            "none": null
+          },
+          {
+            "x": 229,
+            "y": 79,
+            "whole": {
+              "part": "handle",
+              "column": null,
+              "side": "right"
+            },
+            "first": {
+              "part": "row",
+              "column": 7
+            },
+            "none": {
+              "part": "row",
+              "column": 7
+            }
+          },
+          {
+            "x": 116,
+            "y": 140,
+            "whole": {
+              "part": "add"
+            },
+            "first": {
+              "part": "add"
+            },
+            "none": null
+          },
+          {
+            "x": 116,
+            "y": 134,
+            "whole": {
+              "part": "add"
+            },
+            "first": {
+              "part": "add"
+            },
+            "none": {
+              "part": "card"
+            }
+          }
+        ]
+      }
+    ],
+    "types": [
+      {
+        "definition": "{\"kind\":\"enum\",\"name\":\"order_status\",\"purpose\":\"Where an order stands\",\"values\":[{\"name\":\"paid\"},{\"name\":\"shipped\",\"purpose\":\"It left the warehouse\"}]}",
+        "level": "all",
+        "layout": {
+          "width": 232,
+          "height": 84,
+          "card": {
+            "x": 0,
+            "y": 22,
+            "width": 232,
+            "height": 62
+          },
+          "header": {
+            "x": 0,
+            "y": 0,
+            "width": 232,
+            "height": 22
+          },
+          "icon": {
+            "x": 0,
+            "y": 2,
+            "width": 14,
+            "height": 14
+          },
+          "schema": null,
+          "name": {
+            "x": 19,
+            "y": 0,
+            "width": 213,
+            "height": 18
+          },
+          "state": null,
+          "rows": [
+            {
+              "x": 0,
+              "y": 27,
+              "width": 232,
+              "height": 26
+            },
+            {
+              "x": 0,
+              "y": 53,
+              "width": 232,
+              "height": 26
+            }
+          ]
+        }
+      },
+      {
+        "definition": "{\"kind\":\"enum\",\"name\":\"order_status\",\"purpose\":\"Where an order stands\",\"values\":[{\"name\":\"paid\"},{\"name\":\"shipped\",\"purpose\":\"It left the warehouse\"}]}",
+        "level": "keys",
+        "layout": {
+          "width": 140,
+          "height": 30,
+          "card": {
+            "x": 0,
+            "y": 0,
+            "width": 140,
+            "height": 30
+          },
+          "header": {
+            "x": 0,
+            "y": 0,
+            "width": 140,
+            "height": 30
+          },
+          "icon": {
+            "x": 11,
+            "y": 8,
+            "width": 14,
+            "height": 14
+          },
+          "schema": null,
+          "name": {
+            "x": 30,
+            "y": 0,
+            "width": 99,
+            "height": 30
+          },
+          "state": null,
+          "rows": []
+        }
+      },
+      {
+        "definition": "{\"kind\":\"enum\",\"name\":\"order_status\",\"purpose\":\"Where an order stands\",\"values\":[{\"name\":\"paid\"},{\"name\":\"shipped\",\"purpose\":\"It left the warehouse\"}]}",
+        "level": "names",
+        "layout": {
+          "width": 140,
+          "height": 30,
+          "card": {
+            "x": 0,
+            "y": 0,
+            "width": 140,
+            "height": 30
+          },
+          "header": {
+            "x": 0,
+            "y": 0,
+            "width": 140,
+            "height": 30
+          },
+          "icon": {
+            "x": 11,
+            "y": 8,
+            "width": 14,
+            "height": 14
+          },
+          "schema": null,
+          "name": {
+            "x": 30,
+            "y": 0,
+            "width": 99,
+            "height": 30
+          },
+          "state": null,
+          "rows": []
+        }
+      },
+      {
+        "definition": "{\"kind\":\"enum\",\"name\":\"order_status\",\"purpose\":\"Where an order stands\",\"values\":[]}",
+        "level": "all",
+        "layout": {
+          "width": 140,
+          "height": 30,
+          "card": {
+            "x": 0,
+            "y": 0,
+            "width": 140,
+            "height": 30
+          },
+          "header": {
+            "x": 0,
+            "y": 0,
+            "width": 140,
+            "height": 30
+          },
+          "icon": {
+            "x": 11,
+            "y": 8,
+            "width": 14,
+            "height": 14
+          },
+          "schema": null,
+          "name": {
+            "x": 30,
+            "y": 0,
+            "width": 99,
+            "height": 30
+          },
+          "state": null,
+          "rows": []
+        }
+      },
+      {
+        "definition": "{\"kind\":\"enum\",\"name\":\"order_status\",\"purpose\":\"Where an order stands\",\"values\":[]}",
+        "level": "keys",
+        "layout": {
+          "width": 140,
+          "height": 30,
+          "card": {
+            "x": 0,
+            "y": 0,
+            "width": 140,
+            "height": 30
+          },
+          "header": {
+            "x": 0,
+            "y": 0,
+            "width": 140,
+            "height": 30
+          },
+          "icon": {
+            "x": 11,
+            "y": 8,
+            "width": 14,
+            "height": 14
+          },
+          "schema": null,
+          "name": {
+            "x": 30,
+            "y": 0,
+            "width": 99,
+            "height": 30
+          },
+          "state": null,
+          "rows": []
+        }
+      },
+      {
+        "definition": "{\"kind\":\"enum\",\"name\":\"order_status\",\"purpose\":\"Where an order stands\",\"values\":[]}",
+        "level": "names",
+        "layout": {
+          "width": 140,
+          "height": 30,
+          "card": {
+            "x": 0,
+            "y": 0,
+            "width": 140,
+            "height": 30
+          },
+          "header": {
+            "x": 0,
+            "y": 0,
+            "width": 140,
+            "height": 30
+          },
+          "icon": {
+            "x": 11,
+            "y": 8,
+            "width": 14,
+            "height": 14
+          },
+          "schema": null,
+          "name": {
+            "x": 30,
+            "y": 0,
+            "width": 99,
+            "height": 30
+          },
+          "state": null,
+          "rows": []
+        }
+      },
+      {
+        "definition": "{\"kind\":\"type\",\"schema\":\"shop\",\"name\":\"amount\",\"purpose\":\"Money, never negative\",\"state\":\"planned\",\"type\":\"numeric\",\"size\":\"12,2\",\"check\":\"value >= 0\\nand value < 1000000000 and value is a very long rule that goes on\"}",
+        "level": "all",
+        "layout": {
+          "width": 232,
+          "height": 58,
+          "card": {
+            "x": 0,
+            "y": 22,
+            "width": 232,
+            "height": 36
+          },
+          "header": {
+            "x": 0,
+            "y": 0,
+            "width": 232,
+            "height": 22
+          },
+          "icon": {
+            "x": 0,
+            "y": 2,
+            "width": 14,
+            "height": 14
+          },
+          "schema": {
+            "x": 19,
+            "y": 0,
+            "width": 32,
+            "height": 18
+          },
+          "name": {
+            "x": 51,
+            "y": 0,
+            "width": 130,
+            "height": 18
+          },
+          "state": {
+            "x": 189,
+            "y": 0,
+            "width": 43,
+            "height": 18
+          },
+          "rows": [
+            {
+              "x": 0,
+              "y": 27,
+              "width": 232,
+              "height": 26
+            }
+          ]
+        }
+      },
+      {
+        "definition": "{\"kind\":\"type\",\"schema\":\"shop\",\"name\":\"amount\",\"purpose\":\"Money, never negative\",\"state\":\"planned\",\"type\":\"numeric\",\"size\":\"12,2\",\"check\":\"value >= 0\\nand value < 1000000000 and value is a very long rule that goes on\"}",
+        "level": "keys",
+        "layout": {
+          "width": 168,
+          "height": 30,
+          "card": {
+            "x": 0,
+            "y": 0,
+            "width": 168,
+            "height": 30
+          },
+          "header": {
+            "x": 0,
+            "y": 0,
+            "width": 168,
+            "height": 30
+          },
+          "icon": {
+            "x": 11,
+            "y": 8,
+            "width": 14,
+            "height": 14
+          },
+          "schema": {
+            "x": 30,
+            "y": 0,
+            "width": 32,
+            "height": 30
+          },
+          "name": {
+            "x": 62,
+            "y": 0,
+            "width": 44,
+            "height": 30
+          },
+          "state": {
+            "x": 114,
+            "y": 0,
+            "width": 43,
+            "height": 30
+          },
+          "rows": []
+        }
+      },
+      {
+        "definition": "{\"kind\":\"type\",\"schema\":\"shop\",\"name\":\"amount\",\"purpose\":\"Money, never negative\",\"state\":\"planned\",\"type\":\"numeric\",\"size\":\"12,2\",\"check\":\"value >= 0\\nand value < 1000000000 and value is a very long rule that goes on\"}",
+        "level": "names",
+        "layout": {
+          "width": 168,
+          "height": 30,
+          "card": {
+            "x": 0,
+            "y": 0,
+            "width": 168,
+            "height": 30
+          },
+          "header": {
+            "x": 0,
+            "y": 0,
+            "width": 168,
+            "height": 30
+          },
+          "icon": {
+            "x": 11,
+            "y": 8,
+            "width": 14,
+            "height": 14
+          },
+          "schema": {
+            "x": 30,
+            "y": 0,
+            "width": 32,
+            "height": 30
+          },
+          "name": {
+            "x": 62,
+            "y": 0,
+            "width": 44,
+            "height": 30
+          },
+          "state": {
+            "x": 114,
+            "y": 0,
+            "width": 43,
+            "height": 30
+          },
+          "rows": []
+        }
+      },
+      {
+        "definition": "{\"kind\":\"type\",\"schema\":\"shop\",\"name\":\"amount\",\"purpose\":\"Money, never negative\",\"state\":\"planned\",\"type\":\"numeric\",\"size\":\"12,2\"}",
+        "level": "all",
+        "layout": {
+          "width": 232,
+          "height": 58,
+          "card": {
+            "x": 0,
+            "y": 22,
+            "width": 232,
+            "height": 36
+          },
+          "header": {
+            "x": 0,
+            "y": 0,
+            "width": 232,
+            "height": 22
+          },
+          "icon": {
+            "x": 0,
+            "y": 2,
+            "width": 14,
+            "height": 14
+          },
+          "schema": {
+            "x": 19,
+            "y": 0,
+            "width": 32,
+            "height": 18
+          },
+          "name": {
+            "x": 51,
+            "y": 0,
+            "width": 130,
+            "height": 18
+          },
+          "state": {
+            "x": 189,
+            "y": 0,
+            "width": 43,
+            "height": 18
+          },
+          "rows": [
+            {
+              "x": 0,
+              "y": 27,
+              "width": 232,
+              "height": 26
+            }
+          ]
+        }
+      },
+      {
+        "definition": "{\"kind\":\"type\",\"schema\":\"shop\",\"name\":\"amount\",\"purpose\":\"Money, never negative\",\"state\":\"planned\",\"type\":\"numeric\",\"size\":\"12,2\"}",
+        "level": "keys",
+        "layout": {
+          "width": 168,
+          "height": 30,
+          "card": {
+            "x": 0,
+            "y": 0,
+            "width": 168,
+            "height": 30
+          },
+          "header": {
+            "x": 0,
+            "y": 0,
+            "width": 168,
+            "height": 30
+          },
+          "icon": {
+            "x": 11,
+            "y": 8,
+            "width": 14,
+            "height": 14
+          },
+          "schema": {
+            "x": 30,
+            "y": 0,
+            "width": 32,
+            "height": 30
+          },
+          "name": {
+            "x": 62,
+            "y": 0,
+            "width": 44,
+            "height": 30
+          },
+          "state": {
+            "x": 114,
+            "y": 0,
+            "width": 43,
+            "height": 30
+          },
+          "rows": []
+        }
+      },
+      {
+        "definition": "{\"kind\":\"type\",\"schema\":\"shop\",\"name\":\"amount\",\"purpose\":\"Money, never negative\",\"state\":\"planned\",\"type\":\"numeric\",\"size\":\"12,2\"}",
+        "level": "names",
+        "layout": {
+          "width": 168,
+          "height": 30,
+          "card": {
+            "x": 0,
+            "y": 0,
+            "width": 168,
+            "height": 30
+          },
+          "header": {
+            "x": 0,
+            "y": 0,
+            "width": 168,
+            "height": 30
+          },
+          "icon": {
+            "x": 11,
+            "y": 8,
+            "width": 14,
+            "height": 14
+          },
+          "schema": {
+            "x": 30,
+            "y": 0,
+            "width": 32,
+            "height": 30
+          },
+          "name": {
+            "x": 62,
+            "y": 0,
+            "width": 44,
+            "height": 30
+          },
+          "state": {
+            "x": 114,
+            "y": 0,
+            "width": 43,
+            "height": 30
+          },
+          "rows": []
+        }
+      }
+    ],
+    "names": [
+      {
+        "word": "state",
+        "at": -1
+      },
+      {
+        "word": " Shop.STATE ",
+        "at": 0
+      },
+      {
+        "word": "auth.state",
+        "at": 1
+      },
+      {
+        "word": "kind",
+        "at": 2
+      },
+      {
+        "word": "x.kind",
+        "at": -1
+      },
+      {
+        "word": "state.x",
+        "at": -1
+      },
+      {
+        "word": "none",
+        "at": -1
+      }
+    ],
+    "renames": [
+      {
+        "word": "kind",
+        "at": 2,
+        "before": [
+          {
+            "schema": "shop",
+            "name": "state"
+          },
+          {
+            "schema": "auth",
+            "name": "state"
+          },
+          {
+            "schema": "auth",
+            "name": "kind"
+          },
+          {
+            "schema": "",
+            "name": "word"
+          }
+        ],
+        "after": [
+          {
+            "schema": "shop",
+            "name": "state"
+          },
+          {
+            "schema": "auth",
+            "name": "state"
+          },
+          {
+            "schema": "auth",
+            "name": "sort"
+          },
+          {
+            "schema": "",
+            "name": "word"
+          }
+        ],
+        "now": "sort"
+      },
+      {
+        "word": "auth.kind",
+        "at": 2,
+        "before": [
+          {
+            "schema": "shop",
+            "name": "state"
+          },
+          {
+            "schema": "auth",
+            "name": "state"
+          },
+          {
+            "schema": "auth",
+            "name": "kind"
+          },
+          {
+            "schema": "",
+            "name": "word"
+          }
+        ],
+        "after": [
+          {
+            "schema": "shop",
+            "name": "state"
+          },
+          {
+            "schema": "auth",
+            "name": "state"
+          },
+          {
+            "schema": "auth",
+            "name": "sort"
+          },
+          {
+            "schema": "",
+            "name": "word"
+          }
+        ],
+        "now": "auth.sort"
+      },
+      {
+        "word": "auth.kind",
+        "at": 2,
+        "before": [
+          {
+            "schema": "shop",
+            "name": "state"
+          },
+          {
+            "schema": "auth",
+            "name": "state"
+          },
+          {
+            "schema": "auth",
+            "name": "kind"
+          },
+          {
+            "schema": "",
+            "name": "word"
+          }
+        ],
+        "after": [
+          {
+            "schema": "shop",
+            "name": "state"
+          },
+          {
+            "schema": "auth",
+            "name": "state"
+          },
+          {
+            "schema": "",
+            "name": "sort"
+          },
+          {
+            "schema": "",
+            "name": "word"
+          }
+        ],
+        "now": "sort"
+      },
+      {
+        "word": "kind",
+        "at": 2,
+        "before": [
+          {
+            "schema": "shop",
+            "name": "state"
+          },
+          {
+            "schema": "auth",
+            "name": "state"
+          },
+          {
+            "schema": "auth",
+            "name": "kind"
+          },
+          {
+            "schema": "",
+            "name": "word"
+          }
+        ],
+        "after": [
+          {
+            "schema": "shop",
+            "name": "state"
+          },
+          {
+            "schema": "auth",
+            "name": "state"
+          },
+          {
+            "schema": "auth",
+            "name": "word"
+          },
+          {
+            "schema": "",
+            "name": "word"
+          }
+        ],
+        "now": "auth.word"
+      },
+      {
+        "word": "shop.state",
+        "at": 0,
+        "before": [
+          {
+            "schema": "shop",
+            "name": "state"
+          },
+          {
+            "schema": "auth",
+            "name": "state"
+          },
+          {
+            "schema": "auth",
+            "name": "kind"
+          },
+          {
+            "schema": "",
+            "name": "word"
+          }
+        ],
+        "after": [
+          {
+            "schema": "store",
+            "name": "state"
+          },
+          {
+            "schema": "auth",
+            "name": "state"
+          },
+          {
+            "schema": "auth",
+            "name": "kind"
+          },
+          {
+            "schema": "",
+            "name": "word"
+          }
+        ],
+        "now": "store.state"
+      },
+      {
+        "word": "text",
+        "at": 0,
+        "before": [
+          {
+            "schema": "shop",
+            "name": "state"
+          },
+          {
+            "schema": "auth",
+            "name": "state"
+          },
+          {
+            "schema": "auth",
+            "name": "kind"
+          },
+          {
+            "schema": "",
+            "name": "word"
+          }
+        ],
+        "after": [
+          {
+            "schema": "",
+            "name": "state"
+          },
+          {
+            "schema": "auth",
+            "name": "state"
+          },
+          {
+            "schema": "auth",
+            "name": "kind"
+          },
+          {
+            "schema": "",
+            "name": "word"
+          }
+        ],
+        "now": null
+      },
+      {
+        "word": "word",
+        "at": 3,
+        "before": [
+          {
+            "schema": "shop",
+            "name": "state"
+          },
+          {
+            "schema": "auth",
+            "name": "state"
+          },
+          {
+            "schema": "auth",
+            "name": "kind"
+          },
+          {
+            "schema": "",
+            "name": "word"
+          }
+        ],
+        "after": [
+          {
+            "schema": "shop",
+            "name": "state"
+          },
+          {
+            "schema": "auth",
+            "name": "state"
+          },
+          {
+            "schema": "auth",
+            "name": "kind"
+          },
+          {
+            "schema": "",
+            "name": "letters"
+          }
+        ],
+        "now": "letters"
+      }
+    ],
+    "tints": [
+      {
+        "used": [],
+        "next": 7
+      },
+      {
+        "used": [7],
+        "next": 2
+      },
+      {
+        "used": [7, 2, 3],
+        "next": 4
+      },
+      {
+        "used": [7, 2, 3, 4, 5, 6],
+        "next": 7
+      },
+      {
+        "used": [7, 7, 2, 3, 4, 5, 6, 1, 0],
+        "next": 2
+      },
+      {
+        "used": [2, 2],
+        "next": 7
+      }
+    ],
+    "ends": [
+      {
+        "name": "to the right",
+        "from": {
+          "definition": "{\"kind\":\"table\",\"name\":\"orders\",\"state\":\"planned\",\"level\":\"keys\",\"next\":5,\"columns\":[{\"id\":1,\"name\":\"id\",\"type\":\"bigint\",\"key\":true},{\"id\":2,\"name\":\"customer_id\",\"type\":\"bigint\"},{\"id\":3,\"name\":\"total\",\"type\":\"numeric\",\"size\":\"12,2\",\"default\":\"0\",\"check\":\"total >= 0\"},{\"id\":4,\"name\":\"état\",\"type\":\"order_status\",\"state\":\"planned\"}],\"indexes\":[{\"columns\":[2,3]},{\"name\":\"orders_once\",\"unique\":true,\"columns\":[4],\"condition\":\"état <> 'closed'\"}],\"rules\":[{\"check\":\"total >= 0\"},{\"name\":\"paid_once\",\"check\":\"paid = 0 or\\ntotal > 0\",\"purpose\":\"A free order\\nis never paid\"}]}",
+          "level": "all",
+          "x": 0,
+          "y": 0,
+          "column": 2
+        },
+        "to": {
+          "definition": "{\"kind\":\"table\",\"name\":\"customers\",\"purpose\":\"Whoever ordered once: \\\"guests\\\" too.\\nNever deleted.\",\"next\":9,\"columns\":[{\"id\":1,\"name\":\"id\",\"type\":\"bigint\",\"key\":true,\"increment\":true},{\"id\":2,\"name\":\"email\",\"type\":\"varchar\",\"size\":\"320\",\"unique\":true,\"purpose\":\"Where invoices go\"},{\"id\":7,\"name\":\"referred_by\",\"type\":\"bigint\",\"empty\":true},{\"id\":4,\"name\":\"nickname\",\"type\":\"text\",\"empty\":true,\"unique\":true,\"state\":\"remove\"}]}",
+          "level": "all",
+          "x": 400,
+          "y": 64,
+          "column": 1
+        },
+        "ends": {
+          "start": {
+            "side": 1,
+            "at": 0.7857142857142857,
+            "x": 232,
+            "y": 66
+          },
+          "end": {
+            "side": 3,
+            "at": 0.29411764705882354,
+            "x": 400,
+            "y": 104
+          }
+        }
+      },
+      {
+        "name": "to the left",
+        "from": {
+          "definition": "{\"kind\":\"table\",\"name\":\"orders\",\"state\":\"planned\",\"level\":\"keys\",\"next\":5,\"columns\":[{\"id\":1,\"name\":\"id\",\"type\":\"bigint\",\"key\":true},{\"id\":2,\"name\":\"customer_id\",\"type\":\"bigint\"},{\"id\":3,\"name\":\"total\",\"type\":\"numeric\",\"size\":\"12,2\",\"default\":\"0\",\"check\":\"total >= 0\"},{\"id\":4,\"name\":\"état\",\"type\":\"order_status\",\"state\":\"planned\"}],\"indexes\":[{\"columns\":[2,3]},{\"name\":\"orders_once\",\"unique\":true,\"columns\":[4],\"condition\":\"état <> 'closed'\"}],\"rules\":[{\"check\":\"total >= 0\"},{\"name\":\"paid_once\",\"check\":\"paid = 0 or\\ntotal > 0\",\"purpose\":\"A free order\\nis never paid\"}]}",
+          "level": "all",
+          "x": 900.5,
+          "y": 0,
+          "column": 2
+        },
+        "to": {
+          "definition": "{\"kind\":\"table\",\"name\":\"customers\",\"purpose\":\"Whoever ordered once: \\\"guests\\\" too.\\nNever deleted.\",\"next\":9,\"columns\":[{\"id\":1,\"name\":\"id\",\"type\":\"bigint\",\"key\":true,\"increment\":true},{\"id\":2,\"name\":\"email\",\"type\":\"varchar\",\"size\":\"320\",\"unique\":true,\"purpose\":\"Where invoices go\"},{\"id\":7,\"name\":\"referred_by\",\"type\":\"bigint\",\"empty\":true},{\"id\":4,\"name\":\"nickname\",\"type\":\"text\",\"empty\":true,\"unique\":true,\"state\":\"remove\"}]}",
+          "level": "all",
+          "x": -400,
+          "y": 64,
+          "column": 1
+        },
+        "ends": {
+          "start": {
+            "side": 3,
+            "at": 0.7857142857142857,
+            "x": 900.5,
+            "y": 66
+          },
+          "end": {
+            "side": 1,
+            "at": 0.29411764705882354,
+            "x": -168,
+            "y": 104
+          }
+        }
+      },
+      {
+        "name": "one above the other",
+        "from": {
+          "definition": "{\"kind\":\"table\",\"name\":\"orders\",\"state\":\"planned\",\"level\":\"keys\",\"next\":5,\"columns\":[{\"id\":1,\"name\":\"id\",\"type\":\"bigint\",\"key\":true},{\"id\":2,\"name\":\"customer_id\",\"type\":\"bigint\"},{\"id\":3,\"name\":\"total\",\"type\":\"numeric\",\"size\":\"12,2\",\"default\":\"0\",\"check\":\"total >= 0\"},{\"id\":4,\"name\":\"état\",\"type\":\"order_status\",\"state\":\"planned\"}],\"indexes\":[{\"columns\":[2,3]},{\"name\":\"orders_once\",\"unique\":true,\"columns\":[4],\"condition\":\"état <> 'closed'\"}],\"rules\":[{\"check\":\"total >= 0\"},{\"name\":\"paid_once\",\"check\":\"paid = 0 or\\ntotal > 0\",\"purpose\":\"A free order\\nis never paid\"}]}",
+          "level": "all",
+          "x": 100,
+          "y": 0,
+          "column": 2
+        },
+        "to": {
+          "definition": "{\"kind\":\"table\",\"name\":\"customers\",\"purpose\":\"Whoever ordered once: \\\"guests\\\" too.\\nNever deleted.\",\"next\":9,\"columns\":[{\"id\":1,\"name\":\"id\",\"type\":\"bigint\",\"key\":true,\"increment\":true},{\"id\":2,\"name\":\"email\",\"type\":\"varchar\",\"size\":\"320\",\"unique\":true,\"purpose\":\"Where invoices go\"},{\"id\":7,\"name\":\"referred_by\",\"type\":\"bigint\",\"empty\":true},{\"id\":4,\"name\":\"nickname\",\"type\":\"text\",\"empty\":true,\"unique\":true,\"state\":\"remove\"}]}",
+          "level": "all",
+          "x": 0,
+          "y": 900,
+          "column": 1
+        },
+        "ends": {
+          "start": {
+            "side": 1,
+            "at": 0.7857142857142857,
+            "x": 332,
+            "y": 66
+          },
+          "end": {
+            "side": 1,
+            "at": 0.29411764705882354,
+            "x": 232,
+            "y": 940
+          }
+        }
+      },
+      {
+        "name": "a table to itself",
+        "from": {
+          "definition": "{\"kind\":\"table\",\"name\":\"customers\",\"purpose\":\"Whoever ordered once: \\\"guests\\\" too.\\nNever deleted.\",\"next\":9,\"columns\":[{\"id\":1,\"name\":\"id\",\"type\":\"bigint\",\"key\":true,\"increment\":true},{\"id\":2,\"name\":\"email\",\"type\":\"varchar\",\"size\":\"320\",\"unique\":true,\"purpose\":\"Where invoices go\"},{\"id\":7,\"name\":\"referred_by\",\"type\":\"bigint\",\"empty\":true},{\"id\":4,\"name\":\"nickname\",\"type\":\"text\",\"empty\":true,\"unique\":true,\"state\":\"remove\"}]}",
+          "level": "all",
+          "x": 0,
+          "y": 0,
+          "column": 7
+        },
+        "to": {
+          "definition": "{\"kind\":\"table\",\"name\":\"customers\",\"purpose\":\"Whoever ordered once: \\\"guests\\\" too.\\nNever deleted.\",\"next\":9,\"columns\":[{\"id\":1,\"name\":\"id\",\"type\":\"bigint\",\"key\":true,\"increment\":true},{\"id\":2,\"name\":\"email\",\"type\":\"varchar\",\"size\":\"320\",\"unique\":true,\"purpose\":\"Where invoices go\"},{\"id\":7,\"name\":\"referred_by\",\"type\":\"bigint\",\"empty\":true},{\"id\":4,\"name\":\"nickname\",\"type\":\"text\",\"empty\":true,\"unique\":true,\"state\":\"remove\"}]}",
+          "level": "all",
+          "x": 0,
+          "y": 0,
+          "column": 1
+        },
+        "ends": {
+          "start": {
+            "side": 1,
+            "at": 0.6764705882352942,
+            "x": 232,
+            "y": 92
+          },
+          "end": {
+            "side": 1,
+            "at": 0.29411764705882354,
+            "x": 232,
+            "y": 40
+          }
+        }
+      },
+      {
+        "name": "a folded one",
+        "from": {
+          "definition": "{\"kind\":\"table\",\"name\":\"orders\",\"state\":\"planned\",\"level\":\"keys\",\"next\":5,\"columns\":[{\"id\":1,\"name\":\"id\",\"type\":\"bigint\",\"key\":true},{\"id\":2,\"name\":\"customer_id\",\"type\":\"bigint\"},{\"id\":3,\"name\":\"total\",\"type\":\"numeric\",\"size\":\"12,2\",\"default\":\"0\",\"check\":\"total >= 0\"},{\"id\":4,\"name\":\"état\",\"type\":\"order_status\",\"state\":\"planned\"}],\"indexes\":[{\"columns\":[2,3]},{\"name\":\"orders_once\",\"unique\":true,\"columns\":[4],\"condition\":\"état <> 'closed'\"}],\"rules\":[{\"check\":\"total >= 0\"},{\"name\":\"paid_once\",\"check\":\"paid = 0 or\\ntotal > 0\",\"purpose\":\"A free order\\nis never paid\"}]}",
+          "level": "names",
+          "x": 0,
+          "y": 0,
+          "column": 3
+        },
+        "to": {
+          "definition": "{\"kind\":\"table\",\"name\":\"customers\",\"purpose\":\"Whoever ordered once: \\\"guests\\\" too.\\nNever deleted.\",\"next\":9,\"columns\":[{\"id\":1,\"name\":\"id\",\"type\":\"bigint\",\"key\":true,\"increment\":true},{\"id\":2,\"name\":\"email\",\"type\":\"varchar\",\"size\":\"320\",\"unique\":true,\"purpose\":\"Where invoices go\"},{\"id\":7,\"name\":\"referred_by\",\"type\":\"bigint\",\"empty\":true},{\"id\":4,\"name\":\"nickname\",\"type\":\"text\",\"empty\":true,\"unique\":true,\"state\":\"remove\"}]}",
+          "level": "names",
+          "x": 800,
+          "y": 0,
+          "column": 2
+        },
+        "ends": {
+          "start": {
+            "side": 1,
+            "at": 0.7857142857142857,
+            "x": 232,
+            "y": 66
+          },
+          "end": {
+            "side": 3,
+            "at": 0.5,
+            "x": 800,
+            "y": 15
+          }
+        }
+      }
+    ],
+    "widths": [
+      {
+        "text": "",
+        "regular": 0,
+        "bold": 0
+      },
+      {
+        "text": "id",
+        "regular": 12,
+        "bold": 13
+      },
+      {
+        "text": "customer_id",
+        "regular": 75,
+        "bold": 84
+      },
+      {
+        "text": "Ünïcode",
+        "regular": 52,
+        "bold": 57
+      },
+      {
+        "text": "顧客",
+        "regular": 26,
+        "bold": 28
+      },
+      {
+        "text": "Ω",
+        "regular": 9,
+        "bold": 10
+      },
+      {
+        "text": "🙂",
+        "regular": 13,
+        "bold": 14
+      }
+    ],
+    "drawn": [
+      {
+        "definition": "{\"kind\":\"relation\",\"pairs\":[[2,1]],\"fromEnd\":\"many\",\"toEnd\":\"one\",\"onDelete\":\"cascade\"}",
+        "pair": [2, 1]
+      },
+      {
+        "definition": "{\"kind\":\"relation\",\"pairs\":[[2,1]],\"fromEnd\":\"many\",\"toEnd\":\"one\",\"unenforced\":true,\"state\":\"planned\"}",
+        "pair": [2, 1]
+      },
+      {
+        "definition": "{\"kind\":\"relation\",\"pairs\":[[2,1]],\"fromEnd\":\"one\",\"toEnd\":\"one\",\"purpose\":\"Who placed it\",\"state\":\"remove\"}",
+        "pair": [2, 1]
+      },
+      {
+        "definition": "{\"kind\":\"relation\",\"pairs\":[[1,3],[4,1]],\"fromEnd\":\"many\",\"toEnd\":\"one\",\"onDelete\":\"cascade\"}",
+        "pair": [4, 1]
+      },
+      {
+        "definition": "{\"kind\":\"relation\",\"pairs\":[[1,40],[2,39],[3,38],[4,37],[5,36],[6,35],[7,34],[8,33],[9,32],[10,31],[11,30],[12,29],[13,28],[14,27],[15,26],[16,25],[17,24],[18,23],[19,22],[20,21],[21,20],[22,19],[23,18],[24,17],[25,16],[26,15],[27,14],[28,13],[29,12],[30,11],[31,10],[32,9]],\"fromEnd\":\"many\",\"toEnd\":\"one\",\"onDelete\":\"cascade\"}",
+        "pair": [32, 9]
+      }
+    ],
+    "once": [
+      {
+        "definition": "{\"kind\":\"table\",\"name\":\"grants\",\"next\":6,\"columns\":[{\"id\":1,\"name\":\"tenant\",\"key\":true},{\"id\":2,\"name\":\"code\",\"key\":true},{\"id\":3,\"name\":\"rank\"},{\"id\":4,\"name\":\"place\"},{\"id\":5,\"name\":\"mail\",\"unique\":true}],\"indexes\":[{\"unique\":true,\"columns\":[3,4]},{\"columns\":[3]},{\"unique\":true,\"columns\":[4],\"condition\":\"rank > 0\"}]}",
+        "columns": [1],
+        "once": false
+      },
+      {
+        "definition": "{\"kind\":\"table\",\"name\":\"orders\",\"state\":\"planned\",\"level\":\"keys\",\"next\":5,\"columns\":[{\"id\":1,\"name\":\"id\",\"type\":\"bigint\",\"key\":true},{\"id\":2,\"name\":\"customer_id\",\"type\":\"bigint\"},{\"id\":3,\"name\":\"total\",\"type\":\"numeric\",\"size\":\"12,2\",\"default\":\"0\",\"check\":\"total >= 0\"},{\"id\":4,\"name\":\"état\",\"type\":\"order_status\",\"state\":\"planned\"}],\"indexes\":[{\"columns\":[2,3]},{\"name\":\"orders_once\",\"unique\":true,\"columns\":[4],\"condition\":\"état <> 'closed'\"}],\"rules\":[{\"check\":\"total >= 0\"},{\"name\":\"paid_once\",\"check\":\"paid = 0 or\\ntotal > 0\",\"purpose\":\"A free order\\nis never paid\"}]}",
+        "columns": [1],
+        "once": true
+      },
+      {
+        "definition": "{\"kind\":\"table\",\"name\":\"grants\",\"next\":6,\"columns\":[{\"id\":1,\"name\":\"tenant\",\"key\":true},{\"id\":2,\"name\":\"code\",\"key\":true},{\"id\":3,\"name\":\"rank\"},{\"id\":4,\"name\":\"place\"},{\"id\":5,\"name\":\"mail\",\"unique\":true}],\"indexes\":[{\"unique\":true,\"columns\":[3,4]},{\"columns\":[3]},{\"unique\":true,\"columns\":[4],\"condition\":\"rank > 0\"}]}",
+        "columns": [2],
+        "once": false
+      },
+      {
+        "definition": "{\"kind\":\"table\",\"name\":\"orders\",\"state\":\"planned\",\"level\":\"keys\",\"next\":5,\"columns\":[{\"id\":1,\"name\":\"id\",\"type\":\"bigint\",\"key\":true},{\"id\":2,\"name\":\"customer_id\",\"type\":\"bigint\"},{\"id\":3,\"name\":\"total\",\"type\":\"numeric\",\"size\":\"12,2\",\"default\":\"0\",\"check\":\"total >= 0\"},{\"id\":4,\"name\":\"état\",\"type\":\"order_status\",\"state\":\"planned\"}],\"indexes\":[{\"columns\":[2,3]},{\"name\":\"orders_once\",\"unique\":true,\"columns\":[4],\"condition\":\"état <> 'closed'\"}],\"rules\":[{\"check\":\"total >= 0\"},{\"name\":\"paid_once\",\"check\":\"paid = 0 or\\ntotal > 0\",\"purpose\":\"A free order\\nis never paid\"}]}",
+        "columns": [2],
+        "once": false
+      },
+      {
+        "definition": "{\"kind\":\"table\",\"name\":\"grants\",\"next\":6,\"columns\":[{\"id\":1,\"name\":\"tenant\",\"key\":true},{\"id\":2,\"name\":\"code\",\"key\":true},{\"id\":3,\"name\":\"rank\"},{\"id\":4,\"name\":\"place\"},{\"id\":5,\"name\":\"mail\",\"unique\":true}],\"indexes\":[{\"unique\":true,\"columns\":[3,4]},{\"columns\":[3]},{\"unique\":true,\"columns\":[4],\"condition\":\"rank > 0\"}]}",
+        "columns": [3],
+        "once": false
+      },
+      {
+        "definition": "{\"kind\":\"table\",\"name\":\"orders\",\"state\":\"planned\",\"level\":\"keys\",\"next\":5,\"columns\":[{\"id\":1,\"name\":\"id\",\"type\":\"bigint\",\"key\":true},{\"id\":2,\"name\":\"customer_id\",\"type\":\"bigint\"},{\"id\":3,\"name\":\"total\",\"type\":\"numeric\",\"size\":\"12,2\",\"default\":\"0\",\"check\":\"total >= 0\"},{\"id\":4,\"name\":\"état\",\"type\":\"order_status\",\"state\":\"planned\"}],\"indexes\":[{\"columns\":[2,3]},{\"name\":\"orders_once\",\"unique\":true,\"columns\":[4],\"condition\":\"état <> 'closed'\"}],\"rules\":[{\"check\":\"total >= 0\"},{\"name\":\"paid_once\",\"check\":\"paid = 0 or\\ntotal > 0\",\"purpose\":\"A free order\\nis never paid\"}]}",
+        "columns": [3],
+        "once": false
+      },
+      {
+        "definition": "{\"kind\":\"table\",\"name\":\"grants\",\"next\":6,\"columns\":[{\"id\":1,\"name\":\"tenant\",\"key\":true},{\"id\":2,\"name\":\"code\",\"key\":true},{\"id\":3,\"name\":\"rank\"},{\"id\":4,\"name\":\"place\"},{\"id\":5,\"name\":\"mail\",\"unique\":true}],\"indexes\":[{\"unique\":true,\"columns\":[3,4]},{\"columns\":[3]},{\"unique\":true,\"columns\":[4],\"condition\":\"rank > 0\"}]}",
+        "columns": [4],
+        "once": false
+      },
+      {
+        "definition": "{\"kind\":\"table\",\"name\":\"orders\",\"state\":\"planned\",\"level\":\"keys\",\"next\":5,\"columns\":[{\"id\":1,\"name\":\"id\",\"type\":\"bigint\",\"key\":true},{\"id\":2,\"name\":\"customer_id\",\"type\":\"bigint\"},{\"id\":3,\"name\":\"total\",\"type\":\"numeric\",\"size\":\"12,2\",\"default\":\"0\",\"check\":\"total >= 0\"},{\"id\":4,\"name\":\"état\",\"type\":\"order_status\",\"state\":\"planned\"}],\"indexes\":[{\"columns\":[2,3]},{\"name\":\"orders_once\",\"unique\":true,\"columns\":[4],\"condition\":\"état <> 'closed'\"}],\"rules\":[{\"check\":\"total >= 0\"},{\"name\":\"paid_once\",\"check\":\"paid = 0 or\\ntotal > 0\",\"purpose\":\"A free order\\nis never paid\"}]}",
+        "columns": [4],
+        "once": false
+      },
+      {
+        "definition": "{\"kind\":\"table\",\"name\":\"grants\",\"next\":6,\"columns\":[{\"id\":1,\"name\":\"tenant\",\"key\":true},{\"id\":2,\"name\":\"code\",\"key\":true},{\"id\":3,\"name\":\"rank\"},{\"id\":4,\"name\":\"place\"},{\"id\":5,\"name\":\"mail\",\"unique\":true}],\"indexes\":[{\"unique\":true,\"columns\":[3,4]},{\"columns\":[3]},{\"unique\":true,\"columns\":[4],\"condition\":\"rank > 0\"}]}",
+        "columns": [5],
+        "once": true
+      },
+      {
+        "definition": "{\"kind\":\"table\",\"name\":\"orders\",\"state\":\"planned\",\"level\":\"keys\",\"next\":5,\"columns\":[{\"id\":1,\"name\":\"id\",\"type\":\"bigint\",\"key\":true},{\"id\":2,\"name\":\"customer_id\",\"type\":\"bigint\"},{\"id\":3,\"name\":\"total\",\"type\":\"numeric\",\"size\":\"12,2\",\"default\":\"0\",\"check\":\"total >= 0\"},{\"id\":4,\"name\":\"état\",\"type\":\"order_status\",\"state\":\"planned\"}],\"indexes\":[{\"columns\":[2,3]},{\"name\":\"orders_once\",\"unique\":true,\"columns\":[4],\"condition\":\"état <> 'closed'\"}],\"rules\":[{\"check\":\"total >= 0\"},{\"name\":\"paid_once\",\"check\":\"paid = 0 or\\ntotal > 0\",\"purpose\":\"A free order\\nis never paid\"}]}",
+        "columns": [5],
+        "once": false
+      },
+      {
+        "definition": "{\"kind\":\"table\",\"name\":\"grants\",\"next\":6,\"columns\":[{\"id\":1,\"name\":\"tenant\",\"key\":true},{\"id\":2,\"name\":\"code\",\"key\":true},{\"id\":3,\"name\":\"rank\"},{\"id\":4,\"name\":\"place\"},{\"id\":5,\"name\":\"mail\",\"unique\":true}],\"indexes\":[{\"unique\":true,\"columns\":[3,4]},{\"columns\":[3]},{\"unique\":true,\"columns\":[4],\"condition\":\"rank > 0\"}]}",
+        "columns": [1, 2],
+        "once": true
+      },
+      {
+        "definition": "{\"kind\":\"table\",\"name\":\"orders\",\"state\":\"planned\",\"level\":\"keys\",\"next\":5,\"columns\":[{\"id\":1,\"name\":\"id\",\"type\":\"bigint\",\"key\":true},{\"id\":2,\"name\":\"customer_id\",\"type\":\"bigint\"},{\"id\":3,\"name\":\"total\",\"type\":\"numeric\",\"size\":\"12,2\",\"default\":\"0\",\"check\":\"total >= 0\"},{\"id\":4,\"name\":\"état\",\"type\":\"order_status\",\"state\":\"planned\"}],\"indexes\":[{\"columns\":[2,3]},{\"name\":\"orders_once\",\"unique\":true,\"columns\":[4],\"condition\":\"état <> 'closed'\"}],\"rules\":[{\"check\":\"total >= 0\"},{\"name\":\"paid_once\",\"check\":\"paid = 0 or\\ntotal > 0\",\"purpose\":\"A free order\\nis never paid\"}]}",
+        "columns": [1, 2],
+        "once": true
+      },
+      {
+        "definition": "{\"kind\":\"table\",\"name\":\"grants\",\"next\":6,\"columns\":[{\"id\":1,\"name\":\"tenant\",\"key\":true},{\"id\":2,\"name\":\"code\",\"key\":true},{\"id\":3,\"name\":\"rank\"},{\"id\":4,\"name\":\"place\"},{\"id\":5,\"name\":\"mail\",\"unique\":true}],\"indexes\":[{\"unique\":true,\"columns\":[3,4]},{\"columns\":[3]},{\"unique\":true,\"columns\":[4],\"condition\":\"rank > 0\"}]}",
+        "columns": [2, 3],
+        "once": false
+      },
+      {
+        "definition": "{\"kind\":\"table\",\"name\":\"orders\",\"state\":\"planned\",\"level\":\"keys\",\"next\":5,\"columns\":[{\"id\":1,\"name\":\"id\",\"type\":\"bigint\",\"key\":true},{\"id\":2,\"name\":\"customer_id\",\"type\":\"bigint\"},{\"id\":3,\"name\":\"total\",\"type\":\"numeric\",\"size\":\"12,2\",\"default\":\"0\",\"check\":\"total >= 0\"},{\"id\":4,\"name\":\"état\",\"type\":\"order_status\",\"state\":\"planned\"}],\"indexes\":[{\"columns\":[2,3]},{\"name\":\"orders_once\",\"unique\":true,\"columns\":[4],\"condition\":\"état <> 'closed'\"}],\"rules\":[{\"check\":\"total >= 0\"},{\"name\":\"paid_once\",\"check\":\"paid = 0 or\\ntotal > 0\",\"purpose\":\"A free order\\nis never paid\"}]}",
+        "columns": [2, 3],
+        "once": false
+      },
+      {
+        "definition": "{\"kind\":\"table\",\"name\":\"grants\",\"next\":6,\"columns\":[{\"id\":1,\"name\":\"tenant\",\"key\":true},{\"id\":2,\"name\":\"code\",\"key\":true},{\"id\":3,\"name\":\"rank\"},{\"id\":4,\"name\":\"place\"},{\"id\":5,\"name\":\"mail\",\"unique\":true}],\"indexes\":[{\"unique\":true,\"columns\":[3,4]},{\"columns\":[3]},{\"unique\":true,\"columns\":[4],\"condition\":\"rank > 0\"}]}",
+        "columns": [3, 4],
+        "once": true
+      },
+      {
+        "definition": "{\"kind\":\"table\",\"name\":\"orders\",\"state\":\"planned\",\"level\":\"keys\",\"next\":5,\"columns\":[{\"id\":1,\"name\":\"id\",\"type\":\"bigint\",\"key\":true},{\"id\":2,\"name\":\"customer_id\",\"type\":\"bigint\"},{\"id\":3,\"name\":\"total\",\"type\":\"numeric\",\"size\":\"12,2\",\"default\":\"0\",\"check\":\"total >= 0\"},{\"id\":4,\"name\":\"état\",\"type\":\"order_status\",\"state\":\"planned\"}],\"indexes\":[{\"columns\":[2,3]},{\"name\":\"orders_once\",\"unique\":true,\"columns\":[4],\"condition\":\"état <> 'closed'\"}],\"rules\":[{\"check\":\"total >= 0\"},{\"name\":\"paid_once\",\"check\":\"paid = 0 or\\ntotal > 0\",\"purpose\":\"A free order\\nis never paid\"}]}",
+        "columns": [3, 4],
+        "once": false
+      },
+      {
+        "definition": "{\"kind\":\"table\",\"name\":\"grants\",\"next\":6,\"columns\":[{\"id\":1,\"name\":\"tenant\",\"key\":true},{\"id\":2,\"name\":\"code\",\"key\":true},{\"id\":3,\"name\":\"rank\"},{\"id\":4,\"name\":\"place\"},{\"id\":5,\"name\":\"mail\",\"unique\":true}],\"indexes\":[{\"unique\":true,\"columns\":[3,4]},{\"columns\":[3]},{\"unique\":true,\"columns\":[4],\"condition\":\"rank > 0\"}]}",
+        "columns": [2, 3, 4],
+        "once": true
+      },
+      {
+        "definition": "{\"kind\":\"table\",\"name\":\"orders\",\"state\":\"planned\",\"level\":\"keys\",\"next\":5,\"columns\":[{\"id\":1,\"name\":\"id\",\"type\":\"bigint\",\"key\":true},{\"id\":2,\"name\":\"customer_id\",\"type\":\"bigint\"},{\"id\":3,\"name\":\"total\",\"type\":\"numeric\",\"size\":\"12,2\",\"default\":\"0\",\"check\":\"total >= 0\"},{\"id\":4,\"name\":\"état\",\"type\":\"order_status\",\"state\":\"planned\"}],\"indexes\":[{\"columns\":[2,3]},{\"name\":\"orders_once\",\"unique\":true,\"columns\":[4],\"condition\":\"état <> 'closed'\"}],\"rules\":[{\"check\":\"total >= 0\"},{\"name\":\"paid_once\",\"check\":\"paid = 0 or\\ntotal > 0\",\"purpose\":\"A free order\\nis never paid\"}]}",
+        "columns": [2, 3, 4],
+        "once": false
+      },
+      {
+        "definition": "{\"kind\":\"table\",\"name\":\"grants\",\"next\":6,\"columns\":[{\"id\":1,\"name\":\"tenant\",\"key\":true},{\"id\":2,\"name\":\"code\",\"key\":true},{\"id\":3,\"name\":\"rank\"},{\"id\":4,\"name\":\"place\"},{\"id\":5,\"name\":\"mail\",\"unique\":true}],\"indexes\":[{\"unique\":true,\"columns\":[3,4]},{\"columns\":[3]},{\"unique\":true,\"columns\":[4],\"condition\":\"rank > 0\"}]}",
+        "columns": [],
+        "once": false
+      },
+      {
+        "definition": "{\"kind\":\"table\",\"name\":\"orders\",\"state\":\"planned\",\"level\":\"keys\",\"next\":5,\"columns\":[{\"id\":1,\"name\":\"id\",\"type\":\"bigint\",\"key\":true},{\"id\":2,\"name\":\"customer_id\",\"type\":\"bigint\"},{\"id\":3,\"name\":\"total\",\"type\":\"numeric\",\"size\":\"12,2\",\"default\":\"0\",\"check\":\"total >= 0\"},{\"id\":4,\"name\":\"état\",\"type\":\"order_status\",\"state\":\"planned\"}],\"indexes\":[{\"columns\":[2,3]},{\"name\":\"orders_once\",\"unique\":true,\"columns\":[4],\"condition\":\"état <> 'closed'\"}],\"rules\":[{\"check\":\"total >= 0\"},{\"name\":\"paid_once\",\"check\":\"paid = 0 or\\ntotal > 0\",\"purpose\":\"A free order\\nis never paid\"}]}",
+        "columns": [],
+        "once": false
+      }
+    ],
+    "links": [
+      {
+        "table": "customers",
+        "type": "bigserial",
+        "size": "",
+        "taken": ["id"],
+        "column": {
+          "name": "customer_id",
+          "type": "bigint"
+        },
+        "same": true
+      },
+      {
+        "table": "Categories",
+        "type": "uuid",
+        "size": "",
+        "taken": ["id", "category_ID", "category_id_2"],
+        "column": {
+          "name": "Category_id_3",
+          "type": "uuid"
+        },
+        "same": true
+      },
+      {
+        "table": "addresses",
+        "type": "varchar",
+        "size": "12",
+        "taken": [],
+        "column": {
+          "name": "address_id",
+          "type": "varchar"
+        },
+        "same": true
+      },
+      {
+        "table": "order_statuses",
+        "type": " SERIAL ",
+        "size": "",
+        "taken": [],
+        "column": {
+          "name": "order_status_id",
+          "type": "integer"
+        },
+        "same": true
+      },
+      {
+        "table": "status",
+        "type": "smallserial",
+        "size": "",
+        "taken": [],
+        "column": {
+          "name": "status_id",
+          "type": "smallint"
+        },
+        "same": true
+      },
+      {
+        "table": "news",
+        "type": "",
+        "size": "",
+        "taken": [],
+        "column": {
+          "name": "news_id",
+          "type": ""
+        },
+        "same": true
+      },
+      {
+        "table": "movies",
+        "type": "int",
+        "size": "",
+        "taken": [],
+        "column": {
+          "name": "movie_id",
+          "type": "int"
+        },
+        "same": true
+      },
+      {
+        "table": "warehouses",
+        "type": "integer",
+        "size": "",
+        "taken": [],
+        "column": {
+          "name": "warehouse_id",
+          "type": "integer"
+        },
+        "same": true
+      },
+      {
+        "table": "boxes",
+        "type": "text",
+        "size": "",
+        "taken": [],
+        "column": {
+          "name": "box_id",
+          "type": "text"
+        },
+        "same": true
+      },
+      {
+        "table": "staff",
+        "type": "text",
+        "size": "",
+        "taken": [],
+        "column": {
+          "name": "staff_id",
+          "type": "text"
+        },
+        "same": true
+      },
+      {
+        "table": "s",
+        "type": "text",
+        "size": "",
+        "taken": [],
+        "column": {
+          "name": "s_id",
+          "type": "text"
+        },
+        "same": true
+      },
+      {
+        "table": "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé",
+        "type": "text",
+        "size": "",
+        "taken": [],
+        "column": {
+          "name": "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé_id",
+          "type": "text"
+        },
+        "same": true
+      }
+    ]
+  }
+]

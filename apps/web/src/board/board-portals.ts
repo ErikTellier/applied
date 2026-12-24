@@ -462,6 +462,15 @@ function drawPageIcon(icon: Graphics, kind: PageKind, color: number): void {
       .lineTo(24, 17.3)
       .moveTo(11.1, 11.1)
       .lineTo(11.1, 23.3);
+  } else if (kind === 'database') {
+    icon
+      .ellipse(14, 6.7, 8.8, 3.3)
+      .moveTo(5.2, 6.7)
+      .lineTo(5.2, 21.3)
+      .bezierCurveTo(5.2, 25.7, 22.8, 25.7, 22.8, 21.3)
+      .lineTo(22.8, 6.7)
+      .moveTo(5.2, 14)
+      .bezierCurveTo(5.2, 18.4, 22.8, 18.4, 22.8, 14);
   } else {
     icon.roundRect(3, 4, 10, 8, 1.5).circle(20, 18, 5).moveTo(8, 12).lineTo(8, 18).lineTo(15, 18);
   }

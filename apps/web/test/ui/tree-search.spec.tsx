@@ -170,4 +170,21 @@ describe('TreeSearch', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Close the search' }));
     expect(onClose).toHaveBeenCalledTimes(2);
   });
+
+  it('says what a database text is said of, and picks its column', async () => {
+    const calls = await typed('seen', {
+      ...FOUND,
+      here: {
+        found: [
+          { ...brick(60, 1, 'seen_at', 'Access'), of: 'auth.session', column: 2 },
+          { ...brick(60, 1, 'When it was seen'), of: 'auth.session.seen_at', column: 2 },
+        ],
+        more: false,
+      },
+    });
+    const row = screen.getByRole('option', { name: /seen_at.*auth\.session · Access/u });
+    expect(screen.getByRole('option', { name: /When it was seen/u }).id).not.toMatch(/\s/u);
+    fireEvent.click(row);
+    expect(calls.onPick).toHaveBeenCalledWith({ page: 1, object: '#60', box: BOX, column: 2 });
+  });
 });

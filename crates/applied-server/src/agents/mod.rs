@@ -17,6 +17,7 @@
 // - text_looks.rs: a text's spacing, case, place and lines, and a brick's pins, set and read
 // - effects.rs: the shadows and the blurs, as the inspector's list, set and read
 // - page_style.rs: set_page_style, a page's background, grid, colours and text styles
+// - database.rs: read_database and edit_database, a database page's tables and relations
 // - pictures.rs: upload_image, a picture of the computer kept in the project
 // - diagram.rs: draw_diagram, a diagram from nodes and edges laid out by applied's own modes
 // - layout.rs:  the layout frames placed again after an agent's change
@@ -26,6 +27,7 @@
 // - relay.rs:   the stdio relay `applied.exe mcp` runs
 
 pub mod board;
+pub mod database;
 pub mod diagram;
 pub mod effects;
 pub mod formulas;

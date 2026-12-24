@@ -231,8 +231,39 @@ export function isIconName(name: string): boolean {
   return name.length >= 1 && name.length <= MAX_ICON_NAME && /^[a-z0-9-]+$/.test(name);
 }
 
+/** A table of a database page, and one of its enums (docs/specs/database-diagram.md): blocks of a kind
+ * of their own, that draw themselves from their definition (board.database.ts); no text, no fill, no
+ * border. */
+export const SHAPE_TABLE = 10;
+export const SHAPE_ENUM = 11;
+
+/**
+ * isDatabaseBlock
+ *
+ * Args:    shape: a brick's
+ * Returns: whether it is a table or an enum, drawn from its definition by the database page's own code
+ */
+export function isDatabaseBlock(shape: number): boolean {
+  return shape === SHAPE_TABLE || shape === SHAPE_ENUM;
+}
+
+/** The longest definition of a table, an enum, a group or a relation, in characters. */
+export const MAX_DEFINITION_LENGTH = 100_000;
+
+/**
+ * definitionKind
+ *
+ * Args:    definition: a brick's or an arrow's definition, '' for none
+ * Returns: its kind ('table', 'enum', 'type', 'group' or 'relation'), '' for none
+ * Purpose: read from its first characters, always written the same, so that the first script checks a
+ *          change without the code that reads a definition whole (board.database.ts)
+ */
+export function definitionKind(definition: string): string {
+  return /^\{"kind":"([a-z]+)"[,}]/.exec(definition)?.[1] ?? '';
+}
+
 /** The highest shape a brick may have. */
-export const MAX_SHAPE = SHAPE_CARD;
+export const MAX_SHAPE = SHAPE_ENUM;
 
 /** No image: the hash of a brick that is not one. */
 export const NO_IMAGE = '';
@@ -842,6 +873,8 @@ export const MAX_NAME_LENGTH = 200;
  *   - hidden:        1 for a brick hidden, 0 otherwise (docs/specs/layers-and-modes.md)
  *   - name:          the name it was given in the layers, '' for none
  *   - styleMore:     what its look says past these columns (board.style-more.ts), '' for nothing
+ *   - definitions:   the definitions of the tables, the enums and the groups (board.database.ts), by
+ *                    their bricks' indexes: the few that have one, not a column of them all
  *
  * x and y are float64: a brick in an inside lies past INSIDE_ORIGIN, where a float32 no longer
  * holds a 1/32 unit.
@@ -888,6 +921,7 @@ export interface Bricks {
   readonly hidden: Uint8Array<ArrayBuffer>;
   readonly name: string[];
   readonly styleMore: string[];
+  readonly definitions: Map<number, string>;
 }
 
 // The points of a brick that is not a stroke, shared
@@ -949,5 +983,6 @@ export function allocateBricks(count: number): Bricks {
     hidden: new Uint8Array(count),
     name: new Array<string>(count).fill(''),
     styleMore: new Array<string>(count).fill(''),
+    definitions: new Map(),
   };
 }

@@ -29,6 +29,10 @@ import {
   MAX_ORDER,
   isIconName,
   MAX_SHAPE,
+  MAX_DEFINITION_LENGTH,
+  SHAPE_TABLE,
+  definitionKind,
+  isDatabaseBlock,
   ORDER_TOP,
   angleOf,
   angleStep,
@@ -186,6 +190,9 @@ export interface BrickFields {
   /** What its look says past its other fields (docs/specs/inspector-looks.md; board.style-more.ts);
    * absent or '' for nothing. */
   styleMore?: string;
+  /** A table's, an enum's or a group's definition (docs/specs/database-diagram.md;
+   * board.database.ts); absent or '' for none. */
+  definition?: string;
 }
 
 /**
@@ -211,7 +218,9 @@ export interface BrickFields {
  * (docs/specs/rich-text.md); a rectangle (its figures too), an ellipse and a diamond may hold a
  * picture, as their fill, and its fit (docs/specs/shadow-and-image-fill.md); only a brick with a
  * border and a text has a border's colour of its own (docs/specs/stroke-colour.md); a frame and a
- * card have no name but their title (docs/specs/layers-and-modes.md).
+ * card have no name but their title (docs/specs/layers-and-modes.md); a table and an enum have their
+ * definition, no text, no fill, no border and no angle, and keep their shape; of the others, only a
+ * frame may have a definition, a group's (docs/specs/database-diagram.md).
  * The text, the points, the angle, the image, the inside, the layout, the look, the rich flag, the
  * image fit and the border's colour are checked only when given (an update may leave them).
  */
@@ -231,10 +240,41 @@ export function brickRule(
         | 'imageFit'
         | 'strokeColor'
         | 'name'
+        | 'definition'
       >
     >,
   was?: number,
 ): string | undefined {
+  const { definition } = brick;
+  const block = isDatabaseBlock(brick.shape);
+
+  if (was !== undefined && was !== brick.shape && (block || isDatabaseBlock(was))) {
+    return 'a table or an enum cannot become another shape, nor another shape one';
+  }
+
+  if (definition !== undefined || (block && was === undefined)) {
+    const kind = definitionKind(definition ?? '');
+    const own = brick.shape === SHAPE_TABLE ? ['table'] : ['enum', 'type'];
+
+    if (
+      block ? !own.includes(kind) : kind !== '' && (kind !== 'group' || brick.shape !== SHAPE_FRAME)
+    ) {
+      return 'a table, an enum and a group have a definition of their kind, no other brick';
+    }
+  }
+
+  if (
+    block &&
+    ((brick.text ?? '') !== '' ||
+      brick.fill !== 0 ||
+      brick.border !== 0 ||
+      (brick.name ?? '') !== '' ||
+      (brick.points ?? '') !== '' ||
+      (brick.angle ?? 0) !== 0)
+  ) {
+    return 'a table and an enum have no text, name, fill, border, points nor angle';
+  }
+
   // A picture fills a box's shapes too (docs/specs/shadow-and-image-fill.md): a box of
   // those shapes may hold a hash, and an image fit
   if (brick.imageFit !== undefined && brick.imageFit !== 0 && !hasImageFill(brick.shape)) {
@@ -649,7 +689,23 @@ const FIELDS: { [K in keyof BrickFields]-?: (value: unknown, path: string) => Br
 
     return value;
   },
+  definition: (value, path) => definitionOf(value, path, ['table', 'enum', 'type', 'group']),
 };
+
+// A definition of one of the kinds given, '' for none. Its kind and length alone: what it holds is
+// checked by the server (crates/applied-contracts/src/database.rs), whose code is not worth its weight
+// in the first script, where every change is checked
+function definitionOf(value: unknown, path: string, kinds: readonly string[]): string {
+  if (
+    typeof value !== 'string' ||
+    value.length > MAX_DEFINITION_LENGTH ||
+    (value !== '' && !kinds.includes(definitionKind(value)))
+  ) {
+    throw new ChangeError(path, 'not a definition');
+  }
+
+  return value;
+}
 
 // Whether an object is hidden (docs/specs/layers-and-modes.md)
 function hiddenOf(value: unknown, path: string): boolean {
@@ -867,6 +923,8 @@ export function parseFields(value: unknown, path: string, all: boolean): Partial
         name === 'layoutMore' ||
         // Nor a look past its other fields (inspector-looks.md)
         name === 'styleMore' ||
+        // Nor a definition (database-diagram.md)
+        name === 'definition' ||
         // Nor hidden, nor a name of its own (layers-and-modes.md)
         name === 'hidden' ||
         name === 'name'
@@ -936,6 +994,10 @@ export function parseFields(value: unknown, path: string, all: boolean): Partial
 
   if (all && fields.styleMore === '') {
     delete fields.styleMore;
+  }
+
+  if (all && fields.definition === '') {
+    delete fields.definition;
   }
 
   if (all) {
@@ -1056,6 +1118,7 @@ const ARROW_FIELDS = [
   'order',
   'hidden',
   'name',
+  'definition',
 ] as const;
 
 /**
@@ -1138,7 +1201,8 @@ export function parseArrowFields(
         name === 'dotted' ||
         name === 'order' ||
         name === 'hidden' ||
-        name === 'name'
+        name === 'name' ||
+        name === 'definition'
       ) {
         continue;
       }
@@ -1222,6 +1286,9 @@ export function parseArrowFields(
       case 'name':
         fields.name = nameOf(received, at);
         break;
+      case 'definition':
+        fields.definition = definitionOf(received, at, ['relation']);
+        break;
       case 'heads': {
         // Bit 0 a head at the start, bit 1 at the end: Arrow heads, unless named apart
         const bits = integer(received, at, 3);
@@ -1255,6 +1322,10 @@ export function parseArrowFields(
   // A create over every brick leaves the order out, as every arrow before
   if (all && fields.order === null) {
     delete fields.order;
+  }
+
+  if (all && fields.definition === '') {
+    delete fields.definition;
   }
 
   if (all) {

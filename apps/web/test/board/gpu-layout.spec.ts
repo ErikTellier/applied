@@ -7,6 +7,7 @@ import {
   packShadow,
   SHAPE_DIAMOND,
   SHAPE_ELLIPSE,
+  SHAPE_FRAME,
   SHAPE_NOTE,
   SHAPE_RECTANGLE,
   type Bricks,
@@ -25,6 +26,7 @@ import {
   lineColorAt,
   lineColorOf,
   FILL_OFFSET,
+  GROUP_FLAG,
   holds,
   INSTANCE_BYTES,
   lookAt,
@@ -88,6 +90,18 @@ function instances(buffer: ArrayBuffer): number[][] {
 }
 
 describe('toGpuLayout', () => {
+  it("marks a database's group, painted in pale shades of its colour, and no other frame", () => {
+    const bricks = bricksOf([
+      [0, 0, 400, 300, 2, 1, 0, 0, 2],
+      [500, 0, 400, 300, 2, 1, 0, 0, 2],
+    ]);
+    bricks.shape.fill(SHAPE_FRAME);
+    bricks.definitions.set(1, '{"kind":"group"}');
+    const bytes = new Uint8Array(toGpuLayout(decodeChunk(encode(0, 0, bricks))));
+    const marked = [0, 1].map((i) => (bytes[i * INSTANCE_BYTES + BORDER_OFFSET] ?? 0) & GROUP_FLAG);
+    expect(marked).toEqual([0, GROUP_FLAG]);
+  });
+
   it("places each brick from its chunk's origin, in the chunk's order, its fill and style", () => {
     const cx = 2;
     const cy = -1;

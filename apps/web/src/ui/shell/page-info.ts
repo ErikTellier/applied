@@ -9,11 +9,12 @@ import type { Notebook, NotebookPage } from '../../api/notebook.js';
  * PageFacts
  *
  * Usage:  what the engine knows of the page shown beyond the notebook, each optional: when it was
- * last edited (an ISO time), how many objects it holds, and the ids of the pages its cards show.
+ * last edited (an ISO time), how many objects it holds, or what of a database it does in words, and the ids of the pages its cards show.
  */
 export interface PageFacts {
   edited?: string | undefined;
   objects?: number | undefined;
+  holds?: string | undefined;
   linksTo?: readonly number[] | undefined;
 }
 
@@ -32,7 +33,7 @@ interface InfoRow {
 /**
  * PageInfo
  *
- * Usage:  the panel's head and rows for a page: its kind's name ("Whiteboard"), its title, and
+ * Usage:  the panel's head and rows for a page: its kind's name ("Whiteboard", "Database"), its title, and
  * its rows in order.
  */
 export interface PageInfo {
@@ -135,7 +136,9 @@ export function pageInfo(
     rows.push({ label: 'Edited', value: edited });
   }
 
-  if (facts.objects !== undefined) {
+  if (facts.holds !== undefined) {
+    rows.push({ label: 'Holds', value: facts.holds });
+  } else if (facts.objects !== undefined) {
     rows.push({ label: 'Objects', value: countText(facts.objects) });
   }
 
@@ -155,7 +158,7 @@ export function pageInfo(
   }
 
   return {
-    kind: 'Whiteboard',
+    kind: page.kind === 'database' ? 'Database' : 'Whiteboard',
     title: page.title,
     rows,
   };

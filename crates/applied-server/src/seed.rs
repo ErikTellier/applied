@@ -901,6 +901,7 @@ fn arrow_between(bricks: &Bricks, a: usize, b: usize, random: &mut Mulberry32) -
         order: None,
         hidden: false,
         name: String::new(),
+        definition: String::new(),
     }
 }
 

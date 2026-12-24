@@ -61,6 +61,10 @@ const QUAD_TRIANGLES = Uint16Array.of(0, 1, 2, 0, 2, 3);
 // from the same source too, each pass from a list of instances of its own (GATHERED, effects.ts), a
 // style with them: the drop shadows' (SHADOW_PASS), the inner shadows' (INNER_PASS), the softened
 // bodies' (SOFT_PASS) and the boxes' that blur what lies behind them (GLASS_PASS)
+// A group of a database (`grouped`; docs/specs/database-diagram.md, step DB6), told here as a comment inside
+// the shader is sent with the first script: a frame with the mark of an own shadow, which no frame has. Its
+// ground and its line are pale shades of its colour over the board's own white (PAPER, BOARD_BACKGROUND),
+// whatever its page's background.
 const VERTEX = /* glsl */ `
 in vec2 aPosition;
 in vec4 aRect;
@@ -340,6 +344,7 @@ void outlineOf(float corner, float share, float pointed, int figure, vec2 size, 
 
 // How far a note's shadow reaches past its box, in board units (the deeper layer's offset and blur)
 const float SHADOW_REACH = 20.0;
+const vec3 PAPER = vec3(248.0, 249.0, 250.0) / 255.0;
 
 void main() {
   mat3 model = uWorldTransformMatrix * uTransformMatrix;
@@ -433,6 +438,10 @@ void main() {
   vec2 region[6] = vec2[6](vec2(0.0), vec2(0.0), vec2(0.0), vec2(0.0), vec2(0.0), vec2(0.0));
   float radius = 0.0;
   bool outlined = (shape == 0 || shape == 4) && (rounding != 8.0 || share != 0.0 || pointed != 0.0 || figure != 0);
+#ifndef GATHERED
+  bool grouped = shape == 4 && own;
+  outlined = outlined || grouped;
+#endif
   // A frame's radius of 0 stands for 8, its square corners being the default (board.look.ts,
   // frameRadius)
   rounding = shape == 4 && rounding == 0.0 ? 8.0 : rounding;
@@ -551,13 +560,20 @@ void main() {
   // The fill's and the colour's paints, the theme's or the board's own
   vFill = fillPaint.rgb;
   vInk = paintAt(COLOR_ROW, int(aFill.g * 255.0 + 0.5));
+#ifndef GATHERED
+  if (grouped) {
+    vFill = mix(PAPER, vInk.rgb, 0.05);
+    vInk = vec4(mix(PAPER, vInk.rgb, 0.24), 1.0);
+    vLook.z = 1.0;
+  }
+#endif
   vBorder = float(border & ${String(BORDER_HALVES_MASK)}) * 0.5;
   vDashed = float((style >> 2) & 1);
 #ifdef GATHERED
   vShape = float(shape);
 #else
   // A note without the fixed shadow, as 2.4: a note for all the rest
-  vShape = own ? 2.4 : float(shape);
+  vShape = own && !grouped ? 2.4 : float(shape);
 #endif
   // The share of the pixel a tiny brick covers; -1 for a brick drawn with its shape
   vCoverage = tiny ? min(sizePixels.x, 1.0) * min(sizePixels.y, 1.0) : -1.0;

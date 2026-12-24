@@ -58,6 +58,22 @@ export function pickedArrowOf(key: string, drawn: ArrowRoute): PickedArrow {
 }
 
 /**
+ * wholeRelations
+ *
+ * Args:    arrows: those about to be copied; bricks: the keys of the bricks copied with them
+ * Returns: the same, less the relations with a table left behind (docs/specs/database-diagram.md): one
+ *          holds two columns or is nothing
+ */
+export const wholeRelations = (
+  arrows: readonly PickedArrow[],
+  bricks: ReadonlySet<string>,
+): PickedArrow[] =>
+  arrows.filter(
+    ({ fields: { definition = '', start, end } }) =>
+      definition === '' || (bricks.has(start.brick ?? '') && bricks.has(end.brick ?? '')),
+  );
+
+/**
  * copiedArrows
  *
  * Args:    arrows: the arrows selected; index: the place of each brick copied among them, by key
@@ -132,7 +148,8 @@ export function arrowCopies(
  *
  * Args:    arrowCopies' own
  * Returns: arrowCopies' creates, in their order (the arrows others hang on first), each with the
- *          place of the arrow it copies among those given
+ *          place of the arrow it copies among those given; a relation is copied only with both its
+ *          tables (docs/specs/database-diagram.md), and nothing hangs on one that is not
  */
 export function arrowCopyPairs(
   arrows: readonly CopiedArrow[],
@@ -141,7 +158,10 @@ export function arrowCopyPairs(
   dy: number,
   ref: () => string,
 ): { of: number; copy: ArrowEdit & { op: 'create' } }[] {
-  const arrowRefs = arrows.map(() => `a:${ref()}`);
+  const made = (i: number | null): boolean => i !== null && refs[i] !== undefined;
+  const arrowRefs = arrows.map(({ arrow, on }) =>
+    (arrow.definition ?? '') === '' || (made(on[0]) && made(on[1])) ? `a:${ref()}` : undefined,
+  );
   const creates = arrows.map(({ arrow, on, hosts, carried }, n) => {
     const copy = (
       end: PageArrow['start'],
@@ -201,6 +221,7 @@ export function arrowCopyPairs(
 
   return creates
     .map((copy, of) => ({ of, copy, depth: depths[of] ?? 0 }))
+    .filter(({ of }) => arrowRefs[of] !== undefined)
     .sort((a, b) => a.depth - b.depth)
     .map(({ of, copy }) => ({ of, copy }));
 }

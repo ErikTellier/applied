@@ -2,6 +2,7 @@
 // description carries, and the routes that change them. Each change answers the section or page
 // as it is now (or the whole notebook for an arrangement); a deleted section or page is answered
 // whole, so that undo gives it back with its id and its region.
+import type { Level } from '@applied/contracts/database';
 import type { Rect } from '../board/rect.js';
 
 /**
@@ -73,6 +74,8 @@ export interface PageSettings {
   dark: boolean;
   colours: PageColour[];
   textStyles: PageTextStyle[];
+  /** How much of its tables a database page shows (docs/specs/database-diagram.md, item 14). */
+  level: Level;
   guides: PageGuide[];
   /** How many board units a millimetre is on the page (docs/specs/formulas.md, item 25). */
   mm: number;
@@ -87,6 +90,7 @@ export const NO_SETTINGS: PageSettings = {
   dark: false,
   colours: [],
   textStyles: [],
+  level: 'all',
   guides: [],
   mm: 1,
 };
@@ -111,6 +115,7 @@ export function settingsOf(page: Partial<PageSettings>): PageSettings {
     dark: page.dark ?? NO_SETTINGS.dark,
     colours: page.colours ?? NO_SETTINGS.colours,
     textStyles: page.textStyles ?? NO_SETTINGS.textStyles,
+    level: page.level ?? NO_SETTINGS.level,
     guides: page.guides ?? NO_SETTINGS.guides,
     mm: page.mm ?? NO_SETTINGS.mm,
   };
@@ -137,12 +142,13 @@ export interface NotebookPage extends Partial<PageSettings> {
   view: PageView | null;
   bounds?: Rect | null;
   folded?: boolean;
-  /** A whiteboard, or a page of variables (docs/specs/variables-pages.md); a whiteboard when absent. */
+  /** A whiteboard, a page of variables (docs/specs/variables-pages.md) or a database's (docs/specs/
+   * database-diagram.md), a board too; a whiteboard when absent. */
   kind?: PageKind;
 }
 
 /** What a page is. */
-export type PageKind = 'whiteboard' | 'variables';
+export type PageKind = 'whiteboard' | 'variables' | 'database';
 
 /** The sections in their order, the pages in theirs (section by section). */
 export interface Notebook {
@@ -263,7 +269,11 @@ export function createPage(
 
 export function updatePage(
   id: number,
-  body: { title?: string; view?: PageView; folded?: boolean } & Partial<PageSettings>,
+  body: {
+    title?: string;
+    view?: PageView;
+    folded?: boolean;
+  } & Partial<PageSettings>,
 ): Promise<NotebookPage> {
   return send('PATCH', `/v1/pages/${String(id)}`, body);
 }

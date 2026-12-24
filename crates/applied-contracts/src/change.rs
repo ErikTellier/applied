@@ -13,12 +13,13 @@ use crate::brick::{
     MAX_BRICK_SIDE, MAX_FONT, MAX_GROUP_DEPTH, MAX_GROUP_ID, MAX_IMAGE_FIT, MAX_INSIDE_ID,
     MAX_INSIDE_SCALE, MAX_LABEL_TEXT_SIZE, MAX_LINE_HEIGHT, MAX_NAME_LENGTH, MAX_ORDER, MAX_PAINT,
     MAX_SHAPE, MAX_TEXT_LENGTH, MAX_TEXT_PX, MAX_USUAL_SIDE, MIN_INSIDE_SCALE, MIN_LINE_HEIGHT,
-    MIN_STROKE_SIDE, MIN_TEXT_PX, MIN_TEXT_SIDE, SHAPE_CARD, SHAPE_FRAME, SHAPE_ICON, SHAPE_IMAGE,
-    SHAPE_RECTANGLE, SHAPE_STROKE, SHAPE_TEXT, TEXT_SIZES, angle_of, angle_step, border_of_width,
-    group_rule, has_image_fill, has_stroke_color, is_icon_name, is_image_hash, is_line_height,
-    is_shadow, is_sizing, text_of_size, text_units,
+    MIN_STROKE_SIDE, MIN_TEXT_PX, MIN_TEXT_SIDE, SHAPE_CARD, SHAPE_ENUM, SHAPE_FRAME, SHAPE_ICON,
+    SHAPE_IMAGE, SHAPE_RECTANGLE, SHAPE_STROKE, SHAPE_TABLE, SHAPE_TEXT, TEXT_SIZES, angle_of,
+    angle_step, border_of_width, group_rule, has_image_fill, has_stroke_color, is_icon_name,
+    is_image_hash, is_line_height, is_shadow, is_sizing, text_of_size, text_units,
 };
 use crate::chunk::CHUNK_STEP;
+use crate::database::{definition_kind, is_definition};
 use crate::layout::{NO_LAYOUT, is_layout};
 use crate::layout_more::is_layout_more;
 use crate::look::{NO_LOOK, is_look, look_rule};
@@ -106,6 +107,9 @@ pub struct BrickFields {
     /// What its look says past its other fields (style_more.rs, docs/specs/inspector-looks.md),
     /// empty for nothing
     pub style_more: String,
+    /// A table's, an enum's or a group's definition (database.rs, docs/specs/database-diagram.md),
+    /// empty for none
+    pub definition: String,
     /// Whether it is hidden, and the name it was given in the layers, empty for none
     /// (docs/specs/layers-and-modes.md). A frame's name is its text, its title.
     pub hidden: bool,
@@ -144,8 +148,43 @@ impl BrickFields {
 /// points are a rectangle's, a fill opacity a filled shape's (docs/specs/shape-settings.md); a stroke, an image and an icon have no rich text
 /// (docs/specs/rich-text.md); a rectangle (its figures too), an ellipse and a diamond may hold
 /// a picture, as their fill, and its fit (docs/specs/shadow-and-image-fill.md); a frame and a card
-/// have no name but their title (docs/specs/layers-and-modes.md)
+/// have no name but their title (docs/specs/layers-and-modes.md); a table and an enum have their
+/// definition, no text, no fill, no border and no angle, and keep their shape; of the others, only a
+/// frame may have a definition, a group's (docs/specs/database-diagram.md)
 pub fn brick_rule(brick: &BrickFields, was: Option<u8>) -> Option<&'static str> {
+    let block = |shape: u8| shape == SHAPE_TABLE || shape == SHAPE_ENUM;
+
+    if was.is_some_and(|was| was != brick.shape && (block(was) || block(brick.shape))) {
+        return Some("a table or an enum cannot become another shape, nor another shape one");
+    }
+
+    let kind = match brick.shape {
+        SHAPE_TABLE => "table",
+        SHAPE_ENUM => "enum",
+        SHAPE_FRAME if !brick.definition.is_empty() => "group",
+        _ => "",
+    };
+
+    // An enum's block may be a named type's: the two are one kind of thing to a column
+    let own = definition_kind(&brick.definition);
+
+    if own != kind && !(kind == "enum" && own == "type") {
+        return Some(
+            "a table, an enum and a group have a definition of their kind, no other brick",
+        );
+    }
+
+    if block(brick.shape)
+        && (!brick.text.is_empty()
+            || brick.fill != 0
+            || brick.border != 0
+            || !brick.name.is_empty()
+            || !brick.points.is_empty()
+            || brick.angle != 0.0)
+    {
+        return Some("a table and an enum have no text, name, fill, border, points nor angle");
+    }
+
     // A picture fills a box's shapes too (docs/specs/shadow-and-image-fill.md)
     if brick.image_fit != 0 && !has_image_fill(brick.shape) {
         return Some("only a rectangle, an ellipse or a diamond has an image fit");
@@ -340,6 +379,7 @@ pub struct BrickPatch {
     pub clip: Option<bool>,
     pub layout_more: Option<String>,
     pub style_more: Option<String>,
+    pub definition: Option<String>,
     pub hidden: Option<bool>,
     pub name: Option<String>,
 }
@@ -385,6 +425,7 @@ pub struct ArrowPatch {
     pub order: Option<Option<u32>>,
     pub hidden: Option<bool>,
     pub name: Option<String>,
+    pub definition: Option<String>,
 }
 
 /// BoardChange
@@ -499,7 +540,7 @@ fn parse_change(change: &Value, path: &str) -> Checked<BoardChange> {
     }
 }
 
-const BRICK_FIELDS: [&str; 40] = [
+const BRICK_FIELDS: [&str; 41] = [
     "x",
     "y",
     "width",
@@ -540,6 +581,7 @@ const BRICK_FIELDS: [&str; 40] = [
     "hidden",
     "name",
     "styleMore",
+    "definition",
 ];
 
 // The brick fields present, checked in their order, after the keys are checked; `all` when every
@@ -612,6 +654,8 @@ fn brick_values(value: Option<&Value>, path: &str, all: bool) -> Checked<BrickPa
                     "name",
                     // Nor a look past its other fields (docs/specs/inspector-looks.md)
                     "styleMore",
+                    // Nor a definition (docs/specs/database-diagram.md)
+                    "definition",
                 ]
                 .contains(&name)
             {
@@ -671,6 +715,13 @@ fn brick_values(value: Option<&Value>, path: &str, all: bool) -> Checked<BrickPa
             "clip" => patch.clip = Some(boolean(field, &at)?),
             "layoutMore" => patch.layout_more = Some(layout_more_value(field, &at)?),
             "styleMore" => patch.style_more = Some(style_more_value(field, &at)?),
+            "definition" => {
+                patch.definition = Some(definition_value(
+                    field,
+                    &at,
+                    &["table", "enum", "type", "group"],
+                )?);
+            }
             "hidden" => patch.hidden = Some(boolean(field, &at)?),
             "name" => patch.name = Some(name_value(field, &at)?),
             _ => patch.groups = Some(groups_value(field, &at)?),
@@ -757,6 +808,7 @@ fn parse_brick(value: Option<&Value>, path: &str) -> Checked<BrickFields> {
         clip: patch.clip.unwrap_or_default(),
         layout_more: patch.layout_more.unwrap_or_default(),
         style_more: patch.style_more.unwrap_or_default(),
+        definition: patch.definition.unwrap_or_default(),
         hidden: patch.hidden.unwrap_or_default(),
         name: patch.name.unwrap_or_default(),
     };
@@ -812,6 +864,19 @@ fn style_more_value(field: &Value, at: &str) -> Checked<String> {
     match field.as_str() {
         Some(text) if is_style_more(text) => Ok(text.to_owned()),
         _ => refuse(at, "not a look's settings"),
+    }
+}
+
+// A definition, as database.rs writes it, of one of the kinds given, "" for none
+fn definition_value(field: &Value, at: &str, kinds: &[&str]) -> Checked<String> {
+    match field.as_str() {
+        Some(text)
+            if text.is_empty()
+                || (kinds.contains(&definition_kind(text)) && is_definition(text)) =>
+        {
+            Ok(text.to_owned())
+        }
+        _ => refuse(at, "not a definition"),
     }
 }
 
@@ -889,6 +954,7 @@ fn parse_arrow_change(change: &Map<String, Value>, path: &str) -> Checked<BoardC
                     order: patch.order.flatten(),
                     hidden: patch.hidden.unwrap_or_default(),
                     name: patch.name.unwrap_or_default(),
+                    definition: patch.definition.unwrap_or_default(),
                 },
             })
         }
@@ -910,7 +976,7 @@ fn parse_arrow_change(change: &Map<String, Value>, path: &str) -> Checked<BoardC
     }
 }
 
-const ARROW_FIELDS: [&str; 22] = [
+const ARROW_FIELDS: [&str; 23] = [
     "start",
     "end",
     "width",
@@ -933,11 +999,12 @@ const ARROW_FIELDS: [&str; 22] = [
     "order",
     "hidden",
     "name",
+    "definition",
 ];
 
 // The fields an arrow's create may leave out; "heads", a head's bit at each end, is what a page
 // opened before the heads' kinds still sends
-const ARROW_OPTIONAL: [&str; 17] = [
+const ARROW_OPTIONAL: [&str; 18] = [
     "heads",
     "startHead",
     "endHead",
@@ -955,6 +1022,7 @@ const ARROW_OPTIONAL: [&str; 17] = [
     "order",
     "hidden",
     "name",
+    "definition",
 ];
 
 fn arrow_values(value: Option<&Value>, path: &str, all: bool) -> Checked<ArrowPatch> {
@@ -1023,6 +1091,9 @@ fn arrow_values(value: Option<&Value>, path: &str, all: bool) -> Checked<ArrowPa
             "textPx" => patch.text_px = Some(text_px_value(received, &at)?),
             "lineHeight" => patch.line_height = Some(line_height_value(received, &at)?),
             "dotted" => patch.dotted = Some(boolean(received, &at)?),
+            "definition" => {
+                patch.definition = Some(definition_value(received, &at, &["relation"])?);
+            }
             "hidden" => patch.hidden = Some(boolean(received, &at)?),
             "name" => patch.name = Some(name_value(received, &at)?),
             // Its place among the bricks, null for over them all

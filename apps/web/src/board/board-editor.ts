@@ -30,7 +30,14 @@ import {
 } from './arrows.js';
 import { Obstacles } from './arrow-obstacles.js';
 import { ChangeQueue, type Keeping, type Send, type Timers } from './change-queue.js';
-import { dropFrame, isFrame, settled, type ContainerWorld, type StepEntry } from './containers.js';
+import {
+  dropFrame,
+  isFrame,
+  isTableGroup,
+  settled,
+  type ContainerWorld,
+  type StepEntry,
+} from './containers.js';
 import { parentAtIndex } from './chunk-load.js';
 import { MAX_DEPTH } from './clips.js';
 import { bricksMeeting, framesMeeting, topRankAt, type Met } from './hit-test.js';
@@ -129,6 +136,7 @@ const PLAIN_ARROW = {
   order: null,
   hidden: false,
   name: '',
+  definition: '',
 };
 
 // A brick's state under what Play lays over it: its live state, or its baked copy alone, or nothing
@@ -469,7 +477,8 @@ export class BoardEditor {
    * expand
    *
    * Args:    changes: the page's
-   * Returns: the same, followed by the arrows' ends anchored to a brick they delete freed where
+   * Returns: the same, after the relations of the tables they delete, deleted too
+   * (docs/specs/database-diagram.md), followed by the arrows' ends anchored to a brick they delete freed where
    * they are (docs/specs/arrows.md, Key functionality 8), a locked arrow unlocked around it, then
    * by the moves the layout frames it touches call for (docs/specs/container-layout.md); apply()
    * expands its changes itself, the history reads this to record them in the same step
@@ -479,7 +488,7 @@ export class BoardEditor {
   }
 
   // The freed ends, then the layouts' moves
-  private expandAnchors(changes: EditChange[]): EditChange[] {
+  private expandAnchors(asked: EditChange[]): EditChange[] {
     // A change during a glide ends it: the batch reads the bricks where they are saved
     this.endGlide();
 
@@ -487,7 +496,7 @@ export class BoardEditor {
     const deletedArrows = new Set<string>();
     const touched = new Set<string>();
 
-    for (const change of changes) {
+    for (const change of asked) {
       if (isArrowEdit(change)) {
         const key =
           change.op === 'create'
@@ -510,6 +519,32 @@ export class BoardEditor {
         }
       }
     }
+
+    // A relation holds two columns or is nothing: it goes with the table it is on
+    // (docs/specs/database-diagram.md), before it
+    const gone: EditChange[] = [];
+
+    for (const brick of deleted) {
+      for (const key of this.arrows.anchoredTo(brick)) {
+        const fields = touched.has(key) ? undefined : this.arrowOf(key);
+
+        if ((fields?.definition ?? '') !== '') {
+          touched.add(key);
+          // Its lock is its table's to keep, and that one goes
+          if (fields?.locked === true) {
+            gone.push({ op: 'update', kind: 'arrow', id: key, fields: { locked: false } });
+          }
+
+          gone.push({ op: 'delete', kind: 'arrow', id: key });
+
+          for (const own of this.arrowKeys(key)) {
+            deletedArrows.add(own);
+          }
+        }
+      }
+    }
+
+    const changes = gone.length > 0 ? [...gone, ...asked] : asked;
 
     if (deleted.size === 0 && deletedArrows.size === 0) {
       return laidOut(() => this.layouts.expand(changes, this.layoutWorld));
@@ -542,15 +577,15 @@ export class BoardEditor {
 
       touched.add(key);
       const drawn = this.drawnEnds(key);
-      const gone = (end: PageArrow['start']): boolean =>
+      const lost = (end: PageArrow['start']): boolean =>
         (end.brick !== null && deleted.has(end.brick)) ||
         (end.arrow !== undefined && end.arrow !== null && deletedArrows.has(end.arrow));
       const loose = (which: 'start' | 'end'): PageArrow['start'] => {
         const place = drawn?.[which] ?? this.arrows.endPlace(fields, which);
         return { brick: null, side: fields[which].side, at: fields[which].at, ...place };
       };
-      let start = gone(fields.start) ? loose('start') : fields.start;
-      let end = gone(fields.end) ? loose('end') : fields.end;
+      let start = lost(fields.start) ? loose('start') : fields.start;
+      let end = lost(fields.end) ? loose('end') : fields.end;
       const holds = (e: PageArrow['start']): boolean =>
         e.brick !== null || (e.arrow !== undefined && e.arrow !== null);
 
@@ -1146,6 +1181,11 @@ export class BoardEditor {
     }
 
     this.onChange();
+  }
+
+  /** Whether a brick is a group of a database page. */
+  isTableGroup(key: string): boolean {
+    return isTableGroup(this.fieldsOf(key));
   }
 
   /**

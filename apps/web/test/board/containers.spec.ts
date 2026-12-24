@@ -78,6 +78,17 @@ describe('settled', () => {
     ).toEqual({});
   });
 
+  it('holds a table in a group by its middle, joined or left where most of it is', () => {
+    const at = (x: number, parent?: number) => ({
+      '#1': frame({ definition: '{"kind":"group"}' }),
+      '#2': brick({ x, y: 100, ...(parent === undefined ? {} : { parent }) }),
+    });
+
+    expect(settle(at(740), { '#2': { x: 2_000 } })).toEqual({ '#2': { parent: 1 } });
+    expect(settle(at(740, 1), { '#2': { x: 100 } })).toEqual({});
+    expect(settle(at(760, 1), { '#2': { x: 100 } })).toEqual({ '#2': { parent: null } });
+  });
+
   it('takes a brick released from a layout out of it, though it touches it, or puts it back', () => {
     const at = (x: number) => ({
       '#1': frame({ layout: COLUMN }),

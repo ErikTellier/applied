@@ -78,6 +78,9 @@ export interface Found {
     width: number;
     height: number;
     page: number;
+    /** What a database's text is said of ("auth.session"), and the column it is about. */
+    of?: string;
+    column?: number;
   }[];
 }
 
@@ -97,6 +100,9 @@ export interface FoundInTree {
   height: number;
   page: number;
   frame?: string;
+  /** What a database's text is said of ("auth.session"), and the column it is about. */
+  of?: string;
+  column?: number;
 }
 
 /**

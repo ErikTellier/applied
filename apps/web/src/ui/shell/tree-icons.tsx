@@ -110,6 +110,18 @@ export const VariablesKindIcon = (): ReactElement => (
   </TreeIcon>
 );
 
+/** A database, a cylinder of two storeys, on a grid of 24: its icon here and in the tree
+ * (docs/specs/database-diagram.md, item 1). */
+export const DATABASE_PATH =
+  'M4.5 6c0-3.7 15-3.7 15 0s-15 3.7-15 0v12c0 3.7 15 3.7 15 0V6M4.5 12c0 3.7 15 3.7 15 0';
+
+/** The New page menu's database page, 15 px. */
+export const DatabaseKindIcon = (): ReactElement => (
+  <TreeIcon size={15} width={1.8}>
+    <path d={DATABASE_PATH} />
+  </TreeIcon>
+);
+
 /** The New page menu's folder, 15 px, in the current colour. */
 export const NewFolderIcon = (): ReactElement => (
   <TreeIcon size={15} width={1.8}>

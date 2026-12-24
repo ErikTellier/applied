@@ -7,6 +7,7 @@
 import { useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react';
 import type { Tool } from '../../board/shell-store.js';
 import { shapeToolOf, type ShapeKind } from '../../board/tool-settings.js';
+import { loadedOnce } from '../loaded.js';
 import { PATHS, PathIcon } from './dock-icons.js';
 import './dock.css';
 
@@ -18,6 +19,8 @@ import './dock.css';
  *   - tool:       the tool in use (shell.tool)
  *   - shape:      the Shapes tool's kind (toolSettings.shapes.shape): its icon, and the tool
  *                 the Shapes button takes (the last shape chosen)
+ *   - database:   whether the page is a database's, whose own tools take the place of the shapes
+ *                 (docs/specs/database-diagram.md, item 4)
  *   - onTool:     a tool made the one in use (engine.setTool)
  *   - onImage:    Insert › Image: the image file picker opened
  *   - onIcons:    Insert › Icon: the icon library opened
@@ -28,12 +31,18 @@ import './dock.css';
 export interface DockProps {
   tool: Tool;
   shape: ShapeKind;
+  database?: boolean;
   onTool: (tool: Tool) => void;
   onImage: () => void;
   onIcons: () => void;
   onPageCard?: (() => void) | undefined;
   onDone?: (() => void) | undefined;
 }
+
+// A database page's tools, fetched with the first one: a whiteboard's first script does without them
+const databaseTools = loadedOnce(() =>
+  import('./database-tools.js').then((module) => module.DatabaseTools),
+);
 
 // The shapes' tools: Shapes is pressed for any of them
 const SHAPE_TOOLS: ReadonlySet<Tool> = new Set<Tool>(['rectangle', 'ellipse', 'diamond']);
@@ -47,6 +56,7 @@ const SHAPE_TOOLS: ReadonlySet<Tool> = new Set<Tool>(['rectangle', 'ellipse', 'd
 export function Dock({
   tool,
   shape,
+  database = false,
   onTool,
   onImage,
   onIcons,
@@ -110,38 +120,44 @@ export function Dock({
         />
       </div>
       <div role="toolbar" aria-label="The page's tools" className="shell-dock-block page-tools">
-        <ToolButton
-          label="Shapes (R, O, D)"
-          d={PATHS[shape]}
-          on={SHAPE_TOOLS.has(tool)}
-          press={() => {
-            onTool(shapeToolOf(shape));
-          }}
-        />
-        <ToolButton
-          label="Arrow (A)"
-          d={PATHS.arrow}
-          on={tool === 'arrow' || tool === 'line'}
-          press={() => {
-            onTool('arrow');
-          }}
-        />
-        <ToolButton
-          label="Text (T)"
-          d={PATHS.text}
-          on={tool === 'text'}
-          press={() => {
-            onTool('text');
-          }}
-        />
-        <ToolButton
-          label="Frame (F)"
-          d={PATHS.frame}
-          on={tool === 'frame'}
-          press={() => {
-            onTool('frame');
-          }}
-        />
+        {database ? (
+          <databaseTools.Slot tool={tool} onTool={onTool} />
+        ) : (
+          <>
+            <ToolButton
+              label="Shapes (R, O, D)"
+              d={PATHS[shape]}
+              on={SHAPE_TOOLS.has(tool)}
+              press={() => {
+                onTool(shapeToolOf(shape));
+              }}
+            />
+            <ToolButton
+              label="Arrow (A)"
+              d={PATHS.arrow}
+              on={tool === 'arrow' || tool === 'line'}
+              press={() => {
+                onTool('arrow');
+              }}
+            />
+            <ToolButton
+              label="Text (T)"
+              d={PATHS.text}
+              on={tool === 'text'}
+              press={() => {
+                onTool('text');
+              }}
+            />
+            <ToolButton
+              label="Frame (F)"
+              d={PATHS.frame}
+              on={tool === 'frame'}
+              press={() => {
+                onTool('frame');
+              }}
+            />
+          </>
+        )}
       </div>
       <div role="toolbar" aria-label="Note" className="shell-dock-block">
         <ToolButton
@@ -157,8 +173,8 @@ export function Dock({
   );
 }
 
-// A tool's button: its name and key in the tooltip and the label, pressed while it is in use
-function ToolButton({
+/** A tool's button: its name and key in the tooltip and the label, pressed while it is in use. */
+export function ToolButton({
   label,
   d,
   on,

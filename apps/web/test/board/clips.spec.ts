@@ -91,6 +91,7 @@ function chunk(): BakedChunk & { parents: ChunkParents } {
       more: ['', '', '', ''],
       name: ['', '', '', ''],
       style: ['', '', '', ''],
+      definition: ['', '', '', ''],
     },
   };
 }
@@ -414,6 +415,7 @@ describe('what is hidden', () => {
       more: ['', ''],
       name: ['', 'Invoice'],
       style: ['', ''],
+      definition: ['', ''],
     };
     baked.frames = layer.clips.chunkSlots(baked.parents, baked.ids.length);
     layer.addChunk(baked);

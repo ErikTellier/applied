@@ -471,9 +471,15 @@ test.describe('the shell', () => {
     await page.goto('/');
     await tree(page).getByRole('button', { name: 'New page', exact: true }).click();
 
-    // A whiteboard, a variables page or a folder (whiteboard-1-0.md, item 2; variables-pages.md, item 1)
+    // A whiteboard, a variables page, a database page or a folder (whiteboard-1-0.md, item 2;
+    // variables-pages.md, item 1; database-diagram.md, item 1)
     const menu = page.getByRole('menu', { name: 'New page' });
-    await expect(menu.getByRole('menuitem')).toHaveText([/Whiteboard/, /Variables/, /Folder/]);
+    await expect(menu.getByRole('menuitem')).toHaveText([
+      /Whiteboard/,
+      /Variables/,
+      /Database/,
+      /Folder/,
+    ]);
     await menu.getByRole('menuitem', { name: /Whiteboard/ }).click();
 
     // Opened, its title being typed in its row, the empty board's hint shown

@@ -187,6 +187,7 @@ fn arrow() -> impl Strategy<Value = ArrowFields> {
                 order: None,
                 hidden: false,
                 name: String::new(),
+                definition: String::new(),
             }
         },
     )

@@ -49,6 +49,20 @@ const type = (name: string, value: string): void => {
 };
 
 describe('PageSettingsSections', () => {
+  it('offers no Dark on a page always light, a database', () => {
+    const settings = {
+      settings: NO_SETTINGS,
+      set: vi.fn(),
+      agents: 'read' as const,
+      onAgents: vi.fn(),
+    };
+    const { rerender } = render(<PageSettingsSections {...settings} />);
+    expect(screen.getByRole('switch', { name: 'Dark' })).toBeTruthy();
+    rerender(<PageSettingsSections {...settings} light />);
+    expect(screen.queryByRole('switch', { name: 'Dark' })).toBeNull();
+    expect(screen.getByRole('region', { name: 'Background' })).toBeTruthy();
+  });
+
   it('reads a page without settings: the default background, dots of 20, no snap', () => {
     const { set } = shown();
     expect(

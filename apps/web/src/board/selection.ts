@@ -17,6 +17,7 @@
 import { firstLine } from './first-line.js';
 import { type LayoutParent, shownSizes } from './layouts.js';
 import {
+  isDatabaseBlock,
   SHAPE_ICON,
   SHAPE_IMAGE,
   SHAPE_STROKE,
@@ -302,6 +303,8 @@ export interface SelectionEditor {
   keyNow?: (key: string) => string;
   /** Whether a frame is a prefab's copy or original (docs/specs/variables-and-prefabs.md). */
   isPrefab?: (key: string) => boolean;
+  /** Whether a frame is a database page's group: a click on its ground selects it. */
+  isTableGroup?: (key: string) => boolean;
   /** A brick deleted made again under a reference: a brick of a prefab's copy stays one. */
   carryPart?: (from: string, to: string) => void;
   /** The arrows (docs/specs/arrows.md): one by key, the one whose line is within `reach` of a
@@ -388,7 +391,7 @@ type Gesture =
       to: Point;
       shift: boolean;
       /** The locked object pressed (docs/specs/lock.md): selected alone by a click. */
-      locked?: string[];
+      locked?: string[] | undefined;
     }
   | {
       // An end of the arrow selected alone dragged (anchored where it is dropped, or free)
@@ -647,8 +650,8 @@ export class Selection {
     const single = alone === undefined ? undefined : this.editor.fieldsOf(alone);
 
     if (single) {
-      // A frame has none
-      if (single.shape === SHAPE_FRAME) {
+      // A frame has none, nor a table, an enum or a named type
+      if (single.shape === SHAPE_FRAME || isDatabaseBlock(single.shape)) {
         return undefined;
       }
 
@@ -670,7 +673,9 @@ export class Selection {
       const fields = this.editor.fieldsOf(key);
       return fields !== undefined && fields.shape !== SHAPE_FRAME;
     });
-    const box = keys.length > 0 ? this.boxOf([...this.selected]) : undefined;
+    // Nor several with one of these among them: it would have to turn too
+    const tables = keys.some((key) => isDatabaseBlock(this.editor.fieldsOf(key)?.shape ?? 0));
+    const box = keys.length > 0 && !tables ? this.boxOf([...this.selected]) : undefined;
 
     if (!box) {
       return undefined;
@@ -942,6 +947,7 @@ export class Selection {
         from: input.board,
         to: input.board,
         shift: input.shift,
+        ...(input.shift ? {} : { locked: this.groupAt(input) }),
       };
       this.setHovered(undefined);
       return;
@@ -978,6 +984,13 @@ export class Selection {
     }
 
     this.startMove(input, click);
+  }
+
+  // The group of tables whose ground is under a pointer (docs/specs/database-diagram.md, item 10): a click
+  // there selects it, for its panel and to move it from anywhere, and a drag still draws a marquee
+  private groupAt({ board }: PointerInput): string[] | undefined {
+    const key = this.editor.isTableGroup ? frameInsideAt(this.source, board.x, board.y) : undefined;
+    return key !== undefined && this.editor.isTableGroup?.(key) === true ? [key] : undefined;
   }
 
   // The object under a pointer, as a press takes it: an arrow's line first, else the brick seen
@@ -1700,7 +1713,7 @@ export class Selection {
     }
 
     // A stroke and a picture have no text (docs/specs/pencil.md, images.md), an icon's is its name
-    // (docs/specs/icon-library.md); a locked object's is not edited (docs/specs/lock.md)
+    // (docs/specs/icon-library.md), a table's are its definition's; a locked object's is not edited (docs/specs/lock.md)
     const fields = isArrowKey(key) ? undefined : this.editor.fieldsOf(key);
     const shape = fields?.shape;
 
@@ -1708,6 +1721,7 @@ export class Selection {
       shape === SHAPE_STROKE ||
       shape === SHAPE_IMAGE ||
       shape === SHAPE_ICON ||
+      (shape !== undefined && isDatabaseBlock(shape)) ||
       this.isLocked(key)
     ) {
       return false;
@@ -2172,6 +2186,8 @@ export class Selection {
       key === undefined ||
       !fields ||
       fields.locked ||
+      // A table's size follows its content (docs/specs/database-diagram.md, item 4)
+      isDatabaseBlock(fields.shape) ||
       this.isHidden(key) ||
       input.scale < SQUARES_MIN_SCALE ||
       this.editing !== undefined

@@ -63,15 +63,18 @@
 // The same list holds the bricks hidden and those given a name (docs/specs/layers-and-modes.md): bit 3
 // a hidden one, bit 4 one with a name, which follows its settings (or stands in their place) written
 // as they are. A chunk with neither is byte for byte what it was. So does bit 5, one whose look says
-// more than its columns (docs/specs/inspector-looks.md), its text (style_more.rs) after its name.
+// more than its columns (docs/specs/inspector-looks.md), its text (style_more.rs) after its name; and
+// bit 6, a table, an enum or a group of a database page (docs/specs/database-diagram.md), its
+// definition last, after its length on four bytes. A table and an enum are drawn apart and free at
+// once in the lettering, a pair of bits no other brick has.
 
 use crate::brick::{
     BORDER_WIDTHS, Bricks, DASH_DOTTED, FIRST_BOARD_COLOR, MAX_ALIGN, MAX_BRICK_SIDE, MAX_FONT,
     MAX_IMAGE_FIT, MAX_INSIDE_ID, MAX_INSIDE_SCALE, MAX_ORDER, MAX_PAINT, MAX_SHAPE,
     MAX_TEXT_LENGTH, MAX_USUAL_SIDE, MIN_INSIDE_SCALE, MIN_STROKE_SIDE, ORDER_STEP, SHAPE_CARD,
-    SHAPE_FRAME, SHAPE_IMAGE, SHAPE_STROKE, SHAPE_TEXT, TEXT_SIZES, group_rule, has_image_fill,
-    has_stroke_color, is_border_width, is_image_hash, is_line_height, is_shadow, is_sizing,
-    is_text_px,
+    SHAPE_ENUM, SHAPE_FRAME, SHAPE_IMAGE, SHAPE_STROKE, SHAPE_TABLE, SHAPE_TEXT, TEXT_SIZES,
+    group_rule, has_image_fill, has_stroke_color, is_border_width, is_image_hash, is_line_height,
+    is_shadow, is_sizing, is_text_px,
 };
 use crate::layout::{NO_LAYOUT, is_layout};
 use crate::look::{NO_LOOK, is_look, look_rule};
@@ -108,6 +111,9 @@ const PLACING_MORE: u8 = 4;
 const PLACING_HIDDEN: u8 = 8;
 const PLACING_NAMED: u8 = 16;
 const PLACING_STYLED: u8 = 32;
+// A table, an enum or a group with its definition, last of its brick's texts and the only one whose
+// length takes four bytes (docs/specs/database-diagram.md)
+const PLACING_DEFINED: u8 = 64;
 
 /// The version before the free sizes (docs/specs/free-values.md): no sizes after the paints.
 pub const CHUNK_VERSION_BEFORE_SIZES: u32 = 19;
@@ -494,6 +500,7 @@ pub fn encode_chunk(cx: i64, cy: i64, bricks: &Bricks, ids: &[u64]) -> Result<Ve
                 || bricks.hidden[i] != 0
                 || !bricks.name[i].is_empty()
                 || !bricks.style_more[i].is_empty()
+                || !bricks.definition(i).is_empty()
         })
         .collect();
 
@@ -522,6 +529,7 @@ pub fn encode_chunk(cx: i64, cy: i64, bricks: &Bricks, ids: &[u64]) -> Result<Ve
         })
         .filter(|&length| length > 0)
         .map(|length| 2 + length)
+        .chain(bricks.definitions.iter().map(|(_, text)| 4 + text.len()))
         .sum();
     let mut out = vec![0u8; (mores_at + mores).div_ceil(4) * 4];
     out[0..4].copy_from_slice(CHUNK_MAGIC);
@@ -615,10 +623,13 @@ pub fn encode_chunk(cx: i64, cy: i64, bricks: &Bricks, ids: &[u64]) -> Result<Ve
         };
         // A free text's or a frame's style holds a rectangle (the shape's two bits are full): its
         // lettering byte says what it is; a stroke's says it is drawn apart
-        let free = shape == SHAPE_TEXT;
+        let block = shape == SHAPE_TABLE || shape == SHAPE_ENUM;
+        let free = shape == SHAPE_TEXT || block;
         let frame = shape == SHAPE_FRAME;
         let apart = shape >= SHAPE_STROKE;
-        let styled = if free || frame {
+        let styled = if block {
+            (shape - SHAPE_TABLE) << 1
+        } else if free || frame {
             0
         } else if apart {
             shape - SHAPE_STROKE
@@ -794,13 +805,16 @@ pub fn encode_chunk(cx: i64, cy: i64, bricks: &Bricks, ids: &[u64]) -> Result<Ve
         let more = bricks.layout_more[i].as_bytes();
         let name = bricks.name[i].as_bytes();
         let style = bricks.style_more[i].as_bytes();
-        // Bit 3 a brick hidden, bit 4 one with a name, bit 5 one whose look says more
+        let definition = bricks.definition(i).as_bytes();
+        // Bit 3 a brick hidden, bit 4 one with a name, bit 5 one whose look says more, bit 6 one with
+        // a definition
         out[parents_at + 4 + held.len() * 8 + k] = absolute
             | (bricks.clip[i] << 1)
             | (u8::from(!more.is_empty()) * PLACING_MORE)
             | (bricks.hidden[i] * PLACING_HIDDEN)
             | (u8::from(!name.is_empty()) * PLACING_NAMED)
-            | (u8::from(!style.is_empty()) * PLACING_STYLED);
+            | (u8::from(!style.is_empty()) * PLACING_STYLED)
+            | (u8::from(!definition.is_empty()) * PLACING_DEFINED);
 
         for text in [more, name, style]
             .into_iter()
@@ -809,6 +823,12 @@ pub fn encode_chunk(cx: i64, cy: i64, bricks: &Bricks, ids: &[u64]) -> Result<Ve
             out[more_at..more_at + 2].copy_from_slice(&(text.len() as u16).to_le_bytes());
             out[more_at + 2..more_at + 2 + text.len()].copy_from_slice(text);
             more_at += 2 + text.len();
+        }
+
+        if !definition.is_empty() {
+            put_u32(&mut out, more_at, definition.len() as u32);
+            out[more_at + 4..more_at + 4 + definition.len()].copy_from_slice(definition);
+            more_at += 4 + definition.len();
         }
     }
 
@@ -1073,20 +1093,16 @@ pub fn decode_chunk(bytes: &[u8]) -> Result<DecodedChunk, ChunkError> {
         for k in 0..parents {
             let placing = bytes[parents_at + 4 + parents * 8 + k];
 
-            for bit in [PLACING_MORE, PLACING_NAMED, PLACING_STYLED] {
+            for bit in [PLACING_MORE, PLACING_NAMED, PLACING_STYLED, PLACING_DEFINED] {
                 if placing & bit == 0 {
                     continue;
                 }
 
-                let text = bytes
-                    .get(length..length + 2)
-                    .map(|size| usize::from(u16::from_le_bytes([size[0], size[1]])))
-                    .and_then(|size| bytes.get(length + 2..length + 2 + size))
-                    .ok_or_else(|| {
-                        ChunkError("A chunk without its layouts' settings or its names.".into())
-                    })?;
+                let text = sized_text(bytes, length, bit == PLACING_DEFINED).ok_or_else(|| {
+                    ChunkError("A chunk without its layouts' settings or its names.".into())
+                })?;
                 mores.push((k, bit, text));
-                length += 2 + text.len();
+                length += if bit == PLACING_DEFINED { 4 } else { 2 } + text.len();
             }
         }
 
@@ -1369,6 +1385,7 @@ pub fn decode_chunk(bytes: &[u8]) -> Result<DecodedChunk, ChunkError> {
         match bit {
             PLACING_NAMED => bricks.name[i] = text,
             PLACING_STYLED => bricks.style_more[i] = text,
+            PLACING_DEFINED => bricks.definitions.push((i as u32, text)),
             _ => bricks.layout_more[i] = text,
         }
     }
@@ -1501,14 +1518,13 @@ pub fn chunk_paints(bytes: &[u8]) -> Result<ChunkPaints, ChunkError> {
             .get(parents_at + 4 + parents * 8 + k)
             .ok_or_else(short)?;
 
-        for bit in [PLACING_MORE, PLACING_NAMED, PLACING_STYLED] {
+        for bit in [PLACING_MORE, PLACING_NAMED, PLACING_STYLED, PLACING_DEFINED] {
             if placing & bit == 0 {
                 continue;
             }
 
-            let size = usize::from(get_u16(bytes.get(at..at + 2).ok_or_else(short)?, 0));
-            let text = bytes.get(at + 2..at + 2 + size).ok_or_else(short)?;
-            at += 2 + size;
+            let text = sized_text(bytes, at, bit == PLACING_DEFINED).ok_or_else(short)?;
+            at += if bit == PLACING_DEFINED { 4 } else { 2 } + text.len();
 
             if bit == PLACING_STYLED {
                 let text = String::from_utf8(text.to_vec())
@@ -1521,9 +1537,25 @@ pub fn chunk_paints(bytes: &[u8]) -> Result<ChunkPaints, ChunkError> {
     Ok(found)
 }
 
+// A text kept after its length, on two bytes or four (a definition's), none past the end
+fn sized_text(bytes: &[u8], at: usize, wide: bool) -> Option<&[u8]> {
+    let from = at + if wide { 4 } else { 2 };
+    let size = bytes.get(at..from)?;
+    let length = if wide {
+        get_u32(size, 0) as usize
+    } else {
+        usize::from(get_u16(size, 0))
+    };
+
+    bytes.get(from..from.checked_add(length)?)
+}
+
 // A brick's shape, from its style and lettering bytes (version 7 on)
 fn shape_of(style: u8, lettering: u8) -> u8 {
-    if lettering & 0b1000_0000 != 0 {
+    if lettering & 0b1010_0000 == 0b1010_0000 {
+        // Drawn apart and free at once: a table (bits 0) or an enum (bits 2)
+        SHAPE_TABLE + ((style >> 6) & 1)
+    } else if lettering & 0b1000_0000 != 0 {
         SHAPE_STROKE + ((style >> 5) & 0b11)
     } else if lettering & 0b10_0000 != 0 {
         SHAPE_TEXT
@@ -1663,6 +1695,7 @@ mod tests {
             clip: 0,
             layout_more: String::new(),
             style_more: String::new(),
+            definition: String::new(),
             hidden: 0,
             name: String::new(),
         });
@@ -1705,6 +1738,7 @@ mod tests {
             clip: 0,
             layout_more: String::new(),
             style_more: String::new(),
+            definition: String::new(),
             hidden: 0,
             name: String::new(),
         });

@@ -2767,6 +2767,7 @@ mod tests {
             order: None,
             hidden: false,
             name: String::new(),
+            definition: String::new(),
         };
         change(&mut arrow);
 

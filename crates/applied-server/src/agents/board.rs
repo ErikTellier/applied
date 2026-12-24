@@ -676,7 +676,14 @@ pub fn brick_view(
     value.insert("id".into(), json!(id));
     value.insert("kind".into(), json!(kind));
 
-    if kind == "box" {
+    if let Some((kind, name)) = super::database::database_block(brick) {
+        value.insert("kind".into(), json!(kind));
+        value.insert("name".into(), json!(name));
+        value.insert(
+            "note".into(),
+            json!("Of the page's database: read_database, edit_database."),
+        );
+    } else if kind == "box" {
         value.insert(
             "shape".into(),
             json!(shape_name(brick.shape, brick.look.unwrap_or(NO_LOOK))),
@@ -1462,6 +1469,7 @@ pub fn new_brick(
         clip: flag_arg(args, "clip")?.unwrap_or(false),
         layout_more,
         style_more: String::new(),
+        definition: String::new(),
         hidden: flag_arg(args, "hidden")?.unwrap_or(false),
         name: match name_arg(args)? {
             Some(name) if !frame => name,
@@ -2693,6 +2701,7 @@ impl DefaultBrick for Option<BrickFields> {
             clip: false,
             layout_more: String::new(),
             style_more: String::new(),
+            definition: String::new(),
             hidden: false,
             name: String::new(),
         })
@@ -2821,6 +2830,7 @@ pub fn place_page_card(connection: &Connection, args: &Value) -> ToolResult {
         clip: false,
         layout_more: String::new(),
         style_more: String::new(),
+        definition: String::new(),
         hidden: false,
         name: String::new(),
     };

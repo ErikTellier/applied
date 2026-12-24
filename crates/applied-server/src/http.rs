@@ -356,6 +356,8 @@ fn api_routes() -> Router<Arc<App>> {
         .route("/v1/pages/{id}", patch(page_update).delete(page_delete))
         .route("/v1/pages/{id}/layers", get(layer_rows))
         .route("/v1/pages/{id}/layers/{what}", get(layer_facts))
+        .route("/v1/pages/{id}/database", get(database_get))
+        .route("/v1/pages/{id}/arrangement", get(arrangement_get))
         .route("/v1/notebook/order", put(order))
         .route("/v1/project", get(project))
         .route("/v1/project/{action}", post(project_action))
@@ -446,6 +448,7 @@ pub fn version_router(app: Arc<App>) -> Router {
         .route("/v1/board", get(describe))
         .route("/v1/pages/{id}/layers", get(layer_rows))
         .route("/v1/pages/{id}/layers/{what}", get(layer_facts))
+        .route("/v1/pages/{id}/database", get(database_get))
         .route("/v1/project", get(project))
         .route("/v1/search", get(find))
         .route("/v1/board/{version}/chunks/{cx}/{cy}/{rev}", get(chunk))
@@ -993,6 +996,41 @@ async fn layer_facts(
         })
     })
     .await
+}
+
+// What a page holds of a database, with its marks (docs/specs/database-diagram.md)
+async fn database_get(State(app): State<Arc<App>>, UrlPath(page): UrlPath<String>) -> Answer {
+    let page = integer(&page)?;
+    let found = blocking(move || {
+        let mut connection = reading(&app.reader)?;
+        let snapshot = connection.transaction()?;
+        crate::database::database_json(&snapshot, page)
+    })
+    .await?
+    .ok_or_else(|| HttpError::new(404, "No such page."))?;
+
+    Ok(json_response(
+        StatusCode::OK,
+        serde_json::to_vec(&found).unwrap_or_default(),
+    ))
+}
+
+// Where Arrange would put a database page's blocks (docs/specs/database-diagram.md, item 15): the window
+// moves them itself, as one step of its history
+async fn arrangement_get(State(app): State<Arc<App>>, UrlPath(page): UrlPath<String>) -> Answer {
+    let page = integer(&page)?;
+    let found = blocking(move || {
+        let mut connection = reading(&app.reader)?;
+        let snapshot = connection.transaction()?;
+        crate::agents::database::arranged_json(&snapshot, page).map_err(|error| error.0.into())
+    })
+    .await?
+    .ok_or_else(|| HttpError::new(404, "No such database page."))?;
+
+    Ok(json_response(
+        StatusCode::OK,
+        serde_json::to_vec(&found).unwrap_or_default(),
+    ))
 }
 
 async fn title(State(app): State<Arc<App>>, body: Bytes) -> Answer {

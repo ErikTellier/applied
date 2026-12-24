@@ -9,7 +9,7 @@ import type { ReactElement } from 'react';
 import { foldText } from '@applied/contracts/fold';
 import type { Notebook } from '../../api/notebook.js';
 import type { Found } from '../../api/project.js';
-import { lineWith, type Pick } from '../found-text.js';
+import { besideText, lineWith, type Pick } from '../found-text.js';
 
 /**
  * PaletteCommand
@@ -164,14 +164,15 @@ export function paletteTexts(
 ): { here: PaletteText[]; elsewhere: PaletteText[] } {
   const texts: (PaletteText & { page: number })[] = [
     ...found.bricks.map((brick) => ({
-      key: `b${String(brick.id)}`,
+      key: `b${String(brick.id)}${brick.of === undefined ? '' : `-${String(brick.column ?? '')}-${brick.of}-${brick.text}`}`,
       label: lineWith(brick.text, words),
-      detail: brick.page === page ? '' : pageTitle(brick.page),
+      detail: besideText(brick.of, brick.page === page ? '' : pageTitle(brick.page)),
       page: brick.page,
       pick: {
         page: brick.page,
         object: `#${String(brick.id)}`,
         box: { x: brick.x, y: brick.y, width: brick.width, height: brick.height },
+        ...(brick.column === undefined ? {} : { column: brick.column }),
       },
     })),
   ];

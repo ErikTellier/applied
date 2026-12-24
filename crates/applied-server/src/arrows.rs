@@ -23,20 +23,21 @@ use crate::db::{DbError, next_value};
 /// The columns of an arrow, in the order they are written and read.
 pub const ARROW_COLUMNS: &str = "start_brick, start_side, start_at, start_x, start_y, end_brick, end_side, end_at, \
      end_x, end_y, width, dashed, start_head, end_head, route, bends, text, text_size, label_at, color, groups, locked, \
-     start_arrow, end_arrow, start_carried, end_carried, line_width, text_px, line_height, ord, hidden, name";
+     start_arrow, end_arrow, start_carried, end_carried, line_width, text_px, line_height, ord, hidden, name, definition";
 
 // The number of ARROW_COLUMNS
-const ARROW_COLUMN_COUNT: usize = 32;
+const ARROW_COLUMN_COUNT: usize = 33;
 
 // The last ARROW_COLUMNS but `ord`, the hosts and the carried flags (docs/specs/free-anchors.md),
 // then the POCs' values (docs/specs/figma-like-pocs.md), which arrow_change keeps NOT NULL: a
 // deletion's change writes them 0
 const ZERO_COLUMNS: std::ops::Range<usize> = 22..29;
 
-// `hidden` and `name` (docs/specs/layers-and-modes.md), NOT NULL as well: 0 and '' in a deletion's
-// change
+// `hidden` and `name` (docs/specs/layers-and-modes.md) and a relation's `definition`
+// (docs/specs/database-diagram.md), NOT NULL as well: 0 and '' in a deletion's change
 const HIDDEN_COLUMN: usize = 30;
 const NAME_COLUMN: usize = 31;
+const DEFINITION_COLUMN: usize = 32;
 
 /// The most arrows a chain of hosts holds, the arrow and those it sits on, through others
 /// (docs/specs/free-anchors.md: a note on a message on a lifeline on a frame's line).
@@ -106,6 +107,7 @@ pub fn save_arrow_create(
         order: arrow.order,
         hidden: arrow.hidden,
         name: arrow.name.clone(),
+        definition: arrow.definition.clone(),
     };
     let id: i64 = connection.query_row(
         &format!(
@@ -227,6 +229,10 @@ pub fn save_arrow_update(
 
     if let Some(name) = &fields.name {
         set("name", name.clone().into());
+    }
+
+    if let Some(definition) = &fields.definition {
+        set("definition", definition.clone().into());
     }
 
     let arrow = connection.query_row(
@@ -495,6 +501,9 @@ pub fn fields_of(row: &Row, first: usize) -> rusqlite::Result<ArrowFields> {
         name: row
             .get::<_, Option<String>>(first + NAME_COLUMN)?
             .unwrap_or_default(),
+        definition: row
+            .get::<_, Option<String>>(first + DEFINITION_COLUMN)?
+            .unwrap_or_default(),
     })
 }
 
@@ -528,7 +537,7 @@ fn log_arrow(
         None => values.extend((0..ARROW_COLUMN_COUNT).map(|k| {
             if ZERO_COLUMNS.contains(&k) || k == HIDDEN_COLUMN {
                 rusqlite::types::Value::Integer(0)
-            } else if k == NAME_COLUMN {
+            } else if k == NAME_COLUMN || k == DEFINITION_COLUMN {
                 rusqlite::types::Value::Text(String::new())
             } else {
                 rusqlite::types::Value::Null
@@ -825,6 +834,7 @@ fn values_of(arrow: &ArrowFields) -> Vec<rusqlite::types::Value> {
         arrow.order.map(i64::from).into(),
         i64::from(arrow.hidden).into(),
         arrow.name.clone().into(),
+        arrow.definition.clone().into(),
     ]
 }
 

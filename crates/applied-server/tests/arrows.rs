@@ -96,6 +96,7 @@ fn arrow_fields(from: Option<u64>, to: Option<u64>) -> ArrowFields {
         order: None,
         hidden: false,
         name: String::new(),
+        definition: String::new(),
     }
 }
 
