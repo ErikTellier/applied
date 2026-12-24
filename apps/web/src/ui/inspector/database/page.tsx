@@ -141,7 +141,7 @@ export function DatabasePageSections({
 }
 
 // The line of the panels a mark is about, when it has no place of its own on the board: a role or a function of
-// the page, a trigger or a rule of its table
+// the page, a trigger of its table or its view, a rule of its table
 function lineOf(mark: PageMark, model: DatabaseModel): OpenLine | undefined {
   const { name = '', brick } = mark;
   const { roles, functions } = model.page;
@@ -151,9 +151,10 @@ function lineOf(mark: PageMark, model: DatabaseModel): OpenLine | undefined {
   }
 
   if (brick !== undefined) {
-    const def = model.tables.get(keyOf(brick))?.def;
+    const table = model.tables.get(keyOf(brick))?.def;
+    const def = table ?? model.views.get(keyOf(brick))?.def;
     const trigger = def?.triggers.find((one) => sameName(one.name, name));
-    const policy = def?.policies.find((one) => sameName(one.name, name));
+    const policy = table?.policies.find((one) => sameName(one.name, name));
     return trigger
       ? { kind: 'trigger', id: trigger.id }
       : policy && { kind: 'policy', id: policy.id };

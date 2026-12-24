@@ -163,6 +163,26 @@ describe('the signs of a table', () => {
     expect(bare?.signs?.[0]?.text).toContain('nobody reads them');
   });
 
+  it('are those of a view too, for its triggers', () => {
+    const plain = newView('late', [], ['reviews']);
+    const view =
+      addTrigger(plain, { name: 'write', purpose: 'Reviews are written through it' })?.table ??
+      plain;
+    const at = typeLayout(view, 'all');
+    expect(typeLayout(plain, 'all').triggers).toBeNull();
+    expect(partOf(at, middle(at.triggers), 9)).toEqual({ part: 'triggers' });
+    expect(partOf(at, 40, 9)).toEqual({ part: 'title' });
+    const said = (part: BlockPart) =>
+      cardOf({ kind: 'block', key: '#8', part, x: 0, y: 0 }, modelOf({}, view), true);
+    expect(said({ part: 'triggers' })).toMatchObject({
+      title: 'Triggers',
+      signs: [{ icon: 'bolt', text: 'write: Reviews are written through it' }],
+    });
+    expect(said({ part: 'title' })?.signs).toEqual([
+      { icon: 'bolt', text: 'Reviews are written through it' },
+    ]);
+  });
+
   it('give their place to what a role may do, said with the table', () => {
     const may = [
       { does: 'read', partly: false },
@@ -218,6 +238,10 @@ describe('mayOf', () => {
       { does: 'change', partly: true },
       { does: 'delete', partly: false },
     ]);
+    expect(mayOf({ given: ['references', 'trigger'], partly: [] })).toEqual([
+      { does: 'reference', partly: false },
+      { does: 'add triggers', partly: false },
+    ]);
   });
 });
 
@@ -262,11 +286,14 @@ describe('the painting', () => {
       ...addViewColumn(newView('by_park', [], ['faults', 'parks']), {
         name: 'longest',
         type: 'metres',
+        empty: true,
       }),
       condition: 'open',
     };
     const all = painted(view).join(' ');
-    expect(all).toMatch(/^<\w+> by_park <table> faults, parks <\w+> open <\w+> longest metres$/u);
+    expect(all).toMatch(
+      /^<\w+> by_park <table> faults, parks <\w+> open <\w+> longest \? metres$/u,
+    );
     // Its name alone, from afar, after the eye; and what goes there, on one just made
     expect(painted(view, { scale: 0.3 })).toHaveLength(2);
     expect(painted(view, { scale: 0.1 })).toHaveLength(1);
@@ -279,6 +306,16 @@ describe('the painting', () => {
     const may: May[] = [{ does: 'change', partly: true }];
     const lit = painted(flights(), { may }).filter((one) => /bolt|shield|pen/u.test(one));
     expect(lit).toEqual(['<pen>']);
+    // The two seldom said are drawn for a role that has nothing else, the card saying them otherwise
+    const two: May[] = [
+      { does: 'reference', partly: false },
+      { does: 'add triggers', partly: false },
+    ];
+    const seldom = (all: May[]) =>
+      painted(flights(), { may: all }).filter((one) => /bolt|link|pen/u.test(one));
+    expect(seldom(two)).toEqual(['<link>', '<bolt>']);
+    expect(seldom([...may, ...two])).toEqual(['<pen>']);
+    expect(painted(addTrigger(newView('late'))?.table ?? newView('late'))).toContain('<bolt>');
     expect(painted(newTable('parks')).some((one) => /bolt|shield/u.test(one))).toBe(false);
   });
 

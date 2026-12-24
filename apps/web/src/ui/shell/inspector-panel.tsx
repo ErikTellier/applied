@@ -15,7 +15,7 @@ import { PagePanel, type PanelFrame } from '../inspector/page.js';
 import { PrefabSection, type PrefabSectionProps } from '../inspector/prefab-section.js';
 import { loadedOnce } from '../loaded.js';
 import { InsertPanel, type InsertPanelProps } from './insert-panel.js';
-import type { PageFacts } from './page-info.js';
+import { holdsOf, type PageFacts } from './page-info.js';
 import './inspector-panel.css';
 
 // A database page's panels, fetched with the first of them
@@ -72,13 +72,6 @@ export interface InspectorPanelProps extends InspectorActions {
   desk?: DatabaseDesk | undefined;
 }
 
-// "40 tables, 6 types", the types left out when there are none
-const holdsOf = (tables: number, types: number): string => {
-  const said = (count: number, one: string): string =>
-    `${String(count)} ${one}${count === 1 ? '' : 's'}`;
-  return types === 0 ? said(tables, 'table') : `${said(tables, 'table')}, ${said(types, 'type')}`;
-};
-
 /**
  * InspectorPanel
  *
@@ -126,7 +119,7 @@ export function InspectorPanel({
     );
   }
 
-  const holds = database && holdsOf(database.model.tables.size, database.model.types.size);
+  const holds = database && holdsOf(database.model);
 
   return (
     <aside aria-label="Inspector" className="shell-inspector">

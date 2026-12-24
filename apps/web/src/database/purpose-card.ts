@@ -3,7 +3,13 @@
 // it, and a real comment has 170 letters or more. A plain element over the board, its texts set as texts:
 // they are what a person or an agent wrote. What it says is worked out apart from the page (cardOf), so that
 // it is unit tested.
-import { fullName, namedAt, type RelationDef, type TableDef } from '@applied/contracts/database';
+import {
+  fullName,
+  namedAt,
+  type RelationDef,
+  type TableDef,
+  type ViewDef,
+} from '@applied/contracts/database';
 import { STATE_WORDS, typeLabel, typeRows } from '@applied/contracts/database-layout';
 import type { May } from './focus.js';
 import type { Pointed, Sign } from './hover.js';
@@ -39,11 +45,16 @@ const DELETIONS = {
   setDefault: 'A deletion gives the columns that point at it their default',
 } as const;
 
-// What a table's triggers, or the rules on its rows, guarantee, a line each: in its own card, the sentence alone,
+// What a table's or a view's triggers, or the rules on its rows, guarantee, a line each: in its own card, the sentence alone,
 // or the name where none is written; asked for by the sign itself, the name first
-function signsOf(table: TableDef, sign: Sign, named: boolean): NonNullable<Card['signs']> {
+function signsOf(
+  table: TableDef | ViewDef,
+  sign: Sign,
+  named: boolean,
+): NonNullable<Card['signs']> {
   const icon: IconName = sign === 'triggers' ? 'bolt' : 'shield';
-  const list = sign === 'triggers' ? table.triggers : table.filtered ? table.policies : [];
+  const filtered = table.kind === 'table' && table.filtered;
+  const list = sign === 'triggers' ? table.triggers : filtered ? table.policies : [];
   const lines = list.slice(0, MOST_SIGNS).map(({ name, purpose }) => ({
     icon,
     text: purpose === '' ? name : named ? `${name}: ${purpose}` : purpose,
@@ -53,7 +64,7 @@ function signsOf(table: TableDef, sign: Sign, named: boolean): NonNullable<Card[
   return [
     ...lines,
     ...(more > 0 ? [{ icon, text: `and ${String(more)} more` }] : []),
-    ...(sign === 'filtered' && table.filtered && list.length === 0
+    ...(sign === 'filtered' && filtered && list.length === 0
       ? [{ icon, text: 'No rule on its rows: nobody reads them' }]
       : []),
   ];
@@ -135,10 +146,16 @@ export function cardOf(
         : { title: column.name, detail: typeLabel(column), text: column.purpose, facts: [] };
     }
 
+    const signs = signsOf(view, 'triggers', near && part.part === 'triggers');
+
+    if (near && !allowed && part.part === 'triggers') {
+      return { title: 'Triggers', detail: '', text: '', facts: [], signs };
+    }
+
     // Its first line alone is on the block, cut when it is long
     const cut = view.condition.length > LONG || view.condition.includes('\n');
 
-    return near && view.purpose === '' && !cut && !allowed
+    return near && view.purpose === '' && !cut && signs.length === 0 && !allowed
       ? undefined
       : {
           title: fullName(view),
@@ -149,6 +166,7 @@ export function cardOf(
             near && !cut ? '' : view.condition,
             mayFact(allowed),
           ]),
+          signs,
         };
   }
 

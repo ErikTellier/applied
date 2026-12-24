@@ -6,7 +6,7 @@
 use std::collections::{HashMap, HashSet};
 
 use applied_contracts::database::{
-    Column, EVERYONE, Right, State, Table, TypeDef, TypeWhat, full_name, function_at,
+    Column, EVERYONE, Right, State, Table, Trigger, TypeDef, TypeWhat, full_name, function_at,
     function_name, named_at, same_type, type_names,
 };
 
@@ -289,6 +289,22 @@ fn filter_marks(database: &Database, marks: &mut Vec<Mark>) {
     }
 }
 
+// Every trigger with the block it is on, the tables' then the views'
+fn triggers_of(database: &Database) -> impl Iterator<Item = (i64, String, &Trigger)> {
+    let tables = database.tables.iter().map(|one| {
+        let name = full_name(&one.def.schema, &one.def.name);
+        (one.id, name, &one.def.triggers)
+    });
+    let views = database.types.iter().filter_map(|one| {
+        let name = full_name(&one.def.schema, &one.def.name);
+        Some((one.id, name, &one.def.view()?.triggers))
+    });
+
+    tables
+        .chain(views)
+        .flat_map(|(id, name, triggers)| triggers.iter().map(move |one| (id, name.clone(), one)))
+}
+
 // The functions and the roles named by a trigger, a rule or a right and not on the page: once each, however
 // many name it, on the first that does
 fn missing_marks(database: &Database, marks: &mut Vec<Mark>) {
@@ -315,17 +331,17 @@ fn missing_marks(database: &Database, marks: &mut Vec<Mark>) {
             .collect()
     };
 
+    for (id, name, trigger) in triggers_of(database) {
+        if !trigger.function.is_empty()
+            && function_at(&trigger.function, &database.page.functions).is_none()
+        {
+            let by = format!("{name}.{}", trigger.name);
+            tell("function", &trigger.function, Some(id), by);
+        }
+    }
+
     for table in &database.tables {
         let name = full_name(&table.def.schema, &table.def.name);
-
-        for trigger in &table.def.triggers {
-            if !trigger.function.is_empty()
-                && function_at(&trigger.function, &database.page.functions).is_none()
-            {
-                let by = format!("{name}.{}", trigger.name);
-                tell("function", &trigger.function, Some(table.id), by);
-            }
-        }
 
         for policy in &table.def.policies {
             for role in policy.roles.iter().filter(|role| !role_there(role)) {
@@ -370,18 +386,18 @@ fn unsaid_marks(database: &Database, marks: &mut Vec<Mark>) {
         }
     }
 
-    for table in &database.tables {
+    let policies = database.tables.iter().flat_map(|table| {
         let of = full_name(&table.def.schema, &table.def.name);
-        let triggers = table.def.triggers.iter();
         let policies = table.def.policies.iter();
-        let said = triggers
-            .map(|one| ("trigger", &one.name, &one.purpose))
-            .chain(policies.map(|one| ("row rule", &one.name, &one.purpose)));
+        policies.map(move |one| (table.id, of.clone(), "row rule", &one.name, &one.purpose))
+    });
+    let said = triggers_of(database)
+        .map(|(id, of, one)| (id, of, "trigger", &one.name, &one.purpose))
+        .chain(policies);
 
-        for (kind, name, _) in said.filter(|(_, _, purpose)| purpose.is_empty()) {
-            let text = format!("Nothing says what the {kind} {name} of {of} guarantees");
-            marks.push(on(NO_PURPOSE, Some(table.id), name, text));
-        }
+    for (id, of, kind, name, _) in said.filter(|(.., purpose)| purpose.is_empty()) {
+        let text = format!("Nothing says what the {kind} {name} of {of} guarantees");
+        marks.push(on(NO_PURPOSE, Some(id), name, text));
     }
 
     for role in database

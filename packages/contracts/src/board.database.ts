@@ -77,9 +77,18 @@ export interface ColumnDef {
   state: State;
 }
 
-/** What a role may do to a table or a view, in the order they are always written; a trigger acts on the last
- * four, a row rule is over the first four. */
-export const TABLE_ACTIONS = ['select', 'insert', 'update', 'delete', 'truncate'] as const;
+/** What a role may do to a table or a view, in the order they are always written; a trigger acts on the four
+ * from "insert", a row rule is over the first four. "references" is to make a foreign key that points there,
+ * "trigger" to put triggers on it. */
+export const TABLE_ACTIONS = [
+  'select',
+  'insert',
+  'update',
+  'delete',
+  'truncate',
+  'references',
+  'trigger',
+] as const;
 export type TableAction = (typeof TABLE_ACTIONS)[number];
 export const TRIGGER_EVENTS = ['insert', 'update', 'delete', 'truncate'] as const;
 export type TriggerEvent = (typeof TRIGGER_EVENTS)[number];
@@ -93,17 +102,18 @@ export const FUNCTION_ACTIONS = ['execute'] as const;
 export type FunctionAction = (typeof FUNCTION_ACTIONS)[number];
 
 /** Those of a table a right may give on some of its columns only. */
-export const COLUMN_ACTIONS = ['select', 'insert', 'update'] as const;
+export const COLUMN_ACTIONS = ['select', 'insert', 'update', 'references'] as const;
 export type ColumnAction = (typeof COLUMN_ACTIONS)[number];
 
-/** A trigger of a table: its number, never given again; whether it acts after the change rather than before;
- * the changes that set it off, one at least; whether it acts once for the whole statement rather than for each
+/** A trigger of a table or a view: its number, never given again; whether it acts after the change rather than
+ * before, or `instead` of it, which is neither; the changes that set it off, one at least; whether it acts once for the whole statement rather than for each
  * row; the columns whose change alone sets it off, none for any; its condition as written; the function it
  * calls, by its name; what it guarantees. */
 export interface TriggerDef {
   id: number;
   name: string;
   after: boolean;
+  instead: boolean;
   events: TriggerEvent[];
   statement: boolean;
   columns: number[];
@@ -129,8 +139,9 @@ export interface PolicyDef {
 }
 
 /** What one role may do, by its name: what it is given; what it is given on some columns only; what was taken
- * from it on purpose, which is more than not being given. An action is in one of the three at most, and
- * one of them holds one at least. */
+ * from it on purpose, which is more than not being given. An action given is in neither of the others; one may
+ * be taken back on the whole and given on some columns, as a database holds the two apart. One of the three
+ * holds one at least. */
 export interface RightDef<A extends string = TableAction> {
   id: number;
   role: string;
@@ -192,7 +203,8 @@ export interface TableDef extends Named {
 
 /** A view: the tables and the views it reads, by their names; its condition as written; whether it reads with
  * the rights of who asks rather than its owner's; its columns, only when they are not simply those of its table (their
- * name, type, purpose and state alone are kept); its rights. `next` is its next column's or right's number. */
+ * name, type, purpose and state alone are kept, and `empty`, that one may be empty, which nothing says by
+ * default); its triggers; its rights. `next` is the number of its next column, trigger or right. */
 export interface ViewDef extends Named {
   kind: 'view';
   purpose: string;
@@ -202,6 +214,7 @@ export interface ViewDef extends Named {
   condition: string;
   caller: boolean;
   columns: ColumnDef[];
+  triggers: TriggerDef[];
   rights: RightDef[];
 }
 
@@ -486,27 +499,7 @@ function tableOf(value: Received, state: State): TableDef {
   const keyOrder = idsOf(value, 'keyOrder', keys);
   // The numbers given so far: one of a trigger, of a row rule or of a right is of nothing else
   const given = new Set(seen);
-  const triggers = listOf(value, 'triggers', MAX_TRIGGERS).map((one): TriggerDef => {
-    const trigger = recordOf(one);
-    const id = freshOf(trigger, next, given);
-    const events = someOf(trigger, 'events', TRIGGER_EVENTS);
-    const held = idsOf(trigger, 'columns', seen);
-
-    return events.length === 0 || (held.length > 0 && !events.includes('update'))
-      ? refuse()
-      : {
-          id,
-          name: nameOf(trigger),
-          after: flagOf(trigger, 'after'),
-          events,
-          statement: flagOf(trigger, 'statement'),
-          columns: held,
-          condition: textOf(trigger, 'condition', MAX_EXPRESSION, true),
-          function: textOf(trigger, 'function', MAX_EXPRESSION, false),
-          purpose: textOf(trigger, 'purpose', MAX_PURPOSE, true),
-          state: stateOf(trigger),
-        };
-  });
+  const triggers = triggersOf(value, next, given, seen);
   const filtered = flagOf(value, 'filtered');
   const forced = flagOf(value, 'forced');
   const policies = listOf(value, 'policies', MAX_POLICIES).map((one): PolicyDef => {
@@ -573,10 +566,12 @@ function viewOf(value: Received, state: State): ViewDef {
       id: freshOf(column, next, given),
       type: textOf(column, 'type', MAX_LINE, false),
       size: textOf(column, 'size', MAX_LINE, false),
+      empty: flagOf(column, 'empty'),
       purpose: textOf(column, 'purpose', MAX_PURPOSE, true),
       state: stateOf(column),
     };
   });
+  const own = new Set(given);
 
   return {
     kind: 'view',
@@ -588,8 +583,44 @@ function viewOf(value: Received, state: State): ViewDef {
     condition: textOf(value, 'condition', MAX_EXPRESSION, true),
     caller: flagOf(value, 'caller'),
     columns,
-    rights: rightsOf(value, TABLE_ACTIONS, next, given, new Set(given)),
+    triggers: triggersOf(value, next, given, own),
+    rights: rightsOf(value, TABLE_ACTIONS, next, given, own),
   };
+}
+
+// The triggers of a table or a view, `columns` being its own
+function triggersOf(
+  value: Received,
+  next: number,
+  given: Set<number>,
+  columns: ReadonlySet<number>,
+): TriggerDef[] {
+  return listOf(value, 'triggers', MAX_TRIGGERS).map((one) => {
+    const trigger = recordOf(one);
+    const id = freshOf(trigger, next, given);
+    const events = someOf(trigger, 'events', TRIGGER_EVENTS);
+    const held = idsOf(trigger, 'columns', columns);
+    const after = flagOf(trigger, 'after');
+    const instead = flagOf(trigger, 'instead');
+
+    return events.length === 0 ||
+      (held.length > 0 && !events.includes('update')) ||
+      (after && instead)
+      ? refuse()
+      : {
+          id,
+          name: nameOf(trigger),
+          after,
+          instead,
+          events,
+          statement: flagOf(trigger, 'statement'),
+          columns: held,
+          condition: textOf(trigger, 'condition', MAX_EXPRESSION, true),
+          function: textOf(trigger, 'function', MAX_EXPRESSION, false),
+          purpose: textOf(trigger, 'purpose', MAX_PURPOSE, true),
+          state: stateOf(trigger),
+        };
+  });
 }
 
 // The rights on something, one a role, each action said once; those on some columns only for a table or a view,
@@ -616,13 +647,14 @@ function rightsOf<A extends string>(
 
       return action === undefined || held.length === 0 ? refuse() : { action, columns: held };
     });
-    const said: string[] = [...whole, ...taken, ...partly.map(({ action }) => action)];
+    const others: string[] = [...taken, ...partly.map(({ action }) => action)];
 
     if (
       role === '' ||
       roles.has(role) ||
-      said.length === 0 ||
-      new Set(said).size !== said.length ||
+      whole.length + others.length === 0 ||
+      // Taken back on the whole and given on some columns is no contradiction: the two are held apart
+      whole.some((action) => others.includes(action)) ||
       !inOrder(
         partly.map(({ action }) => action),
         COLUMN_ACTIONS,
@@ -881,20 +913,7 @@ export function writeDefinition(definition: Definition): string {
                 purpose: told(rule.purpose),
               })),
         keyOrder: some(definition.keyOrder),
-        triggers: some(
-          definition.triggers.map((trigger) => ({
-            id: trigger.id,
-            name: trigger.name,
-            after: flag(trigger.after),
-            events: trigger.events,
-            statement: flag(trigger.statement),
-            columns: some(trigger.columns),
-            condition: told(trigger.condition),
-            function: told(trigger.function),
-            purpose: told(trigger.purpose),
-            state: stood(trigger.state),
-          })),
-        ),
+        triggers: some(definition.triggers.map(triggerJson)),
         filtered: flag(definition.filtered),
         forced: flag(definition.forced),
         policies: some(
@@ -929,10 +948,12 @@ export function writeDefinition(definition: Definition): string {
             name: column.name,
             type: told(column.type),
             size: told(column.size),
+            empty: flag(column.empty),
             purpose: told(column.purpose),
             state: stood(column.state),
           })),
         ),
+        triggers: some(definition.triggers.map(triggerJson)),
         rights: some(definition.rights.map(rightJson)),
       });
     case 'enum':
@@ -1014,6 +1035,20 @@ export function writePageDef(page: PageDef): string {
         extensions: some(extensions),
       });
 }
+
+const triggerJson = (trigger: TriggerDef) => ({
+  id: trigger.id,
+  name: trigger.name,
+  after: flag(trigger.after),
+  instead: flag(trigger.instead),
+  events: trigger.events,
+  statement: flag(trigger.statement),
+  columns: some(trigger.columns),
+  condition: told(trigger.condition),
+  function: told(trigger.function),
+  purpose: told(trigger.purpose),
+  state: stood(trigger.state),
+});
 
 const rightJson = (right: RightDef<string>) => ({
   id: right.id,

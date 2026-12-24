@@ -220,7 +220,8 @@
   color: #c2570c;
 }
 
-.db-insp-switches .taken::after {
+.db-insp-switches .taken::after,
+.db-insp-switches .taken-too::before {
   position: absolute;
   width: 18px;
   height: 1.5px;

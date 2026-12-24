@@ -2,7 +2,7 @@
 // kind, Folder, Created, then Edited, Objects and Links to only when known; the times said as the
 // design says them, the counts with their thousands apart.
 import type { Notebook, NotebookPage } from '../../src/api/notebook.js';
-import { countText, pageInfo, whenText } from '../../src/ui/shell/page-info.js';
+import { countText, holdsOf, pageInfo, whenText } from '../../src/ui/shell/page-info.js';
 
 // The local time as the API would give it, in UTC
 const iso = (...parts: [number, number, number, number, number]): string =>
@@ -84,5 +84,15 @@ describe('pageInfo', () => {
         ],
       },
     ]);
+  });
+});
+
+describe('holdsOf', () => {
+  it('counts the tables, the views and the types, what there is none of left out', () => {
+    const held = (tables: number, views: number, types: number): string =>
+      holdsOf({ tables: { size: tables }, views: { size: views }, types: { size: types } });
+    expect(held(6, 3, 2)).toBe('6 tables, 3 views, 2 types');
+    expect(held(1, 1, 0)).toBe('1 table, 1 view');
+    expect(held(0, 0, 0)).toBe('0 tables');
   });
 });

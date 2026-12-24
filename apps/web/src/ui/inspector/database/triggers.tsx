@@ -1,5 +1,5 @@
-// A table's triggers (docs/specs/database-behaviour.md, item 5): a line each, its name and the changes that set
-// it off, by icons; open, what it guarantees, whether it acts before or after, the columns that set it off, its
+// The triggers of a table or a view (docs/specs/database-behaviour.md, item 5): a line each, its name and the changes
+// that set it off, by icons; open, what it guarantees, whether it acts before, after or instead, the columns that set it off, its
 // condition, its function, which its button goes to. A trigger is above all a sentence about its table: its
 // function's code is nowhere.
 import { useState, type ReactElement } from 'react';
@@ -7,7 +7,6 @@ import {
   fullName,
   functionName,
   type FunctionDef,
-  type TableDef,
   type TriggerDef,
   type TriggerEvent,
 } from '@applied/contracts/database';
@@ -19,7 +18,9 @@ import {
   deleteTrigger,
   toggled,
   wordFor,
+  type Triggered,
 } from '../../../database/behaviour-edits.js';
+import type { DatabaseDraft } from '../../../database/draft.js';
 import type { DatabaseDesk } from '../../../database/editing/desk.js';
 import type { DatabaseModel } from '../../../database/model.js';
 import {
@@ -45,10 +46,45 @@ import {
   TextRow,
 } from './parts.js';
 
-const TIMES: readonly IconChoice<boolean>[] = [
-  { label: 'Before the change', value: false, icon: <Glyph name="before" /> },
-  { label: 'After the change', value: true, icon: <Glyph name="after" /> },
+type Time = 'before' | 'after' | 'instead';
+
+const TIMES: readonly IconChoice<Time>[] = [
+  { label: 'Before the change', value: 'before', icon: <Glyph name="before" /> },
+  { label: 'After the change', value: 'after', icon: <Glyph name="after" /> },
+  { label: 'Instead of the change', value: 'instead', icon: <Glyph name="instead" /> },
 ];
+const timeOf = ({ after, instead }: TriggerDef): Time =>
+  instead ? 'instead' : after ? 'after' : 'before';
+
+// The triggers of a table or of a view changed in a draft; whether there was something to change
+function changed(
+  draft: DatabaseDraft,
+  key: string,
+  edit: <D extends Triggered>(on: D) => D | undefined,
+): boolean {
+  const table = draft.table(key);
+  const view = draft.viewOf(key);
+
+  if (table) {
+    const now = edit(table);
+
+    if (!now || now === table) {
+      return false;
+    }
+
+    draft.setTable(key, now);
+    return true;
+  }
+
+  const now = view && edit(view);
+
+  if (!now || now === view) {
+    return false;
+  }
+
+  draft.setView(key, now);
+  return true;
+}
 
 const CHANGES: readonly { event: TriggerEvent; label: string; icon: ReactElement }[] = [
   { event: 'insert', label: 'Added', icon: <Glyph name="plus" size={14} /> },
@@ -78,7 +114,7 @@ const Events = ({ events }: { events: readonly TriggerEvent[] }): ReactElement =
   </span>
 );
 
-/** The section Triggers of a table's panel; open, toggle: the line open, among all the panel's. */
+/** The section Triggers of the panel of a table or a view; open, toggle: the line open, among all the panel's. */
 export function Triggers({
   desk,
   table,
@@ -89,7 +125,7 @@ export function Triggers({
 }: {
   desk: DatabaseDesk;
   table: string;
-  def: TableDef;
+  def: Triggered;
   model: DatabaseModel;
   open: Line | undefined;
   toggle: (line: Line) => void;
@@ -140,19 +176,12 @@ export function Triggers({
           set={(name) => {
             let made: number | undefined;
             desk.edit(
-              (draft) => {
-                const key = desk.keyOf(table);
-                const now = draft.table(key);
-                const added = now && addTrigger(now, { name });
-
-                if (!added) {
-                  return false;
-                }
-
-                made = added.id;
-                draft.setTable(key, added.table);
-                return true;
-              },
+              (draft) =>
+                changed(draft, desk.keyOf(table), (now) => {
+                  const added = addTrigger(now, { name });
+                  made = added?.id;
+                  return added?.table;
+                }),
               () => {
                 if (made !== undefined) {
                   toggle({ kind: 'trigger', id: made });
@@ -180,7 +209,7 @@ function Trigger({
 }: {
   desk: DatabaseDesk;
   table: string;
-  def: TableDef;
+  def: Triggered;
   model: DatabaseModel;
   trigger: TriggerDef;
   opened: boolean;
@@ -188,9 +217,12 @@ function Trigger({
 }): ReactElement {
   const { id, name, purpose, events, state } = trigger;
   const change = (fields: Partial<Omit<TriggerDef, 'id'>>): void => {
-    desk.setTable(table, (now) => changeTrigger(now, id, fields));
+    desk.edit((draft) =>
+      changed(draft, desk.keyOf(table), (now) => changeTrigger(now, id, fields)),
+    );
   };
   const of = `trigger ${name}`;
+  const isView = def.kind === 'view';
   const called = functionOf(model, trigger);
 
   return (
@@ -208,7 +240,7 @@ function Trigger({
       opened={opened}
       toggle={toggle}
       remove={() => {
-        desk.setTable(table, (now) => deleteTrigger(now, id));
+        desk.edit((draft) => changed(draft, desk.keyOf(table), (now) => deleteTrigger(now, id)));
       }}
       actions={
         <IconButton
@@ -250,12 +282,13 @@ function Trigger({
         }}
       />
       <Labelled label="Acts">
-        <IconChoices<boolean>
+        <IconChoices<Time>
           label="Acts"
-          value={trigger.after}
-          choices={TIMES}
-          choose={(after) => {
-            change({ after });
+          value={timeOf(trigger)}
+          // Most databases let a trigger act instead of the change on a view alone
+          choices={TIMES.filter(({ value }) => value !== 'instead' || isView || trigger.instead)}
+          choose={(time) => {
+            change({ after: time === 'after', instead: time === 'instead' });
           }}
         />
       </Labelled>
@@ -270,7 +303,7 @@ function Trigger({
           }}
         />
       </Labelled>
-      {events.includes('update') && (
+      {events.includes('update') && def.columns.length > 0 && (
         <ChooseRow
           label="Columns"
           none="Any"
@@ -299,13 +332,15 @@ function Trigger({
           change({ statement });
         }}
       />
-      <Switch
-        label="When the table is emptied"
-        value={events.includes('truncate')}
-        set={() => {
-          change({ events: toggled(EVENTS, events, 'truncate') });
-        }}
-      />
+      {(!isView || events.includes('truncate')) && (
+        <Switch
+          label="When the table is emptied"
+          value={events.includes('truncate')}
+          set={() => {
+            change({ events: toggled(EVENTS, events, 'truncate') });
+          }}
+        />
+      )}
       <StateRow
         value={state}
         set={(next) => {
@@ -336,7 +371,11 @@ function Called({
   const serving = functions.filter(({ takes }) => takes === '');
   const face = called?.name ?? (trigger.function === '' ? 'None yet' : trigger.function);
   const call = (word: string): void => {
-    desk.setTable(table, (now) => changeTrigger(now, trigger.id, { function: word }));
+    desk.edit((draft) =>
+      changed(draft, desk.keyOf(table), (now) =>
+        changeTrigger(now, trigger.id, { function: word }),
+      ),
+    );
   };
 
   return (
@@ -349,19 +388,18 @@ function Called({
           hint="Its name"
           set={(name) => {
             desk.edit((draft) => {
-              const key = desk.keyOf(table);
-              const now = draft.table(key);
               const made = addFunction(draft.page, { name });
               const one = made?.page.functions.find(({ id }) => id === made.id);
 
-              if (!now || !made || !one) {
+              if (!made || !one) {
                 return false;
               }
 
               const word = wordFor(made.page.functions, one);
               draft.setPage(made.page);
-              draft.setTable(key, changeTrigger(now, trigger.id, { function: word }));
-              return true;
+              return changed(draft, desk.keyOf(table), (now) =>
+                changeTrigger(now, trigger.id, { function: word }),
+              );
             });
           }}
           done={() => {

@@ -51,8 +51,17 @@ pub const MAX_SCHEMAS: usize = 200;
 pub const MAX_EXTENSIONS: usize = 200;
 
 /// What a role may do to a table or a view, in the order they are always written; a trigger acts on the
-/// last four, a row rule is over the first four.
-pub const TABLE_ACTIONS: [&str; 5] = ["select", "insert", "update", "delete", "truncate"];
+/// four from "insert", a row rule is over the first four. "references" is to make a foreign key that
+/// points there, "trigger" to put triggers on it.
+pub const TABLE_ACTIONS: [&str; 7] = [
+    "select",
+    "insert",
+    "update",
+    "delete",
+    "truncate",
+    "references",
+    "trigger",
+];
 pub const TRIGGER_EVENTS: [&str; 4] = ["insert", "update", "delete", "truncate"];
 pub const POLICY_ACTIONS: [&str; 4] = ["select", "insert", "update", "delete"];
 
@@ -61,7 +70,7 @@ pub const SCHEMA_ACTIONS: [&str; 2] = ["usage", "create"];
 pub const FUNCTION_ACTIONS: [&str; 1] = ["execute"];
 
 /// Those of a table a right may give on some of its columns only.
-pub const COLUMN_ACTIONS: [&str; 3] = ["select", "insert", "update"];
+pub const COLUMN_ACTIONS: [&str; 4] = ["select", "insert", "update", "references"];
 
 /// The most pairs of columns a relation joins: as many as PostgreSQL takes.
 pub const MAX_PAIRS: usize = 32;
@@ -186,8 +195,8 @@ pub struct Rule {
 
 /// Trigger
 ///
-/// Usage:  a trigger of a table: its number, never given again; whether it acts after the change rather
-///         than before; the changes that set it off, one at least; whether it acts once for the whole
+/// Usage:  a trigger of a table or a view: its number, never given again; whether it acts after the change
+///         rather than before, or `instead` of it, which is neither; the changes that set it off, one at least; whether it acts once for the whole
 ///         statement rather than for each row; the columns whose change alone sets it off, none for
 ///         any; its condition as written; the function it calls, by its name; what it guarantees.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -195,6 +204,7 @@ pub struct Trigger {
     pub id: u32,
     pub name: String,
     pub after: bool,
+    pub instead: bool,
     pub events: Vec<&'static str>,
     pub statement: bool,
     pub columns: Vec<u32>,
@@ -226,8 +236,9 @@ pub struct Policy {
 /// Right
 ///
 /// Usage:  what one role may do, by its name: what it is given; what it is given on some columns only;
-///         what was taken from it on purpose, which is more than not being given. An action is in
-///         one of the three at most, and one of them holds one at least.
+///         what was taken from it on purpose, which is more than not being given. An action given is in
+///         neither of the others; one may be taken back on the whole and given on some columns, as a
+///         database holds the two apart. One of the three holds one at least.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Right {
     pub id: u32,
@@ -277,8 +288,9 @@ pub struct EnumValue {
 ///
 /// Usage:  a view: the tables and the views it reads, by their names; its condition as written; whether
 ///         it reads with the rights of who asks rather than its owner's; its columns, only when they are not
-///         simply those of its table (their name, type, purpose and state alone are kept); its rights.
-///         `next` is its next column's or right's number.
+///         simply those of its table (their name, type, purpose and state alone are kept, and `empty`, that
+///         one may be empty, which nothing says by default); its triggers; its rights. `next` is the number of
+///         its next column, trigger or right.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct View {
     pub next: u32,
@@ -286,6 +298,7 @@ pub struct View {
     pub condition: String,
     pub caller: bool,
     pub columns: Vec<Column>,
+    pub triggers: Vec<Trigger>,
     pub rights: Vec<Right>,
 }
 
@@ -630,29 +643,7 @@ fn read_table(value: &Value) -> Option<Table> {
     let key_order = some_ids(value, "keyOrder", &keys)?;
     // The numbers given so far: one of a trigger, of a row rule or of a right is of nothing else
     let mut given = seen.clone();
-    let triggers = list_of(value, "triggers", MAX_TRIGGERS)?
-        .iter()
-        .map(|trigger| {
-            let id = fresh_of(trigger, next, &mut given)?;
-            let events = some_of(trigger, "events", &TRIGGER_EVENTS)?;
-            let columns = some_ids(trigger, "columns", &seen)?;
-
-            (!events.is_empty() && (columns.is_empty() || events.contains(&"update"))).then_some(
-                Trigger {
-                    id,
-                    name: name_of(trigger)?,
-                    after: flag_of(trigger, "after")?,
-                    events,
-                    statement: flag_of(trigger, "statement")?,
-                    columns,
-                    condition: text_of(trigger, "condition", MAX_EXPRESSION, true)?,
-                    function: text_of(trigger, "function", MAX_EXPRESSION, false)?,
-                    purpose: text_of(trigger, "purpose", MAX_PURPOSE, true)?,
-                    state: state_of(trigger)?,
-                },
-            )
-        })
-        .collect::<Option<Vec<_>>>()?;
+    let triggers = triggers_of(value, next, &mut given, &seen)?;
     let policies = list_of(value, "policies", MAX_POLICIES)?
         .iter()
         .map(|policy| {
@@ -714,6 +705,7 @@ fn read_view(value: &Value) -> Option<View> {
                 name: name_of(column)?,
                 kind: text_of(column, "type", MAX_LINE, false)?,
                 size: text_of(column, "size", MAX_LINE, false)?,
+                empty: flag_of(column, "empty")?,
                 purpose: text_of(column, "purpose", MAX_PURPOSE, true)?,
                 state: state_of(column)?,
                 ..Column::default()
@@ -728,8 +720,43 @@ fn read_view(value: &Value) -> Option<View> {
         condition: text_of(value, "condition", MAX_EXPRESSION, true)?,
         caller: flag_of(value, "caller")?,
         columns,
+        triggers: triggers_of(value, next, &mut given, &own)?,
         rights: rights_of(value, &TABLE_ACTIONS, next, &mut given, &own)?,
     })
+}
+
+// The triggers of a table or a view, `columns` being its own
+fn triggers_of(
+    value: &Value,
+    next: u32,
+    given: &mut Vec<u32>,
+    columns: &[u32],
+) -> Option<Vec<Trigger>> {
+    list_of(value, "triggers", MAX_TRIGGERS)?
+        .iter()
+        .map(|trigger| {
+            let id = fresh_of(trigger, next, given)?;
+            let events = some_of(trigger, "events", &TRIGGER_EVENTS)?;
+            let columns = some_ids(trigger, "columns", columns)?;
+            let after = flag_of(trigger, "after")?;
+            let instead = flag_of(trigger, "instead")?;
+            let sets_off = !events.is_empty() && (columns.is_empty() || events.contains(&"update"));
+
+            (sets_off && !(after && instead)).then_some(Trigger {
+                id,
+                name: name_of(trigger)?,
+                after,
+                instead,
+                events,
+                statement: flag_of(trigger, "statement")?,
+                columns,
+                condition: text_of(trigger, "condition", MAX_EXPRESSION, true)?,
+                function: text_of(trigger, "function", MAX_EXPRESSION, false)?,
+                purpose: text_of(trigger, "purpose", MAX_PURPOSE, true)?,
+                state: state_of(trigger)?,
+            })
+        })
+        .collect()
 }
 
 // The rights on something, one a role, each action said once; those on some columns only for a table or a
@@ -767,10 +794,9 @@ fn rights_of(
             partly.push((COLUMN_ACTIONS[at], held));
         }
 
+        // Taken back on the whole and given on some columns is no contradiction: the two are held apart
         let twice = taken.iter().any(|action| whole.contains(action))
-            || partly
-                .iter()
-                .any(|(action, _)| whole.contains(action) || taken.contains(action));
+            || partly.iter().any(|(action, _)| whole.contains(action));
 
         if twice || (whole.is_empty() && taken.is_empty() && partly.is_empty()) {
             return None;
@@ -1031,10 +1057,12 @@ pub fn write_definition(definition: &Definition) -> String {
                         out.text("name", &column.name);
                         out.told("type", &column.kind);
                         out.told("size", &column.size);
+                        out.flag("empty", column.empty);
                         out.told("purpose", &column.purpose);
                         out.state(column.state);
                         out.end()
                     });
+                    out.some("triggers", &view.triggers, write_trigger);
                     out.some("rights", &view.rights, write_right);
                 }
             }
@@ -1123,20 +1151,7 @@ pub fn write_table(table: &Table) -> String {
     }
 
     out.some("keyOrder", &table.key_order, u32::to_string);
-    out.some("triggers", &table.triggers, |trigger| {
-        let mut out = Record::default();
-        out.raw("id", &trigger.id.to_string());
-        out.text("name", &trigger.name);
-        out.flag("after", trigger.after);
-        out.names("events", &trigger.events);
-        out.flag("statement", trigger.statement);
-        out.some("columns", &trigger.columns, u32::to_string);
-        out.told("condition", &trigger.condition);
-        out.told("function", &trigger.function);
-        out.told("purpose", &trigger.purpose);
-        out.state(trigger.state);
-        out.end()
-    });
+    out.some("triggers", &table.triggers, write_trigger);
     out.flag("filtered", table.filtered);
     out.flag("forced", table.forced);
     out.some("policies", &table.policies, |policy| {
@@ -1196,6 +1211,22 @@ pub fn write_page_def(page: &PageDef) -> String {
         out.end()
     });
     out.names("extensions", &page.extensions);
+    out.end()
+}
+
+fn write_trigger(trigger: &Trigger) -> String {
+    let mut out = Record::default();
+    out.raw("id", &trigger.id.to_string());
+    out.text("name", &trigger.name);
+    out.flag("after", trigger.after);
+    out.flag("instead", trigger.instead);
+    out.names("events", &trigger.events);
+    out.flag("statement", trigger.statement);
+    out.some("columns", &trigger.columns, u32::to_string);
+    out.told("condition", &trigger.condition);
+    out.told("function", &trigger.function);
+    out.told("purpose", &trigger.purpose);
+    out.state(trigger.state);
     out.end()
 }
 

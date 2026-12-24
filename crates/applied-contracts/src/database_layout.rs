@@ -170,18 +170,22 @@ pub fn table_size(table: &Table, level: Level, linked: &[u32]) -> TableSize {
         })
         .collect();
     // The signs that it has triggers, and that its rows are filtered
-    let signs = u32::from(!table.triggers.is_empty()) + u32::from(table.filtered);
-    let signs = if signs == 0 {
-        0
-    } else {
-        GAP + signs * (ICON + SIGN_GAP) - SIGN_GAP
-    };
+    let signs = signs_width(u32::from(!table.triggers.is_empty()) + u32::from(table.filtered));
     let (width, height) = block_size(&table.schema, &table.name, table.state, &rows, signs);
 
     TableSize {
         width,
         height,
         shown: shown.iter().map(|column| column.id).collect(),
+    }
+}
+
+// The room of the signs at the right of a name, none without one
+fn signs_width(signs: u32) -> u32 {
+    if signs == 0 {
+        0
+    } else {
+        GAP + signs * (ICON + SIGN_GAP) - SIGN_GAP
     }
 }
 
@@ -219,15 +223,21 @@ pub fn type_size(def: &TypeDef, level: Level) -> (u32, u32) {
         }
         TypeWhat::View(view) => std::iter::once(room(&view.reads.join(", ")))
             .chain((!view.condition.is_empty()).then(|| room(&first(&view.condition))))
-            .chain(
-                view.columns
-                    .iter()
-                    .map(|column| with(&column.name, &type_label(&column.kind, &column.size))),
-            )
+            .chain(view.columns.iter().map(|column| {
+                with(&column.name, &type_label(&column.kind, &column.size))
+                    + if column.empty { MARK_GAP + EMPTY } else { 0 }
+            }))
             .collect(),
     };
+    let signs = def.view().is_some_and(|view| !view.triggers.is_empty());
 
-    block_size(&def.schema, &def.name, def.state, &rows, 0)
+    block_size(
+        &def.schema,
+        &def.name,
+        def.state,
+        &rows,
+        signs_width(u32::from(signs)),
+    )
 }
 
 // A block's size from the width each of its rows wants: its name over its card, or in it when there is

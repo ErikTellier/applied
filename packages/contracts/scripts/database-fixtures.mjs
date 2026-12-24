@@ -191,6 +191,7 @@ const trigger = (id, name, events, more = {}) => ({
   id,
   name,
   after: false,
+  instead: false,
   events,
   statement: false,
   columns: [],
@@ -294,6 +295,7 @@ const view = {
   condition: '',
   caller: false,
   columns: [],
+  triggers: [],
   rights: [],
 };
 const wideView = {
@@ -316,6 +318,39 @@ const wideView = {
     right(5, 'driver', [], { partly: [{ action: 'select', columns: [1, 3] }] }),
   ],
 };
+
+// A view written through its triggers, whose columns say what may be empty; and rights a table may have beside
+// the usual ones, one of them taken back on the whole and given on some columns
+const written = {
+  ...view,
+  name: 'parcels_seen',
+  next: 9,
+  columns: [
+    column(1, 'code', 'text'),
+    column(2, 'lost_at', 'date', { empty: true }),
+    column(3, 'note', '', { empty: true, purpose: 'Of the driver', state: 'remove' }),
+  ],
+  triggers: [
+    trigger(4, 'parcels_seen_write', ['insert', 'update'], {
+      instead: true,
+      function: 'ops.stamp',
+      purpose: 'A parcel is written through it',
+    }),
+    trigger(5, 'parcels_seen_told', ['update'], { after: true, statement: true, columns: [2] }),
+  ],
+  rights: [
+    right(6, 'clerk', ['select', 'trigger'], {
+      partly: [
+        { action: 'update', columns: [2, 3] },
+        { action: 'references', columns: [1] },
+      ],
+      taken: ['update', 'delete', 'references'],
+    }),
+    right(7, 'driver', [], { taken: ['truncate', 'references', 'trigger'] }),
+  ],
+};
+const bareWritten = { ...written, name: 'seen', state: 'planned', columns: [], rights: [] };
+bareWritten.triggers = [trigger(4, 'seen_write', ['delete'], { instead: true })];
 
 // A page's own: its roles, its functions, the rights on its schemas, its extensions
 const page = {
@@ -411,6 +446,8 @@ const definitions = [
   view,
   wideView,
   { ...relation, name: 'orders_customer_fkey' },
+  written,
+  bareWritten,
 ].map(writeDefinition);
 
 // Wrong in what a table does or who may touch it: each beside two columns, 2 and 3, 2 of the key
@@ -432,6 +469,9 @@ const others = [
   '{"kind":"view","name":"a","next":1,"reads":[""]}',
   '{"kind":"view","name":"a","next":3,"columns":[{"id":2,"name":"b","key":true}]}',
   '{"kind":"view","name":"a","next":3,"columns":[{"id":2,"name":"b"}],"rights":[{"id":2,"role":"r","given":["select"]}]}',
+  '{"kind":"view","name":"a","next":3,"columns":[{"id":2,"name":"b","empty":false}]}',
+  '{"kind":"view","name":"a","next":3,"columns":[{"id":2,"name":"b"}],"triggers":[{"id":2,"name":"t","events":["insert"]}]}',
+  '{"kind":"view","name":"a","next":3,"triggers":[{"id":2,"name":"t","events":["update"],"columns":[1]}]}',
   '{"kind":"page","next":2}',
   inTable('"keyOrder":[2]'),
   inTable('"keyOrder":[2,3]'),
@@ -440,6 +480,9 @@ const others = [
   inTable('"filtered":false'),
   inTrigger('"events":[]'),
   inTrigger('"after":true'),
+  inTrigger('"after":true,"instead":true,"events":["insert"]'),
+  inTrigger('"instead":false,"events":["insert"]'),
+  inTrigger('"events":["references"]'),
   inTrigger('"events":["update","insert"]'),
   inTrigger('"events":["insert","insert"]'),
   inTrigger('"events":["select"]'),
@@ -463,6 +506,9 @@ const others = [
   inRight('"partly":[{"action":"delete","columns":[2]}]'),
   inRight('"partly":[{"action":"select","columns":[]}]'),
   inRight('"partly":[{"action":"select","columns":[4]}]'),
+  inRight('"partly":[{"action":"select","columns":[2]}],"taken":["select"]'),
+  inRight('"partly":[{"action":"trigger","columns":[2]}]'),
+  inRight('"given":["trigger","references"]'),
   inRight('"given":["execute"]'),
   inTable('"rights":[{"id":4,"role":"","given":["select"]}]'),
   inTable(
@@ -659,6 +705,8 @@ export const DATABASE_CASES = [
       view,
       { ...view, reads: [] },
       wideView,
+      written,
+      bareWritten,
     ].flatMap((def) =>
       ['all', 'keys', 'names'].map((level) => ({
         definition: writeDefinition(def),

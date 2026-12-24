@@ -7,6 +7,7 @@ import {
   writeDefinition,
   writePageDef,
   type PageDef,
+  type RightDef,
   type TableDef,
   type ViewDef,
 } from '@applied/contracts/database';
@@ -46,6 +47,7 @@ import {
   grantSchema,
   newView,
   policyActions,
+  recalledRights,
   setExtensions,
   setFilter,
   setReads,
@@ -217,6 +219,41 @@ describe('who may touch a table', () => {
     ).toEqual(['given', 'partly', 'taken', undefined]);
     expect(kept(deleteColumn(table, 3)).rights[0]?.partly).toEqual([]);
 
+    // Taken back on the whole and given on some columns: the two are held apart, and each goes alone
+    const both = grant(table, 'desk', 'update', 'taken');
+    expect(kept(both).rights[0]).toMatchObject({
+      partly: [{ action: 'update', columns: [3] }],
+      taken: ['update', 'delete'],
+    });
+    expect(accessOf(both.rights, 'desk', 'update')).toBe('partly');
+    expect(kept(grant(both, 'desk', 'update', { columns: [] })).rights[0]).toMatchObject({
+      partly: [],
+      taken: ['update', 'delete'],
+    });
+    expect(grant(both, 'desk', 'update', 'untaken').rights[0]?.taken).toEqual(['delete']);
+    expect(grant(both, 'desk', 'update', 'given').rights[0]).toMatchObject({
+      given: ['select', 'update'],
+      partly: [],
+      taken: ['delete'],
+    });
+
+    // Those seldom said are in their order too, and those of a schema, whichever came first
+    const more = grant(grant(table, 'desk', 'trigger', 'given'), 'desk', 'references', {
+      columns: [1],
+    });
+    expect(kept(more).rights[0]?.given).toEqual(['select', 'trigger']);
+    const inSchema = grantSchema(NO_PAGE, 'lending', 'desk', 'create', 'given');
+    keptPage(grantSchema(inSchema, 'lending', 'desk', 'usage', 'given'));
+    const merged = recalledRights(
+      [
+        { ...right(1, 'a'), given: ['update'] },
+        { ...right(2, 'b'), given: ['select'], taken: ['update'] },
+      ],
+      'a',
+      'b',
+    );
+    expect(merged).toMatchObject([{ id: 1, role: 'b', given: ['select', 'update'], taken: [] }]);
+
     // Nothing more said, no line; nothing said of one that has none
     const none = (['select', 'update', 'delete'] as const).reduce(
       (now, action) => grant(now, 'desk', action, 'none'),
@@ -228,7 +265,33 @@ describe('who may touch a table', () => {
   });
 });
 
+const right = (id: number, role: string): RightDef => ({
+  id,
+  role,
+  given: [],
+  partly: [],
+  taken: [],
+  purpose: '',
+});
+
 describe('a view', () => {
+  it('has triggers, that act instead of the change, and columns that may be empty', () => {
+    const plain = ['id', 'lost_at'].reduce(
+      (now, name) => addViewColumn(now, { name, type: 'date', empty: name === 'lost_at' }),
+      newView('parcel_seen'),
+    );
+    expect(kept(plain).columns.map(({ empty }) => empty)).toEqual([false, true]);
+    const made = addTrigger(plain, { name: 'write', events: ['update'], columns: [2] });
+    const view = kept(made?.table ?? plain);
+    expect(view.triggers).toMatchObject([{ id: 3, instead: true, after: false }]);
+    expect(changeTrigger(view, 3, { events: [] })).toBe(view);
+    const after = kept(changeTrigger(view, 3, { instead: false, after: true }));
+    expect(after.triggers[0]).toMatchObject({ instead: false, after: true });
+    expect(deleteTrigger(view, 3).triggers).toEqual([]);
+    expect(kept(deleteViewColumn(view, 2)).triggers).toEqual([]);
+    expect(kept(deleteViewColumn(view, 1)).triggers).toHaveLength(1);
+  });
+
   it('has a name of its own among the tables, what it reads, its columns', () => {
     let view = newView('member', ['member'], ['member', ' member', '']);
     expect(view).toMatchObject({ name: 'member_2', reads: ['member'] });
@@ -277,7 +340,13 @@ function library(): DatabaseModel {
   return modelOf(
     { '#1': grant(ruled, 'desk', 'select', 'given'), '#2': newTable('loan') },
     {
-      '#3': grant(newView('active', [], ['member']), 'desk', 'delete', 'taken'),
+      '#3': grant(
+        addTrigger(newView('active', [], ['member']), { name: 'write', function: 'touch' })
+          ?.table ?? newView('active'),
+        'desk',
+        'delete',
+        'taken',
+      ),
       '#4': newView('busy', [], ['active', 'nowhere']),
     },
     grantFunction(page, 2, 'desk', 'given'),
@@ -297,7 +366,11 @@ describe('what names a thing called otherwise', () => {
     expect(now?.rights[0]?.role).toBe('counter');
     expect(now?.policies[0]?.roles).toEqual(['counter']);
     expect(now?.triggers[0]?.function).toBe('stamp');
-    expect(draft.viewOf('#3')).toMatchObject({ reads: ['reader'], rights: [{ role: 'counter' }] });
+    expect(draft.viewOf('#3')).toMatchObject({
+      reads: ['reader'],
+      rights: [{ role: 'counter' }],
+      triggers: [{ function: 'stamp' }],
+    });
     expect(draft.viewOf('#4')?.reads).toEqual(['reader_active', 'nowhere']);
     expect(draft.page.functions[0]?.rights[0]?.role).toBe('counter');
     const written = draft
@@ -345,6 +418,7 @@ describe('what the page answers', () => {
   it('says which triggers use a function, and what a table shows of itself', () => {
     expect(triggersUsing(model, 2).map(({ key, trigger }) => [key, trigger.name])).toEqual([
       ['#1', 't'],
+      ['#3', 'write'],
     ]);
     expect(triggersUsing(model, 99)).toEqual([]);
     const trigger = model.tables.get('#1')?.def.triggers[0];

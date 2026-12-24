@@ -473,7 +473,7 @@ fn tells_what_cannot_be_made_of_them() {
             ),
             (
                 table(json!({ "triggers": [{ "name": "t", "when": "during", "on": ["insert"] }] })),
-                "before or after",
+                "before, after or instead of",
             ),
             (
                 table(
@@ -526,6 +526,264 @@ fn tells_what_cannot_be_made_of_them() {
             assert!(error.contains(why), "{error}");
         }
 
+        assert_eq!(read(&app, page).await, made);
+    });
+}
+
+// Two tables and a view written through its triggers, with rights a real database has: some taken back on the whole
+// and given on some columns, some that are none of the four usual ones, some said by "all"
+fn parcels() -> Value {
+    json!([
+        { "op": "add_role", "name": "clerk", "purpose": "Sorts" },
+        { "op": "add_role", "name": "driver", "purpose": "Delivers" },
+        { "op": "add_function", "name": "stamp", "gives": "trigger", "purpose": "The time is right" },
+        { "op": "add_table", "name": "parcel", "purpose": "What is sent",
+          "columns": [{ "name": "id", "type": "uuid", "key": true }, { "name": "weight", "type": "integer" }, { "name": "note", "type": "text", "empty": true }],
+          "triggers": [{ "name": "seen", "when": "Instead of", "on": ["delete"], "function": "stamp", "purpose": "It is hidden, not deleted" }],
+          "rights": [
+            { "role": "clerk", "can": ["select", "update(note, weight)", "references(id)"], "revoked": ["update", "delete"] },
+            { "role": "driver", "can": ["select", "trigger"], "revoked": "all" },
+            { "role": "public", "can": ["all"], "revoked": ["truncate", "references"] },
+          ] },
+        { "op": "add_view", "name": "parcel_seen", "purpose": "What is on its way", "reads": ["parcel"],
+          "columns": [{ "name": "id", "type": "uuid" }, { "name": "lost_at", "type": "date", "empty": true }],
+          "triggers": [
+            { "name": "write", "when": "instead of", "on": ["insert", "update"], "function": "stamp", "purpose": "A parcel is written through it" },
+            { "name": "told", "when": "after", "on": ["update(lost_at)"], "statement": true },
+          ],
+          "rights": [{ "role": "clerk", "can": ["all(lost_at)"], "revoked": ["ALL PRIVILEGES"] }] },
+        { "op": "set_schema", "schema": "post", "rights": [{ "role": "clerk", "can": "all" }] },
+    ])
+}
+
+#[test]
+fn keeps_what_a_real_database_says_of_its_views_and_its_rights() {
+    let board = TempBoard::new();
+
+    serve(&board, async |app| {
+        let page = database_page(&app).await;
+        let answer = edit(&app, page, parcels()).await.expect("made");
+        assert_eq!(
+            answer["marks"],
+            json!(["Nothing says what the trigger told of parcel_seen guarantees"])
+        );
+        let made = read(&app, page).await;
+        let (table, view) = (&made["tables"][0], &made["views"][0]);
+        assert_eq!(table["triggers"][0]["when"], json!("instead of"));
+        assert_eq!(
+            table["rights"],
+            json!([
+                { "role": "clerk", "can": ["select", "update(note, weight)", "references(id)"], "revoked": ["update", "delete"] },
+                { "role": "driver", "can": ["select", "trigger"], "revoked": ["insert", "update", "delete", "truncate", "references"] },
+                { "role": "public", "can": ["select", "insert", "update", "delete", "trigger"], "revoked": ["truncate", "references"] },
+            ])
+        );
+        assert_eq!(
+            view["columns"],
+            json!([{ "name": "id", "type": "uuid" }, { "name": "lost_at", "type": "date", "empty": true }])
+        );
+        assert_eq!(view["triggers"][0]["when"], json!("instead of"));
+        assert_eq!(view["triggers"][1]["on"], json!(["update(lost_at)"]));
+        assert_eq!(
+            view["rights"][0]["can"],
+            json!([
+                "select(lost_at)",
+                "insert(lost_at)",
+                "update(lost_at)",
+                "references(lost_at)"
+            ])
+        );
+        assert_eq!(
+            view["rights"][0]["revoked"].as_array().map(Vec::len),
+            Some(7)
+        );
+        assert_eq!(
+            made["schemas"][0]["rights"][0]["can"],
+            json!(["usage", "create"])
+        );
+
+        // Given again as it was read, places and all: nothing changes
+        let mut again = view.clone();
+        again["op"] = json!("update_view");
+        again["view"] = json!("parcel_seen");
+        let mut whole = table.clone();
+        whole["op"] = json!("update_table");
+        whole["table"] = json!("parcel");
+        whole.as_object_mut().expect("an object").remove("columns");
+        let answer = edit(&app, page, json!([again, whole]))
+            .await
+            .expect("again");
+        assert_eq!(answer["changed"], json!({}));
+
+        // Of one table, the function of the view that reads it; found by what its trigger guarantees; and a
+        // function called otherwise is, in a view's triggers too
+        edit(
+            &app,
+            page,
+            json!([{ "op": "update_table", "table": "parcel", "triggers": [] }]),
+        )
+        .await
+        .expect("without");
+        let one = ok(
+            &app,
+            "read_database",
+            json!({ "page": page, "tables": ["parcel"] }),
+        )
+        .await;
+        assert_eq!(one["functions"][0]["name"], json!("stamp"));
+        let found = ok(&app, "search", json!({ "query": "written through" })).await;
+        assert_eq!(found["bricks"].as_array().map(Vec::len), Some(1), "{found}");
+        edit(
+            &app,
+            page,
+            json!([
+                { "op": "update_function", "function": "stamp", "name": "mark" },
+                { "op": "update_view", "view": "parcel_seen", "columns": [{ "name": "id" }] },
+            ]),
+        )
+        .await
+        .expect("renamed");
+        let view = read(&app, page).await["views"][0].clone();
+        assert_eq!(view["triggers"].as_array().map(Vec::len), Some(1));
+        assert_eq!(view["triggers"][0]["function"], json!("mark"));
+        assert_eq!(view["rights"][0].get("can"), None);
+    });
+}
+
+#[test]
+fn tells_all_that_is_wrong_in_a_change_and_every_field_it_has_no_use_for() {
+    let board = TempBoard::new();
+
+    serve(&board, async |app| {
+        let page = database_page(&app).await;
+        edit(&app, page, parcels()).await.expect("made");
+        let made = read(&app, page).await;
+        let told = async |change: Value| -> String {
+            edit(&app, page, json!([change]))
+                .await
+                .expect_err("refused")
+        };
+        let holds = |error: &str, lines: &[&str]| {
+            for line in lines {
+                assert!(error.contains(line), "{line}: {error}");
+            }
+        };
+
+        let error = told(json!({ "op": "update_table", "table": "parcel",
+            "triggers": [{ "name": "a", "when": "during", "on": ["select"] }, { "when": "after", "on": [] }],
+            "policies": [{ "name": "b", "actions": ["truncate"], "state": "gone" }],
+            "rights": [
+                { "role": "clerk", "can": ["maintain", "vacuum", "update(nope, nor)", "truncate(id)"] },
+                { "role": "driver", "can": ["select"], "revoked": ["select"] },
+                { "role": "Clerk", "can": ["all"], "revoked": ["all"] },
+            ] }))
+        .await;
+        holds(
+            &error,
+            &[
+                "trigger a: when: before, after or instead of",
+                "trigger a: on: \"select\" is none of",
+                "triggers[1]: name",
+                "triggers[1]: on: what sets it off",
+                "policy b: actions: \"truncate\" is none of",
+                "policy b: state:",
+                "rights of clerk: can: \"maintain\" is none of",
+                "rights of clerk: can: \"vacuum\" is none of",
+                "no column \"nope\"",
+                "no column \"nor\"",
+                "truncate is never on some columns only",
+                "rights of driver: select is both given and revoked",
+                "rights: Clerk is there twice",
+                "rights of Clerk: trigger is both given and revoked",
+            ],
+        );
+
+        // A table refused for one of its columns has them all: what names it is not wrong too
+        let error = told(json!({ "op": "add_table", "name": "van",
+            "columns": [{ "name": "plate", "type": "text", "state": "gone", "key": 1 }],
+            "rights": [{ "role": "clerk", "can": ["select(plate)", "drive"] }], "x": 4 }))
+        .await;
+        holds(
+            &error,
+            &[
+                "columns[0]: state:",
+                "columns[0]: key",
+                "\"drive\" is none of",
+                "x and y",
+            ],
+        );
+        assert!(!error.contains("no column"), "{error}");
+
+        let error = told(
+            json!({ "op": "update_view", "view": "parcel_seen", "owner": "clerk",
+            "columns": [{ "name": "id", "key": true, "unique": false, "references": "parcel" }],
+            "triggers": [{ "name": "t", "when": "after", "on": ["insert"], "enabled": false }],
+            "rights": [{ "role": "clerk", "can": ["select"], "grantable": true }] }),
+        )
+        .await;
+        holds(
+            &error,
+            &[
+                "update_view: takes no \"owner\", only view, name",
+                "columns[0] of a view: takes no \"key\", \"references\", only name, type, size, empty",
+                "triggers[0]: takes no \"enabled\"",
+                "rights[0]: takes no \"grantable\"",
+            ],
+        );
+        assert!(!error.contains("unique"), "{error}");
+
+        for (change, why) in [
+            (
+                json!({ "op": "add_function", "name": "f", "volatility": "stable" }),
+                "takes no \"volatility\"",
+            ),
+            (
+                json!({ "op": "update_role", "role": "clerk", "members": ["driver"] }),
+                "takes no \"members\"",
+            ),
+            (
+                json!({ "op": "update_table", "table": "parcel", "columns": [{ "name": "id" }] }),
+                "add_column",
+            ),
+            (
+                json!({ "op": "update_table", "table": "parcel", "forced": true, "filtered": false }),
+                "forced",
+            ),
+            (
+                json!({ "op": "add_column", "table": "parcel", "name": "van_id", "onDelete": "cascade" }),
+                "without \"references\"",
+            ),
+            (
+                json!({ "op": "add_view", "name": "v", "reads": ["parcel"], "rights": [{ "role": "clerk", "can": ["select(id)"] }] }),
+                "say its columns first",
+            ),
+            (
+                json!({ "op": "add_table", "name": "v", "rights": [{ "role": "clerk", "can": ["all", "update(id)"] }], "columns": [{ "name": "id" }] }),
+                "on the whole, by all, and on some columns",
+            ),
+        ] {
+            holds(&told(change).await, &[why]);
+        }
+
+        // Told, a change is not one the others wait for
+        let error = edit(
+            &app,
+            page,
+            json!([
+                { "op": "add_table", "name": "van", "owner": "clerk", "columns": [{ "name": "id" }] },
+                { "op": "update_column", "table": "van", "column": "nope", "type": "text" },
+            ]),
+        )
+        .await
+        .expect_err("refused");
+        holds(
+            &error,
+            &[
+                "changes[0]: add_table: takes no \"owner\"",
+                "changes[1]",
+                "nope",
+            ],
+        );
         assert_eq!(read(&app, page).await, made);
     });
 }

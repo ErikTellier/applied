@@ -16,9 +16,9 @@ use applied_contracts::database::{
 use serde_json::{Map, Value, json};
 
 use super::{
-    Counts, Item, Model, called_arg, checked_name, flag_arg, lent, line_arg, list_arg, name_arg,
-    names_arg, refuse, required_text, same, schema_arg, set_column, set_state, set_text, text_arg,
-    told,
+    Counts, Item, Model, Wrong, called_arg, checked_name, flag_arg, lent, line_arg, list_arg,
+    name_arg, names_arg, refuse, required_text, same, schema_arg, set_column, set_state, set_text,
+    text_arg, told,
 };
 use crate::agents::ToolError;
 
@@ -26,56 +26,72 @@ use crate::agents::ToolError;
 ///
 /// Args:    table; given: a change of it: its `keyOrder`, `triggers`, `filtered`, `forced`, `policies`
 ///          and `rights`, each left as it is when it is not said
-/// Purpose: what a table does and who may touch it, its columns being there already
+/// Purpose: what a table does and who may touch it, its columns being there already; refused, all that is
+///          wrong in it is told
 pub fn set_behaviour(table: &mut Table, given: &Value) -> Result<(), ToolError> {
-    if let Some(names) = names_arg(given, "keyOrder")? {
-        let order = names
-            .iter()
-            .map(|name| column_named(&table.columns, name, "keyOrder"))
-            .collect::<Result<Vec<u32>, _>>()?;
-        let keys = table.columns.iter().filter(|column| column.key).count();
-        let whole = order.len() == keys
-            && order.iter().enumerate().all(|(at, id)| {
-                !order[..at].contains(id) && table.columns.iter().any(|c| c.id == *id && c.key)
-            });
-
-        if !order.is_empty() && !whole {
-            return refuse(
-                "keyOrder: all the columns of the primary key, each once, or [] for none",
-            );
-        }
-
-        table.key_order = if order.len() < 2 { Vec::new() } else { order };
-    }
+    let mut wrong = Wrong::default();
+    wrong.take("", set_key_order(table, given));
 
     if said(given, "triggers") {
-        table.triggers = triggers_of(table, list_arg(given, "triggers")?)?;
+        let made = triggers_of(&table.triggers, given, &table.columns, &mut table.next);
+        table.triggers = wrong.take("", made);
     }
 
-    if let Some(forced) = flag_arg(given, "forced")? {
+    let forced = wrong.take("", flag_arg(given, "forced"));
+    let filtered = wrong.take("", flag_arg(given, "filtered"));
+
+    if forced == Some(true) && filtered == Some(false) {
+        wrong.tell("forced: only rows that are filtered are, for their owner too");
+    }
+
+    if let Some(forced) = forced {
         table.forced = forced;
         table.filtered |= forced;
     }
 
-    if let Some(filtered) = flag_arg(given, "filtered")? {
+    if let Some(filtered) = filtered {
         table.filtered = filtered;
         table.forced &= filtered;
     }
 
     if said(given, "policies") {
-        table.policies = policies_of(table, list_arg(given, "policies")?)?;
+        let made = policies_of(&table.policies, given, &mut table.next);
+        table.policies = wrong.take("", made);
     }
 
     if said(given, "rights") {
-        let given = list_arg(given, "rights")?;
-        table.rights = rights_of(
+        let made = rights_of(
             &table.rights,
             given,
             &TABLE_ACTIONS,
             &table.columns,
             &mut table.next,
-        )?;
+        );
+        table.rights = wrong.take("", made);
     }
+
+    wrong.done()
+}
+
+fn set_key_order(table: &mut Table, given: &Value) -> Result<(), ToolError> {
+    let Some(names) = names_arg(given, "keyOrder")? else {
+        return Ok(());
+    };
+    let order = names
+        .iter()
+        .map(|name| column_named(&table.columns, name, "keyOrder"))
+        .collect::<Result<Vec<u32>, _>>()?;
+    let keys = table.columns.iter().filter(|column| column.key).count();
+    let whole = order.len() == keys
+        && order.iter().enumerate().all(|(at, id)| {
+            !order[..at].contains(id) && table.columns.iter().any(|c| c.id == *id && c.key)
+        });
+
+    if !order.is_empty() && !whole {
+        return refuse("keyOrder: all the columns of the primary key, each once, or [] for none");
+    }
+
+    table.key_order = if order.len() < 2 { Vec::new() } else { order };
 
     Ok(())
 }
@@ -110,86 +126,131 @@ fn long_line(given: &Value, field: &str) -> Result<String, ToolError> {
     Ok(text)
 }
 
-fn triggers_of(table: &mut Table, given: &[Value]) -> Result<Vec<Trigger>, ToolError> {
+// The place of one of a list and its name, checked: "trigger touch: ", or "triggers[2]: " without a name, which is
+// told, as are two of one name
+fn named_one(
+    wrong: &mut Wrong,
+    (one, at): (&Value, usize),
+    (list, what, field): (&str, &str, &str),
+    names: &mut Vec<String>,
+) -> (String, String) {
+    let name: String = wrong.take(&format!("{list}[{at}]: "), name_arg(one, field));
+
+    if name.is_empty() {
+        return (name, format!("{list}[{at}]: "));
+    }
+
+    if names.iter().any(|other| same(other, &name)) {
+        wrong.tell(format!("{list}: {name} is there twice"));
+    }
+
+    names.push(name.clone());
+    let place = format!("{what} {name}: ");
+    (name, place)
+}
+
+// All the triggers of a table or a view, `columns` being its own
+fn triggers_of(
+    was: &[Trigger],
+    given: &Value,
+    columns: &[Column],
+    next: &mut u32,
+) -> Result<Vec<Trigger>, ToolError> {
+    let mut wrong = Wrong::default();
+    let mut names = Vec::new();
     let mut made: Vec<Trigger> = Vec::new();
 
-    for one in given {
-        let name = name_arg(one, "name")?;
-        let within = |error: ToolError| ToolError(format!("trigger {name}: {}", error.0));
-
-        if made.iter().any(|other| same(&other.name, &name)) {
-            return refuse(format!("triggers: two are named {name}"));
-        }
-
-        let after = match required_text(one, "when").map_err(within)?.as_str() {
-            "before" => false,
-            "after" => true,
-            _ => return refuse(format!("trigger {name}: when: before or after")),
+    for (at, one) in list_arg(given, "triggers")?.iter().enumerate() {
+        let (name, place) = named_one(
+            &mut wrong,
+            (one, at),
+            ("triggers", "trigger", "name"),
+            &mut names,
+        );
+        let when = wrong.take(&place, required_text(one, "when"));
+        let (after, instead) = match when.trim().to_lowercase().as_str() {
+            "before" => (false, false),
+            "after" => (true, false),
+            "instead of" | "instead" => (false, true),
+            // Told already
+            "" => (false, false),
+            _ => {
+                wrong.tell(format!("{place}when: before, after or instead of"));
+                (false, false)
+            }
         };
-        let on =
-            actions_arg(one, "on", &TRIGGER_EVENTS, &["update"], &table.columns).map_err(within)?;
+        let events = actions_arg(one, "on", &TRIGGER_EVENTS, &["update"], columns);
+        let unread = events.is_err();
+        let events = wrong.take(&place, events);
 
-        if on.is_empty() {
-            return refuse(format!(
-                "trigger {name}: on: what sets it off, one at least of {}",
+        if events.is_empty() && !unread {
+            wrong.tell(format!(
+                "{place}on: what sets it off, one at least of {}",
                 TRIGGER_EVENTS.join(", ")
             ));
         }
 
-        let known = table.triggers.iter().find(|was| same(&was.name, &name));
+        let known = was.iter().find(|was| same(&was.name, &name));
         let mut trigger = Trigger {
-            id: number_of(known.map(|was| was.id), &mut table.next),
+            id: number_of(known.map(|was| was.id), next),
+            name,
             after,
-            events: on.iter().map(|(event, _)| *event).collect(),
-            columns: on.into_iter().flat_map(|(_, columns)| columns).collect(),
-            statement: flag_arg(one, "statement").map_err(within)?.unwrap_or(false),
-            function: long_line(one, "function").map_err(within)?,
+            instead,
+            events: events.iter().map(|event| event.name).collect(),
+            columns: events.into_iter().flat_map(|event| event.columns).collect(),
+            statement: wrong.take(&place, flag_arg(one, "statement")) == Some(true),
+            function: wrong.take(&place, long_line(one, "function")),
             ..Trigger::default()
         };
-        set_text(&mut trigger.condition, one, "condition").map_err(within)?;
-        set_text(&mut trigger.purpose, one, "purpose").map_err(within)?;
-        set_state(&mut trigger.state, one).map_err(within)?;
-        trigger.name = name;
+        wrong.take(&place, set_text(&mut trigger.condition, one, "condition"));
+        wrong.take(&place, set_text(&mut trigger.purpose, one, "purpose"));
+        wrong.take(&place, set_state(&mut trigger.state, one));
         made.push(trigger);
     }
 
+    wrong.done()?;
     Ok(made)
 }
 
-fn policies_of(table: &mut Table, given: &[Value]) -> Result<Vec<Policy>, ToolError> {
+fn policies_of(was: &[Policy], given: &Value, next: &mut u32) -> Result<Vec<Policy>, ToolError> {
+    let mut wrong = Wrong::default();
+    let mut names = Vec::new();
     let mut made: Vec<Policy> = Vec::new();
 
-    for one in given {
-        let name = name_arg(one, "name")?;
-        let within = |error: ToolError| ToolError(format!("policy {name}: {}", error.0));
-
-        if made.iter().any(|other| same(&other.name, &name)) {
-            return refuse(format!("policies: two are named {name}"));
-        }
-
-        let actions = actions_arg(one, "actions", &POLICY_ACTIONS, &[], &[]).map_err(within)?;
-        let known = table.policies.iter().find(|was| same(&was.name, &name));
+    for (at, one) in list_arg(given, "policies")?.iter().enumerate() {
+        let (name, place) = named_one(
+            &mut wrong,
+            (one, at),
+            ("policies", "policy", "name"),
+            &mut names,
+        );
+        let actions = actions_arg(one, "actions", &POLICY_ACTIONS, &[], &[]);
+        let actions = wrong.take(&place, actions);
+        let known = was.iter().find(|was| same(&was.name, &name));
         let mut policy = Policy {
-            id: number_of(known.map(|was| was.id), &mut table.next),
-            roles: once(names_arg(one, "roles").map_err(within)?.unwrap_or_default()),
+            id: number_of(known.map(|was| was.id), next),
+            name,
+            roles: once(
+                wrong
+                    .take(&place, names_arg(one, "roles"))
+                    .unwrap_or_default(),
+            ),
             // All four are said by none
             actions: match actions.len() {
                 4 => Vec::new(),
-                _ => actions.into_iter().map(|(action, _)| action).collect(),
+                _ => actions.into_iter().map(|action| action.name).collect(),
             },
-            restrictive: flag_arg(one, "restrictive")
-                .map_err(within)?
-                .unwrap_or(false),
+            restrictive: wrong.take(&place, flag_arg(one, "restrictive")) == Some(true),
             ..Policy::default()
         };
-        set_text(&mut policy.using, one, "using").map_err(within)?;
-        set_text(&mut policy.check, one, "check").map_err(within)?;
-        set_text(&mut policy.purpose, one, "purpose").map_err(within)?;
-        set_state(&mut policy.state, one).map_err(within)?;
-        policy.name = name;
+        wrong.take(&place, set_text(&mut policy.using, one, "using"));
+        wrong.take(&place, set_text(&mut policy.check, one, "check"));
+        wrong.take(&place, set_text(&mut policy.purpose, one, "purpose"));
+        wrong.take(&place, set_state(&mut policy.state, one));
         made.push(policy);
     }
 
+    wrong.done()?;
     Ok(made)
 }
 
@@ -208,11 +269,17 @@ fn once(names: Vec<String>) -> Vec<String> {
     kept
 }
 
-type Action = (&'static str, Vec<u32>);
+// An action a list says, the columns it is on alone, and whether "all" says it rather than its own word
+struct Action {
+    name: &'static str,
+    columns: Vec<u32>,
+    by_all: bool,
+}
 
 // The actions a list says, in their one order: each a word ("select"), one of `partly` with some columns in
 // brackets as SQL writes it ("update(email, name)"), or, for a column whose name would be taken for two, an
-// object
+// object. "all", or "all privileges", is each of those known that the list does not say by itself; what sets a
+// trigger off has no such word
 fn actions_arg(
     given: &Value,
     field: &str,
@@ -220,9 +287,16 @@ fn actions_arg(
     partly: &[&str],
     columns: &[Column],
 ) -> Result<Vec<Action>, ToolError> {
+    let mut wrong = Wrong::default();
     let mut found: Vec<Action> = Vec::new();
+    let mut all: Option<Vec<u32>> = None;
+    // One alone may be said without its list
+    let list = match given.get(field) {
+        Some(one @ Value::String(_)) => std::slice::from_ref(one),
+        _ => list_arg(given, field)?,
+    };
 
-    for one in list_arg(given, field)? {
+    for one in list {
         let (word, names): (&str, Vec<&str>) = match one {
             Value::String(text) => match text.trim().strip_suffix(')') {
                 Some(text) => {
@@ -233,42 +307,82 @@ fn actions_arg(
             },
             one => (
                 one["action"].as_str().unwrap_or_default(),
-                list_arg(one, "columns")?
-                    .iter()
-                    .filter_map(Value::as_str)
-                    .collect(),
+                match list_arg(one, "columns") {
+                    Ok(names) => names.iter().filter_map(Value::as_str).collect(),
+                    Err(error) => {
+                        wrong.tell(format!("{field}: {}", error.0));
+                        Vec::new()
+                    }
+                },
             ),
         };
         let word = word.trim().to_lowercase();
-        let Some(action) = known.iter().find(|known| **known == word) else {
-            return refuse(format!(
+        let every = known != TRIGGER_EVENTS && matches!(word.as_str(), "all" | "all privileges");
+        let action = known.iter().find(|known| **known == word);
+
+        if action.is_none() && !every {
+            wrong.tell(format!(
                 "{field}: \"{word}\" is none of {}",
                 known.join(", ")
             ));
-        };
-
-        if !names.is_empty() && !partly.contains(action) {
-            return refuse(format!("{field}: {action} is never on some columns only"));
+            continue;
         }
 
-        if found.iter().any(|(other, _)| other == action) {
-            return refuse(format!("{field}: {action} is there twice"));
+        if !names.is_empty() && !action.map_or(!partly.is_empty(), |one| partly.contains(one)) {
+            wrong.tell(format!("{field}: {word} is never on some columns only"));
+            continue;
+        }
+
+        if !names.is_empty() && columns.is_empty() {
+            wrong.tell(format!(
+                "{field}: {word} on some columns: say its columns first, it has none of its own"
+            ));
+            continue;
         }
 
         let mut ids: Vec<u32> = Vec::new();
 
         for name in names {
-            let id = column_named(columns, name, field)?;
-
-            if !ids.contains(&id) {
-                ids.push(id);
+            match column_named(columns, name, field) {
+                Ok(id) if ids.contains(&id) => {}
+                Ok(id) => ids.push(id),
+                Err(error) => wrong.tell(error.0),
             }
         }
 
-        found.push((action, ids));
+        match action {
+            None if all.is_none() => all = Some(ids),
+            Some(name) if !found.iter().any(|other| other.name == *name) => found.push(Action {
+                name,
+                columns: ids,
+                by_all: false,
+            }),
+            _ => wrong.tell(format!("{field}: {word} is there twice")),
+        }
     }
 
-    found.sort_by_key(|(action, _)| known.iter().position(|known| known == action));
+    if let Some(ids) = all {
+        let of: &[&str] = if ids.is_empty() { known } else { partly };
+
+        for name in known.iter().filter(|name| of.contains(name)) {
+            match found.iter().find(|other| other.name == *name) {
+                None => found.push(Action {
+                    name,
+                    columns: ids.clone(),
+                    by_all: true,
+                }),
+                Some(other) if ids.is_empty() && !other.columns.is_empty() => {
+                    wrong.tell(format!(
+                        "{field}: {name} is there on the whole, by all, and on some columns"
+                    ));
+                }
+                Some(_) => {}
+            }
+        }
+    }
+
+    found.sort_by_key(|action| known.iter().position(|known| *known == action.name));
+    wrong.done()?;
 
     Ok(found)
 }
@@ -299,103 +413,127 @@ fn actions_view<'a>(
         .collect()
 }
 
+// All the rights on something, a line a role
 fn rights_of(
     was: &[Right],
-    given: &[Value],
+    given: &Value,
     actions: &[&'static str],
     columns: &[Column],
     next: &mut u32,
 ) -> Result<Vec<Right>, ToolError> {
+    let mut wrong = Wrong::default();
+    let mut names = Vec::new();
     let mut made: Vec<Right> = Vec::new();
     // On some columns, a table's or a view's alone
-    let partly: &[&str] = if columns.is_empty() {
-        &[]
-    } else {
+    let partly: &[&str] = if actions == TABLE_ACTIONS {
         &COLUMN_ACTIONS
+    } else {
+        &[]
     };
 
-    for one in given {
-        let role = name_arg(one, "role")?;
-        let within = |error: ToolError| ToolError(format!("rights of {role}: {}", error.0));
+    for (at, one) in list_arg(given, "rights")?.iter().enumerate() {
+        let (role, place) = named_one(
+            &mut wrong,
+            (one, at),
+            ("rights", "rights of", "role"),
+            &mut names,
+        );
+        let can = actions_arg(one, "can", actions, partly, columns);
+        let taken = actions_arg(one, "revoked", actions, &[], &[]);
+        let unread = can.is_err() || taken.is_err();
+        let mut can = wrong.take(&place, can);
+        let mut taken = wrong.take(&place, taken);
 
-        if made.iter().any(|other| same(&other.role, &role)) {
-            return refuse(format!("rights: {role} is there twice"));
-        }
-
-        let can = actions_arg(one, "can", actions, partly, columns).map_err(within)?;
-        let taken = actions_arg(one, "revoked", actions, &[], &[]).map_err(within)?;
-
-        if can.is_empty() && taken.is_empty() {
-            return refuse(format!(
-                "rights of {role}: say what it can, or what was revoked: {}",
+        if can.is_empty() && taken.is_empty() && !unread {
+            wrong.tell(format!(
+                "{place}say what it can, or what was revoked: {}",
                 actions.join(", ")
             ));
         }
 
-        if let Some((twice, _)) = taken
+        // Said by its own word on one side, an action is left out of the "all" of the other: all revoked but what
+        // is given, or the other way round. Given on some columns, it may be revoked on the whole: a database
+        // holds the two apart
+        let whole = |list: &[Action], by_all: bool| -> Vec<&'static str> {
+            list.iter()
+                .filter(|one| one.columns.is_empty() && one.by_all == by_all)
+                .map(|one| one.name)
+                .collect()
+        };
+        let (given_itself, taken_itself) = (whole(&can, false), whole(&taken, false));
+        taken.retain(|one| !(one.by_all && given_itself.contains(&one.name)));
+        can.retain(|one| {
+            !(one.by_all && one.columns.is_empty() && taken_itself.contains(&one.name))
+        });
+
+        for twice in can
             .iter()
-            .find(|(action, _)| can.iter().any(|(other, _)| other == action))
+            .filter(|one| one.columns.is_empty())
+            .filter(|one| taken.iter().any(|other| other.name == one.name))
         {
-            return refuse(format!(
-                "rights of {role}: {twice} is both given and revoked"
-            ));
+            wrong.tell(format!("{place}{} is both given and revoked", twice.name));
         }
 
         let known = was.iter().find(|was| same(&was.role, &role));
         let (whole, partly): (Vec<Action>, Vec<Action>) =
-            can.into_iter().partition(|(_, columns)| columns.is_empty());
+            can.into_iter().partition(|one| one.columns.is_empty());
         let mut right = Right {
             id: number_of(known.map(|was| was.id), next),
-            given: whole.into_iter().map(|(action, _)| action).collect(),
-            partly,
-            taken: taken.into_iter().map(|(action, _)| action).collect(),
+            role,
+            given: whole.into_iter().map(|one| one.name).collect(),
+            partly: partly
+                .into_iter()
+                .map(|one| (one.name, one.columns))
+                .collect(),
+            taken: taken.into_iter().map(|one| one.name).collect(),
             ..Right::default()
         };
-        set_text(&mut right.purpose, one, "purpose").map_err(within)?;
-        right.role = role;
+        wrong.take(&place, set_text(&mut right.purpose, one, "purpose"));
         made.push(right);
     }
 
+    wrong.done()?;
     Ok(made)
 }
 
 /// set_view
 ///
 /// Args:    view; given: a change of it: what it `reads`, its `condition`, whether it reads as its
-///          `caller`, its `columns`, its `rights`, each left as it is when it is not said
+///          `caller`, its `columns`, its `triggers`, its `rights`, each left as it is when it is not said
+/// Purpose: what a view is; refused, all that is wrong in it is told
 pub fn set_view(view: &mut View, given: &Value) -> Result<(), ToolError> {
-    if let Some(reads) = names_arg(given, "reads")? {
+    let mut wrong = Wrong::default();
+
+    if let Some(reads) = wrong.take("", names_arg(given, "reads")) {
         view.reads = once(reads);
     }
 
-    set_text(&mut view.condition, given, "condition")?;
+    wrong.take("", set_text(&mut view.condition, given, "condition"));
 
-    if let Some(caller) = flag_arg(given, "caller")? {
+    if let Some(caller) = wrong.take("", flag_arg(given, "caller")) {
         view.caller = caller;
     }
 
     if said(given, "columns") {
+        let mut names = Vec::new();
         let mut columns: Vec<Column> = Vec::new();
 
-        for one in list_arg(given, "columns")? {
-            let name = name_arg(one, "name")?;
-
-            if columns.iter().any(|other| same(&other.name, &name)) {
-                return refuse(format!("columns: two are named {name}"));
-            }
-
+        for (at, one) in list_arg(given, "columns")?.iter().enumerate() {
+            let list = ("columns", "column", "name");
+            let (name, place) = named_one(&mut wrong, (one, at), list, &mut names);
             let known = view.columns.iter().find(|was| same(&was.name, &name));
             let mut column = Column {
                 id: number_of(known.map(|was| was.id), &mut view.next),
                 ..Column::default()
             };
-            set_column(&mut column, one)?;
-            // What a view's column says: the rest is its table's
+            wrong.take(&place, set_column(&mut column, one));
+            // What a view's column says: the rest is its table's, and told when it is given (fields.rs)
             columns.push(Column {
                 id: column.id,
                 name,
                 kind: column.kind,
                 size: column.size,
+                empty: column.empty,
                 purpose: column.purpose,
                 state: column.state,
                 ..Column::default()
@@ -404,21 +542,39 @@ pub fn set_view(view: &mut View, given: &Value) -> Result<(), ToolError> {
 
         view.columns = columns;
         let left: Vec<u32> = view.columns.iter().map(|column| column.id).collect();
+        keep_triggers(&mut view.triggers, &left);
         keep_rights(&mut view.rights, &left);
     }
 
+    if said(given, "triggers") {
+        let made = triggers_of(&view.triggers, given, &view.columns, &mut view.next);
+        view.triggers = wrong.take("", made);
+    }
+
     if said(given, "rights") {
-        let given = list_arg(given, "rights")?;
-        view.rights = rights_of(
+        let made = rights_of(
             &view.rights,
             given,
             &TABLE_ACTIONS,
             &view.columns,
             &mut view.next,
-        )?;
+        );
+        view.rights = wrong.take("", made);
     }
 
-    Ok(())
+    wrong.done()
+}
+
+// The triggers set off by some columns, of those left alone. One set off by none of them goes, as one left would
+// be set off by any column
+fn keep_triggers(triggers: &mut Vec<Trigger>, left: &[u32]) {
+    triggers.retain(|trigger| {
+        trigger.columns.is_empty() || trigger.columns.iter().any(|id| left.contains(id))
+    });
+
+    for trigger in triggers {
+        trigger.columns.retain(|id| left.contains(id));
+    }
 }
 
 // The rights on some columns, of those left alone; one that says nothing more goes
@@ -438,17 +594,11 @@ fn keep_rights(rights: &mut Vec<Right>, left: &[u32]) {
 
 /// column_gone
 ///
-/// Args:    table: one a column was taken from; id: the column's
-/// Purpose: what named it no longer does. A trigger set off by it alone goes, as one left would be set off
-///          by any column
-pub fn column_gone(table: &mut Table, id: u32) {
-    table.triggers.retain(|trigger| trigger.columns != [id]);
-
-    for trigger in &mut table.triggers {
-        trigger.columns.retain(|column| *column != id);
-    }
-
+/// Args:    table: one a column was taken from
+/// Purpose: what named it no longer does. A trigger set off by it alone goes
+pub fn column_gone(table: &mut Table) {
     let left: Vec<u32> = table.columns.iter().map(|column| column.id).collect();
+    keep_triggers(&mut table.triggers, &left);
     keep_rights(&mut table.rights, &left);
     settle_key(table);
 }
@@ -489,15 +639,17 @@ pub fn settle_key(table: &mut Table) {
 pub fn apply_to_page(model: &mut Model, op: &str, change: &Value) -> Result<bool, ToolError> {
     match op {
         "add_role" => {
-            let name = name_arg(change, "name")?;
-            free_role(&model.page, &name, None)?;
+            let mut wrong = Wrong::default();
+            let name: String = wrong.take("", name_arg(change, "name"));
+            wrong.take("", free_role(&model.page, &name, None));
             let mut role = Role {
                 id: number_of(None, &mut model.page.next),
                 name,
                 ..Role::default()
             };
-            set_text(&mut role.purpose, change, "purpose")?;
-            set_state(&mut role.state, change)?;
+            wrong.take("", set_text(&mut role.purpose, change, "purpose"));
+            wrong.take("", set_state(&mut role.state, change));
+            wrong.done()?;
             model.page.roles.push(role);
         }
         "update_role" => {
@@ -518,15 +670,18 @@ pub fn apply_to_page(model: &mut Model, op: &str, change: &Value) -> Result<bool
             model.page.roles.remove(at);
         }
         "add_function" => {
+            let mut wrong = Wrong::default();
             let mut function = Function {
-                name: name_arg(change, "name")?,
-                schema: schema_arg(change)?.unwrap_or_default(),
-                takes: long_line(change, "takes")?,
+                name: wrong.take("", name_arg(change, "name")),
+                schema: wrong.take("", schema_arg(change)).unwrap_or_default(),
+                takes: wrong.take("", long_line(change, "takes")),
                 ..Function::default()
             };
-            free_function(&model.page, &function, None)?;
+            wrong.take("", free_function(&model.page, &function, None));
             function.id = number_of(None, &mut model.page.next);
-            set_function(&mut function, &mut model.page.next, change)?;
+            let set = set_function(&mut function, &mut model.page.next, change);
+            wrong.take("", set);
+            wrong.done()?;
             model.page.functions.push(function);
         }
         "update_function" => {
@@ -544,11 +699,14 @@ pub fn apply_to_page(model: &mut Model, op: &str, change: &Value) -> Result<bool
             let before = model.page.functions.clone();
             model.page.functions[at] = function;
 
-            for table in &mut model.tables {
-                for trigger in &mut table.def.triggers {
-                    let now =
-                        renamed_function(&trigger.function, at, &before, &model.page.functions);
-                    trigger.function = now.unwrap_or_else(|| std::mem::take(&mut trigger.function));
+            let tables = model.tables.iter_mut().map(|one| &mut one.def.triggers);
+            let views = model.types.iter_mut().filter_map(|one| one.def.view_mut());
+
+            for trigger in tables.chain(views.map(|view| &mut view.triggers)).flatten() {
+                if let Some(now) =
+                    renamed_function(&trigger.function, at, &before, &model.page.functions)
+                {
+                    trigger.function = now;
                 }
             }
         }
@@ -569,13 +727,7 @@ pub fn apply_to_page(model: &mut Model, op: &str, change: &Value) -> Result<bool
                 .iter()
                 .position(|schema| same(&schema.name, &name));
             let was = at.map_or(&[][..], |at| &model.page.schemas[at].rights);
-            let rights = rights_of(
-                was,
-                list_arg(change, "rights")?,
-                &SCHEMA_ACTIONS,
-                &[],
-                &mut model.page.next,
-            )?;
+            let rights = rights_of(was, change, &SCHEMA_ACTIONS, &[], &mut model.page.next)?;
 
             match at {
                 Some(at) if rights.is_empty() => {
@@ -692,13 +844,19 @@ fn merge_right(into: &mut Right, more: Right) {
         .into_iter()
         .filter(|(action, _)| !told(into, action))
         .collect();
-    let place = |action: &&str| TABLE_ACTIONS.iter().position(|known| known == action);
     into.given.extend(given);
     into.taken.extend(taken);
     into.partly.extend(partly);
-    into.given.sort_by_key(place);
-    into.taken.sort_by_key(place);
-    into.partly.sort_by_key(|(action, _)| place(action));
+    into.given.sort_by_key(|action| place_of(action));
+    into.taken.sort_by_key(|action| place_of(action));
+    into.partly.sort_by_key(|(action, _)| place_of(action));
+}
+
+// The place of an action in the one order of those of its kind
+fn place_of(action: &str) -> Option<usize> {
+    [&TABLE_ACTIONS[..], &SCHEMA_ACTIONS, &FUNCTION_ACTIONS]
+        .iter()
+        .find_map(|known| known.iter().position(|known| *known == action))
 }
 
 fn function_arg(page: &PageDef, change: &Value) -> Result<usize, ToolError> {
@@ -729,23 +887,25 @@ fn free_function(page: &PageDef, function: &Function, but: Option<usize>) -> Res
 }
 
 fn set_function(function: &mut Function, next: &mut u32, given: &Value) -> Result<(), ToolError> {
+    let mut wrong = Wrong::default();
+
     if said(given, "gives") {
-        function.gives = long_line(given, "gives")?;
+        function.gives = wrong.take("", long_line(given, "gives"));
     }
 
-    if let Some(definer) = flag_arg(given, "definer")? {
+    if let Some(definer) = wrong.take("", flag_arg(given, "definer")) {
         function.definer = definer;
     }
 
-    set_text(&mut function.purpose, given, "purpose")?;
-    set_state(&mut function.state, given)?;
+    wrong.take("", set_text(&mut function.purpose, given, "purpose"));
+    wrong.take("", set_state(&mut function.state, given));
 
     if said(given, "rights") {
-        let rights = list_arg(given, "rights")?;
-        function.rights = rights_of(&function.rights, rights, &FUNCTION_ACTIONS, &[], next)?;
+        let made = rights_of(&function.rights, given, &FUNCTION_ACTIONS, &[], next);
+        function.rights = wrong.take("", made);
     }
 
-    Ok(())
+    wrong.done()
 }
 
 // The schema and the name of what a view may read, the tables then the views, a deleted one named by nothing
@@ -844,38 +1004,7 @@ pub fn table_more(table: &Table, value: &mut Map<String, Value>) {
         );
     }
 
-    if !table.triggers.is_empty() {
-        value.insert(
-            "triggers".into(),
-            table
-                .triggers
-                .iter()
-                .map(|one| {
-                    let mut value = told(
-                        &[
-                            ("name", &one.name),
-                            ("when", if one.after { "after" } else { "before" }),
-                            ("condition", &one.condition),
-                            ("function", &one.function),
-                            ("purpose", &one.purpose),
-                        ],
-                        one.state,
-                    );
-                    let on = one.events.iter().map(|event| {
-                        let columns = match *event {
-                            "update" => one.columns.as_slice(),
-                            _ => &[],
-                        };
-                        (*event, columns)
-                    });
-                    value.insert("on".into(), actions_view(on, &table.columns));
-                    flag(&mut value, "statement", one.statement);
-                    Value::Object(value)
-                })
-                .collect(),
-        );
-    }
-
+    triggers_more(&table.triggers, &table.columns, value);
     flag(value, "filtered", table.filtered);
     flag(value, "forced", table.forced);
 
@@ -914,6 +1043,41 @@ pub fn table_more(table: &Table, value: &mut Map<String, Value>) {
     rights_more(&table.rights, &table.columns, value);
 }
 
+fn triggers_more(triggers: &[Trigger], columns: &[Column], value: &mut Map<String, Value>) {
+    if triggers.is_empty() {
+        return;
+    }
+
+    let list = triggers.iter().map(|one| {
+        let when = match (one.instead, one.after) {
+            (true, _) => "instead of",
+            (_, true) => "after",
+            _ => "before",
+        };
+        let mut value = told(
+            &[
+                ("name", &one.name),
+                ("when", when),
+                ("condition", &one.condition),
+                ("function", &one.function),
+                ("purpose", &one.purpose),
+            ],
+            one.state,
+        );
+        let on = one.events.iter().map(|event| {
+            let columns = match *event {
+                "update" => one.columns.as_slice(),
+                _ => &[],
+            };
+            (*event, columns)
+        });
+        value.insert("on".into(), actions_view(on, columns));
+        flag(&mut value, "statement", one.statement);
+        Value::Object(value)
+    });
+    value.insert("triggers".into(), list.collect());
+}
+
 fn flag(value: &mut Map<String, Value>, name: &str, set: bool) {
     if set {
         value.insert(name.into(), json!(true));
@@ -941,7 +1105,7 @@ fn rights_more(rights: &[Right], columns: &[Column], value: &mut Map<String, Val
                     .map(|(action, columns)| (*action, columns.as_slice())),
             )
             .collect();
-        can.sort_by_key(|(action, _)| TABLE_ACTIONS.iter().position(|known| known == action));
+        can.sort_by_key(|(action, _)| place_of(action));
 
         if !can.is_empty() {
             value.insert("can".into(), actions_view(can.into_iter(), columns));
@@ -959,7 +1123,7 @@ fn rights_more(rights: &[Right], columns: &[Column], value: &mut Map<String, Val
 /// view_more
 ///
 /// Args:    view; value: as the agents read it so far
-/// Purpose: what it reads, its condition, its columns and its rights added, in the words set_view takes
+/// Purpose: what it reads, its condition, its columns, its triggers and its rights added, in the words set_view takes
 pub fn view_more(view: &View, value: &mut Map<String, Value>) {
     value.insert("reads".into(), json!(view.reads));
 
@@ -971,7 +1135,7 @@ pub fn view_more(view: &View, value: &mut Map<String, Value>) {
 
     if !view.columns.is_empty() {
         let columns = view.columns.iter().map(|column| {
-            Value::Object(told(
+            let mut value = told(
                 &[
                     ("name", &column.name),
                     ("type", &column.kind),
@@ -979,10 +1143,14 @@ pub fn view_more(view: &View, value: &mut Map<String, Value>) {
                     ("purpose", &column.purpose),
                 ],
                 column.state,
-            ))
+            );
+            flag(&mut value, "empty", column.empty);
+            Value::Object(value)
         });
         value.insert("columns".into(), columns.collect());
     }
+
+    triggers_more(&view.triggers, &view.columns, value);
 
     rights_more(&view.rights, &view.columns, value);
 }
@@ -991,13 +1159,21 @@ pub fn view_more(view: &View, value: &mut Map<String, Value>) {
 ///
 /// Args:    model; only: the tables asked for alone, none for the whole page; answer: read_database's
 /// Purpose: what the page holds that is no block added, what is empty left out; of some tables alone, the
-///          functions their triggers call
+///          functions their triggers call, and those of the views that read them
 pub fn page_more(model: &Model, only: Option<&[usize]>, answer: &mut Value) {
     let page = &model.page;
     let called: Option<Vec<usize>> = only.map(|tables| {
+        let views = model.types.iter().filter_map(|one| one.def.view());
+        let reading = views.filter(|view| {
+            reads_of(model, view)
+                .iter()
+                .any(|at| matches!(at, super::place::At::Table(at) if tables.contains(at)))
+        });
         tables
             .iter()
-            .flat_map(|at| &model.tables[*at].def.triggers)
+            .map(|at| &model.tables[*at].def.triggers)
+            .chain(reading.map(|view| &view.triggers))
+            .flatten()
             .filter_map(|trigger| function_at(&trigger.function, &page.functions))
             .collect()
     });

@@ -51,6 +51,7 @@ export const ICONS = {
   trash: 'M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12',
   before: 'M4 12h9M10 8.5l4 3.5-4 3.5M18 6v12',
   after: 'M6 6v12M10 12h9M16 8.5l4 3.5-4 3.5',
+  instead: 'M4 7h7v10M7.5 13.5l3.5 4 3.5-4M18.5 6v12',
   extension: 'M5 9h4a2 2 0 1 1 4 0h4v4a2 2 0 1 1 0 4v3H5z',
   slip: 'M4 15c1.5-3 3-3 4 0s2.5 3 4 0 2.5-3 4 0 2.5 3 4 0',
 } as const;

@@ -12,11 +12,13 @@ import {
   type SchemaDef,
   type TableDef,
   type TriggerDef,
+  type ViewDef,
 } from '@applied/contracts/database';
 import type { DatabaseModel, TableBlock, ViewBlock } from './model.js';
 import { sameName } from './table-edits.js';
 
-/** What a role may do of an action: all of it, on some columns, taken back on purpose; undefined for not said. */
+/** What a role may do of an action: all of it, on some columns, which may have been taken back on the whole too,
+ * taken back on purpose; undefined for not said. */
 export type Access = 'given' | 'partly' | 'taken' | undefined;
 
 /**
@@ -87,10 +89,10 @@ export function touchedBy(
   };
 }
 
-/** A trigger with the table it is on, by key. */
+/** A trigger with the table or the view it is on, by key. */
 export interface TriggerOf {
   key: string;
-  table: TableDef;
+  table: TableDef | ViewDef;
   trigger: TriggerDef;
 }
 
@@ -98,7 +100,7 @@ export interface TriggerOf {
  * triggersUsing
  *
  * Args:    model: a page's; id: a function's number
- * Returns: the triggers that call it, table by table
+ * Returns: the triggers that call it, table by table, then view by view
  */
 export function triggersUsing(model: DatabaseModel, id: number): TriggerOf[] {
   const { functions } = model.page;
@@ -106,7 +108,7 @@ export function triggersUsing(model: DatabaseModel, id: number): TriggerOf[] {
 
   return at < 0
     ? []
-    : [...model.tables].flatMap(([key, { def }]) =>
+    : [...model.tables, ...model.views].flatMap(([key, { def }]) =>
         def.triggers
           .filter((trigger) => functionAt(trigger.function, functions) === at)
           .map((trigger) => ({ key, table: def, trigger })),

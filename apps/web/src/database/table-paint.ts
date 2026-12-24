@@ -11,8 +11,10 @@
 // that does not change on the screen, and no row.
 import type { BlockDef, ColumnDef, TableDef, TypeDef, ViewDef } from '@applied/contracts/database';
 import {
+  EMPTY,
   ICON,
   keyRank,
+  MARK_GAP,
   NAME_SIZE,
   NOTE_SIZE,
   RADIUS,
@@ -95,9 +97,8 @@ const FAR_PAD = { x: 7, y: 5 } as const;
 const LEAST_CORNER_PX = 4;
 // A letter's height over its baseline, as a share of its size, halved: what centres a line
 const HALF_CAPITAL = 0.36;
-// The room after a name's icon, after its schema and before its marks (board.database-layout.ts)
+// The room after a name's icon and after its schema (board.database-layout.ts)
 const NAME_GAP = 5;
-const MARK_GAP = 5;
 const ONCE = 12;
 // From one sign at the right of a name to the next, and between the first and the name
 const SIGN_STEP = ICON + 3;
@@ -105,7 +106,14 @@ const SIGN_GAP = 8;
 // A key column's place in the key, after its name: its size and the room before it
 const RANK_SIZE = 10;
 const RANK_GAP = 5;
-const DOES = { read: 'view', add: 'plus', change: 'pen', delete: 'trash' } as const;
+const DOES = {
+  read: 'view',
+  add: 'plus',
+  change: 'pen',
+  delete: 'trash',
+  reference: 'link',
+  'add triggers': 'bolt',
+} as const;
 // The rows of a view just made say what goes there
 const TO_SAY = 'Reads';
 // The least width of a view's card, in CSS pixels, for its icon to stand before its name from afar
@@ -396,26 +404,28 @@ class Pen {
     }
   }
 
-  // What stands between a table's name and its state: the signs that it has triggers and that its rows are
+  // What stands between a block's name and its state: the signs that it has triggers and that its rows are
   // filtered, whose room is the layout's; or, while a role is lit, what it may do there, which may take some of
-  // the name's room: where that then ends
+  // the name's room: where that then ends. The four things done to rows alone, the card saying the rest, but
+  // for a role that may do none of them
   private signs(pale: string): number | undefined {
-    const { layout, may } = this.block;
+    const { layout, may: all } = this.block;
 
-    if (!may) {
-      if ('handles' in layout) {
-        for (const [name, at] of [
-          ['bolt', layout.triggers],
-          ['shield', layout.filtered],
-        ] as const) {
-          if (at) {
-            this.icon(name, at, pale);
-          }
+    if (!all) {
+      for (const [name, at] of [
+        ['bolt', layout.triggers],
+        ['shield', 'handles' in layout ? layout.filtered : null],
+      ] as const) {
+        if (at) {
+          this.icon(name, at, pale);
         }
       }
 
       return undefined;
     }
+
+    const rows = all.filter(({ does }) => does !== 'reference' && does !== 'add triggers');
+    const may = rows.length > 0 ? rows : all;
 
     const { card, name, state } = layout;
     const end = state ? state.x - SIGN_GAP : layout.width - (card.y > 0 ? 0 : layout.icon.x);
@@ -542,7 +552,7 @@ class Pen {
     const columns = def.kind === 'view' ? def.columns : [];
 
     layout.rows.forEach((row, at) => {
-      const { text = '', note = '', of } = words[at] ?? {};
+      const { text = '', note = '', empty = false, of } = words[at] ?? {};
       const middle = row.y + row.height / 2;
       const icon = { x: 11, y: middle - ICON / 2, width: ICON, height: ICON };
 
@@ -570,10 +580,23 @@ class Pen {
       const box = { ...row, x: 33, width: row.width - 44 };
       const said = of === 'reads' && text === '' ? TO_SAY : text;
       const ink = of === 'condition' || said !== text ? PALE : INK;
-      const written = this.text(said, box, NAME_SIZE * grow, ink, 400);
+      // The mark of what may be empty has its place at the end, where a table's column has it
+      const mark = empty ? MARK_GAP + EMPTY : 0;
+      const written = this.text(
+        said,
+        { ...box, width: box.width - mark },
+        NAME_SIZE * grow,
+        ink,
+        400,
+      );
+
+      if (empty) {
+        const last = { ...box, x: box.x + box.width - EMPTY, width: EMPTY + 2 };
+        this.text('?', last, NOTE_SIZE * grow, PALE, 400);
+      }
 
       if (note !== '') {
-        const rest = { ...box, x: box.x + written + 12, width: box.width - written - 12 };
+        const rest = { ...box, x: box.x + written + 12, width: box.width - written - 12 - mark };
         this.text(note, rest, NOTE_SIZE * grow, own ? OWN : PALE, 400, 'right');
       }
 
