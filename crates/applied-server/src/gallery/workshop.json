@@ -8,6 +8,85 @@
       "name": "tables",
       "changes": [
         {
+          "op": "set_extensions",
+          "extensions": ["citext", "pg_trgm"]
+        },
+        {
+          "op": "add_role",
+          "name": "mechanic",
+          "purpose": "Does the repairs, in one of the two workshops"
+        },
+        {
+          "op": "add_role",
+          "name": "storekeeper",
+          "purpose": "Keeps the shelf and orders the parts"
+        },
+        {
+          "op": "add_role",
+          "name": "office",
+          "purpose": "Takes the requests and follows the dates"
+        },
+        {
+          "op": "add_function",
+          "name": "refuse_deletion",
+          "purpose": "Refuses the deletion: what the workshop went through stays known"
+        },
+        {
+          "op": "add_function",
+          "name": "refuse_reopening",
+          "purpose": "Refuses that a repair that is done goes back"
+        },
+        {
+          "op": "add_function",
+          "name": "move_stock",
+          "purpose": "Takes the parts from the shelf, or puts them back, for who may not write there",
+          "definer": true
+        },
+        {
+          "op": "add_function",
+          "name": "open_repair",
+          "takes": "serial varchar(24), due date",
+          "gives": "bigint",
+          "purpose": "Asks for a repair and gives its number",
+          "rights": [
+            {
+              "role": "office",
+              "can": ["execute"]
+            },
+            {
+              "role": "mechanic",
+              "can": ["execute"]
+            },
+            {
+              "role": "public",
+              "revoked": ["execute"]
+            }
+          ],
+          "definer": true
+        },
+        {
+          "op": "add_function",
+          "name": "days_to_wait",
+          "takes": "part varchar(16)",
+          "gives": "smallint",
+          "purpose": "How long until a part that is missing arrives",
+          "rights": [
+            {
+              "role": "storekeeper",
+              "can": ["execute"]
+            },
+            {
+              "role": "office",
+              "can": ["execute"]
+            },
+            {
+              "role": "public",
+              "revoked": ["execute"]
+            }
+          ],
+          "definer": true
+        },
+        {
           "op": "add_group",
           "name": "The repairs",
           "purpose": "What is asked, on which machine, and with what"
@@ -50,6 +129,30 @@
             {
               "name": "model",
               "type": "varchar(40)"
+            },
+            {
+              "name": "site",
+              "type": "varchar(16)",
+              "purpose": "The workshop that looks after it"
+            }
+          ],
+          "triggers": [
+            {
+              "name": "keep_machines",
+              "when": "before",
+              "on": ["delete"],
+              "function": "refuse_deletion",
+              "purpose": "A machine is never deleted: its repairs name it"
+            }
+          ],
+          "rights": [
+            {
+              "role": "mechanic",
+              "can": ["select"]
+            },
+            {
+              "role": "office",
+              "can": ["select", "insert", "update"]
             }
           ]
         },
@@ -69,6 +172,11 @@
               "name": "serial_no",
               "references": "machines",
               "onDelete": "restrict"
+            },
+            {
+              "name": "site",
+              "type": "varchar(16)",
+              "purpose": "The workshop that does it"
             },
             {
               "name": "fault_ref",
@@ -98,6 +206,54 @@
               "condition": "state <> 'done'",
               "purpose": "The list on the workshop's wall"
             }
+          ],
+          "triggers": [
+            {
+              "name": "keep_repairs",
+              "when": "before",
+              "on": ["delete"],
+              "function": "refuse_deletion",
+              "purpose": "A repair is never deleted"
+            },
+            {
+              "name": "done_stays_done",
+              "when": "before",
+              "on": ["update(state)"],
+              "function": "refuse_reopening",
+              "purpose": "A repair that is done is never opened again",
+              "condition": "old.state = 'done'"
+            }
+          ],
+          "filtered": true,
+          "policies": [
+            {
+              "name": "own_workshop",
+              "roles": ["mechanic"],
+              "using": "site = current_setting('app.site')",
+              "purpose": "A mechanic sees the repairs of their own workshop"
+            },
+            {
+              "name": "both_workshops",
+              "roles": ["office", "storekeeper"],
+              "using": "true",
+              "purpose": "The office and the storekeeper see them all"
+            }
+          ],
+          "rights": [
+            {
+              "role": "office",
+              "can": ["select", "insert", "update(due_on)"]
+            },
+            {
+              "role": "mechanic",
+              "can": ["select", "update(state)"],
+              "revoked": ["delete"],
+              "purpose": "Says how far it is, and nothing else"
+            },
+            {
+              "role": "storekeeper",
+              "can": ["select"]
+            }
           ]
         },
         {
@@ -116,12 +272,33 @@
               "name": "part_no",
               "key": true,
               "references": "spares",
-              "onDelete": "restrict"
+              "onDelete": "restrict",
+              "referencesName": "order_parts_spare_fkey"
             },
             {
               "name": "quantity",
               "type": "integer",
               "check": "quantity > 0"
+            }
+          ],
+          "keyOrder": ["part_no", "order_id"],
+          "triggers": [
+            {
+              "name": "follow_the_shelf",
+              "when": "after",
+              "on": ["insert", "delete"],
+              "function": "move_stock",
+              "purpose": "The shelf says what is left once a repair has taken its parts"
+            }
+          ],
+          "rights": [
+            {
+              "role": "mechanic",
+              "can": ["select", "insert", "delete"]
+            },
+            {
+              "role": "storekeeper",
+              "can": ["select"]
             }
           ]
         },
@@ -137,6 +314,11 @@
               "key": true
             },
             {
+              "name": "site",
+              "type": "varchar(16)",
+              "purpose": "The workshop whose shelf it is on"
+            },
+            {
               "name": "supplier_id",
               "references": "suppliers",
               "onDelete": "restrict"
@@ -145,6 +327,32 @@
               "name": "left_over",
               "type": "integer",
               "purpose": "Under two, it is ordered again"
+            }
+          ],
+          "filtered": true,
+          "policies": [
+            {
+              "name": "own_shelf",
+              "roles": ["mechanic"],
+              "actions": ["select"],
+              "using": "site = current_setting('app.site')",
+              "purpose": "A mechanic sees the shelf of their own workshop"
+            },
+            {
+              "name": "every_shelf",
+              "roles": ["storekeeper"],
+              "using": "true",
+              "purpose": "The storekeeper keeps both"
+            }
+          ],
+          "rights": [
+            {
+              "role": "storekeeper",
+              "can": ["select", "insert", "update"]
+            },
+            {
+              "role": "mechanic",
+              "can": ["select"]
             }
           ]
         },
@@ -162,13 +370,91 @@
             },
             {
               "name": "name",
-              "type": "varchar(80)",
+              "type": "citext",
               "unique": true
             },
             {
               "name": "days",
               "type": "smallint",
               "purpose": "From the order to the parcel, as it was the last times"
+            }
+          ],
+          "triggers": [
+            {
+              "name": "keep_suppliers",
+              "when": "before",
+              "on": ["delete"],
+              "function": "refuse_deletion",
+              "purpose": "A supplier is never deleted: its parts name it"
+            }
+          ],
+          "rights": [
+            {
+              "role": "storekeeper",
+              "can": ["select", "insert", "update"]
+            }
+          ]
+        },
+        {
+          "op": "add_view",
+          "name": "open_orders",
+          "group": "The repairs",
+          "purpose": "The repairs still to do",
+          "reads": ["orders"],
+          "condition": "state <> 'done'",
+          "caller": true,
+          "rights": [
+            {
+              "role": "mechanic",
+              "can": ["select"]
+            },
+            {
+              "role": "office",
+              "can": ["select"]
+            }
+          ]
+        },
+        {
+          "op": "add_view",
+          "name": "late_orders",
+          "group": "The repairs",
+          "purpose": "To call back before the machine’s owner does",
+          "reads": ["open_orders"],
+          "condition": "due_on < current_date",
+          "state": "planned",
+          "rights": [
+            {
+              "role": "office",
+              "can": ["select"]
+            }
+          ]
+        },
+        {
+          "op": "add_view",
+          "name": "to_buy",
+          "group": "The shelf",
+          "purpose": "What runs out, and who to ask",
+          "reads": ["spares", "suppliers"],
+          "condition": "left_over < 2",
+          "columns": [
+            {
+              "name": "part_no",
+              "type": "varchar(16)"
+            },
+            {
+              "name": "supplier",
+              "type": "citext"
+            },
+            {
+              "name": "days",
+              "type": "smallint",
+              "purpose": "How long the parcel takes"
+            }
+          ],
+          "rights": [
+            {
+              "role": "storekeeper",
+              "can": ["select"]
             }
           ]
         }

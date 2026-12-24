@@ -269,3 +269,14 @@ Both read `engine.database.model`: `tables`, `types`, **`views`** and **`page`**
 - **To know:** the undo of a role renamed selects the tables that named it, as any undo of blocks does, so the panel is
   then theirs.
 - **The first script:** 441.8 KB of 442; the panels are still loaded on demand.
+
+### BE4: the example's page
+
+- **The workshop's data** (`gallery/workshop.json`) now shows what a page holds, on its five tables: three views (one
+  filtered, one with its own columns, one planned), triggers of which one function serves three tables, two called
+  functions, three roles, a right on one column, one taken back, rules on the rows of two tables, two extensions, the key
+  of `order_parts` in an order of its own and its foreign key to `spares` named.
+- **For the rules**, `machines`, `orders` and `spares` gained a `site`: two workshops. `suppliers.name` is `citext`.
+- **One mark on purpose:** `machines` holds the `site` two others filter by and is not filtered. It is the one thing under
+  To check; the example's test expects it alone.
+- **Looked at** in the app at 100 % and at 50 %, the farthest a database page goes: nothing overlaps, the console is clean.
