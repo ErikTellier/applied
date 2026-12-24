@@ -1,0 +1,176 @@
+# One simple app: write first, settings beside the object, and what was missing
+
+- **Status:** Proposed on 2026-12-24, waiting for the user's approval. Nothing is built.
+- **Depends on:** `whiteboard-shell.md`, `layers-and-modes.md`, `quick-connect.md`, `rich-text.md`, `copy-paste.md`,
+  `variables-and-prefabs.md` (Play), `variables-pages.md`, `database-diagram.md`, `mcp.md`, all built.
+- **What it adds, plainly:** no new kind of page. The same app with fewer buttons; writing on the board makes the objects;
+  a bar above each drawn screen (play here, start again, full screen, download); a small table, checkboxes, `@` links and
+  pinned remarks on a whiteboard. **What goes away:** the Advanced mode, Play at the top, the count of what is wrong, the
+  dock of the variables page.
+- **Drawings:** the canvas https://claude.ai/artifact/MgUhB4wc52K2wTxLZsbtJA (page "À essayer" is played, "L'app" shows the
+  whole app) and the design system https://claude.ai/artifact/Me9N8UkdoPVpU3F7uD4NWp.
+
+## Objective
+
+A project must be written down as fast as it is thought, and the app must stay as deep as it is today. Each kind of page
+grew its own panels, keys and buttons; this step makes them one, then adds what a comparison with Claude's Design and
+Whiteboard artifacts showed to be missing and useful.
+
+The measure is speed: in the prototype, five linked boxes, a note, a value and two tables take 5 clicks.
+
+## Use cases
+
+1. **A project from nothing.** They name it, choose Software, and write: five linked boxes with Tab, a question, a value.
+2. **A list they already have.** They paste ten lines from an email: ten boxes. They paste cells from a spreadsheet: a table.
+3. **A prototype shown to someone.** They press the triangle above "Home", use it where it stands, start again, go full
+   screen, then download it as a page that plays and send that file.
+4. **A project followed.** The plan is a list of checkboxes, each leading to its page with `@`. A remark on a box asks a
+   question; their agent answers it there.
+5. **A rare setting.** They choose a box, press Ctrl+I, type "blur" in "Add a setting".
+
+## Key functionality
+
+### A. The same screen everywhere
+
+1. **The top bar** holds Back, Undo, the path, the zoom and the panel's button. No Advanced, no Play, no count.
+2. **The dock** has six tools: Select (V), Shape (R), Arrow (A), Text (T), Note (N), Everything else (/). The others keep
+   their keys and are behind the last one; Hand is the space bar held.
+3. **A database page** has the same six places, its own objects in them (a table, a relation, a type).
+4. **A variables page has no dock.** It is a sheet: each section ends with an open line, `Propeller = 85 g` then Enter adds
+   the value and opens the next line; pasted lines each become one.
+5. **The object's bar** stands beside what is chosen, with three to five settings and "all its settings". It is the bar of
+   `whiteboard-shell.md` §5, shortened, on every kind of page. Going over a colour shows it on the object; leaving puts it back.
+6. **The panel** is closed until asked (Ctrl+I) and stays as it was left. It shows the settings that differ from the
+   default and the few everyone uses, then one field, "Add a setting", that finds every other one.
+7. **The Advanced mode is removed**, with what it kept in the browser. No setting is lost: each is reached by item 6.
+8. **What is wrong** is a mark on the object, said in its panel. Typing "to check" in the search lists them all.
+
+### B. Writing first
+
+9. **A click on the empty board, with nothing chosen, opens a line to write in.** With something chosen, a click only
+   unchooses, as today. A letter is a tool's key only while no line is open.
+10. **The words say what it is:** a few words, a box; ending with `?`, a note; `x = y`, a value. A small row under the line
+    changes the guess. On a database page the first line names a table, the next ones its columns, their types guessed.
+11. **Tab** makes the next one on the right, linked, with the same look; **Enter** another below; **Esc** ends.
+    A line left empty leaves nothing behind.
+12. **Pasting:** several lines make one box each, laid out in a column, in one undo step; cells make a table (D). A text of
+    several sentences stays one box, as today: a line is a box's when every line is under 80 characters.
+13. **A new project** is named, then starts from Software, Object, Organisation or Nothing, with its pages ready.
+
+### C. The bar above a drawn screen
+
+14. It shows above a frame that is a screen: one with a device's size, or one that leads to another. At rest: its name and
+    Play. Under the pointer, chosen or playing: everything below. It keeps its size at any zoom.
+15. **Play here** plays the screen where it stands, in its frame, the rest of the board staying as it is. Stop, or Esc,
+    puts the drawing back. A Play never changes the project, as today.
+16. **Start again** shows once something was pressed, and puts the screen back as drawn.
+17. **Full screen** goes on from the same place, on the whole display; Esc comes back to the board, still playing.
+18. **Download** offers:
+
+    | Choice                  | File   | What it is                                                                                            |
+    | ----------------------- | ------ | ----------------------------------------------------------------------------------------------------- |
+    | Picture                 | PNG    | the screen at its size                                                                                |
+    | Picture, twice as sharp | PNG 2x | the same, twice as large                                                                              |
+    | Page to print           | PDF    | one page of the screen's size, holding the sharp picture                                              |
+    | Page that plays         | HTML   | one file, opened without applied: this screen and those it leads to, with their links, Back, overlays |
+    | Every screen            | ZIP    | the sharp pictures of all the page's screens                                                          |
+
+19. **More:** copy as a picture, copy the link, the project starts here, duplicate.
+20. Ctrl+Alt+P plays the chosen screen. The Play button at the top and those of the inspector are removed; the links between
+    screens stay in the panel.
+
+### D. A small table
+
+21. A table is **one object** of a whiteboard: rows and columns of short texts, the first row its head. Tab and the arrows go
+    through the cells, Enter goes down, Tab in the last cell adds a row. A column is widened by its edge.
+22. It has a fill by cell and an alignment by column. It has **no formulas, sort or filter**: that is the Table page, set
+    aside on 2026-12-23.
+
+### E. Text that links
+
+23. **Checkboxes and numbered lists:** `[] ` and `1. ` at the start of a line. A press on the square ticks it, without editing.
+24. **`@`** in any text of a board opens a list of pages, objects with a name and values. A page's name follows its
+    renaming; a value shows what it is worth now. A press goes there. What was deleted shows struck through.
+25. **A web address** is a link; a paste of an address over chosen words makes them one. Ctrl+press opens it in the browser.
+26. **Copy the link** of an object, in its menu: pasted in a text of the project, it is an `@`.
+
+### F. Remarks
+
+27. **C** then a press pins a remark on an object or a place. It follows its object. It holds a thread; "Settled" hides it.
+28. **The person's agent** reads the open remarks and answers through the MCP. applied has no AI inside: the answer comes
+    when the person asks their agent. An answer says who wrote it.
+29. Remarks are not in a Play nor in a download. The search lists them with "remarks".
+
+### G. Tidying
+
+30. **Tidy up** (menu, several chosen): puts them in rows and columns, at one gap, moving each as little as it can.
+31. **Find and replace,** on this page or all of them, shows what will change, then does it in one undo step for each page.
+32. **An eraser** (E) for pencil strokes only.
+33. **The list of shortcuts** (Ctrl+/), written from the commands' own table, so it is never out of date.
+
+## Technical requirements and design
+
+- **The design system is the source.** Its tokens replace the shell's own values, and its pieces are the components of
+  `apps/web/src/ui/`. The four panels of today (shape, database, variables, page) are drawn from them.
+- **One table of settings:** each described once (name, words that find it, objects it applies to, default, control). The
+  bar, the panel, "Add a setting" and Ctrl+K read it. `advanced.tsx` and `mode.ts` go.
+- **Writing first** is pure logic, unit tested apart from PixiJS: a text and the kind of page in, objects out. It creates in
+  one batch through the engine's creation path, as a quick connect does.
+- **Play here** reuses the session of `play.ts`; only where it is drawn changes, the frame's box in place of the window.
+- **Pictures** are drawn by the board's own renderer, off screen at the size asked, so a file shows what the board shows.
+  Nothing is sent anywhere. The desktop app asks where to save, by its own dialog.
+- **The page that plays** is made of the screens' sharp pictures with the links' places over them. A variant changed by a
+  press and a frame that scrolls are not carried in this step; the menu says so when the screen uses one.
+- **Data:** a new kind of brick for the table, its cells in one stored text; two tables for remarks and their answers; the
+  `@`, the links and the checkboxes in the text's own form (`rich-text.md`). Each is a migration that keeps existing files.
+- **Agents (MCP):** every addition has its tool in the same step: a table, checkboxes, `@`, remarks (list, answer, settle).
+- **Performance:** nothing allocated per frame. The object's bar and the screens' bars are placed when the view or the
+  selection changes; screens' bars only for those in sight, thirty at most. Tables and `@` are drawn as the other texts are.
+  Panels and menus load on first use, so the first script does not grow.
+
+## How it is built
+
+Three lanes at most run together, each on its own files. Every step is usable alone and merged alone.
+
+| Step | What                                                        | With                          |
+| ---- | ----------------------------------------------------------- | ----------------------------- |
+| 1    | Design system in the code, one table of settings (A 1 to 8) | alone: the others stand on it |
+| 2    | Writing first, pasted lists (B)                             | 3 and 4                       |
+| 3    | The screens' bar, Play here, downloads (C)                  | 2 and 4                       |
+| 4    | Text that links (E)                                         | 2 and 3                       |
+| 5    | The small table and pasted cells (D)                        | 6 and 7                       |
+| 6    | Remarks (F)                                                 | 5 and 7                       |
+| 7    | Tidying (G)                                                 | 5 and 6                       |
+
+## Acceptance criteria
+
+1. The scenario of the prototype (five linked boxes, a note, a value, two tables of the same columns) is played in the real
+   app in at most 5 clicks.
+2. No page shows Advanced, a Play button at the top or a count of what is wrong; a variables page shows no dock.
+3. Every setting the Advanced mode showed is found by its name in "Add a setting": a test goes through the whole table.
+4. Ten pasted lines make ten boxes, and one Ctrl+Z takes them all away. Pasted cells make a table with the same cells.
+5. A screen plays in its frame, starts again, goes full screen and back at the same place; the project is unchanged after.
+6. The five downloads open: the pictures have the sizes said; the page that plays goes from screen to screen in a browser
+   with applied closed.
+7. A page renamed is renamed in every `@` that names it; a deleted one shows struck through.
+8. An agent lists a remark, answers it, and the answer shows on the open board within 2 s.
+9. A file made before this step opens with nothing lost, and looks the same.
+10. `pnpm check:full` passes; `pnpm bench:merge` stays within the baseline at each merge that touches a hot path.
+
+## Out of scope
+
+- **Import of other tools' files**, still refused. The downloads of C are the one way out, asked for on 2026-12-24.
+- Video, stickers, votes, a timer, live sharing with cursors.
+- A small working page set on the board (HTML that runs): later.
+- The Table page with its formulas. The comparison of a database page with the real database: its own spec.
+
+## Open questions
+
+1. **The page that plays, made of pictures** (recommended: exact, small to build, but its words cannot be selected), or
+   rebuilt as real HTML (words can be selected and it can stretch; a much larger step, and it may differ from the board)?
+2. **The keys C and E:** C for a remark and E for the eraser are not in the board's table of tool keys
+   (`board-engine.ts`). Is another pair wanted?
+
+## Validation
+
+Approved by: _waiting_
