@@ -24,6 +24,7 @@ import type { ShellStore, Tool } from '../../board/shell-store.js';
 import type { PageMark } from '../../api/database.js';
 import type { BoardDatabase } from '../board-database.js';
 import type { DatabaseDraft, Joined } from '../draft.js';
+import type { Lighting } from '../focus.js';
 import type { BlockPart } from '../hover.js';
 import type { Shown } from '../states.js';
 import {
@@ -57,7 +58,10 @@ import { splitType } from './types-offered.js';
 export interface DeskHost {
   tables: BoardDatabase;
   editor: Pick<BoardEditor, 'keyNow' | 'arrowRoute'>;
-  selection: Pick<Selection, 'alone' | 'selected' | 'selectOnly' | 'busy' | 'editing' | 'isLocked'>;
+  selection: Pick<
+    Selection,
+    'alone' | 'selected' | 'selectOnly' | 'busy' | 'editing' | 'isLocked' | 'version'
+  >;
   shell: Pick<ShellStore, 'get' | 'subscribe'>;
   history: { begin: () => void; end: () => void };
   view: () => View;
@@ -105,6 +109,8 @@ export interface DeskState {
   marks: readonly PageMark[];
   states: Readonly<Record<Shown, number>>;
   only: Shown | undefined;
+  /** The role or the function whose tables are lit. */
+  lighting?: Lighting | undefined;
   /** What the Relation tool draws next, while it is the tool in use. */
   relating?: Relating | undefined;
 }
@@ -1055,6 +1061,11 @@ export class DatabaseDesk {
     this.host.tables.showOnly(state);
   }
 
+  /** What a role may touch, or the tables a function serves, lit alone; undefined for neither. */
+  light(focus: Lighting | undefined): void {
+    this.host.tables.light(focus);
+  }
+
   /** The view moved to what a mark is on, selected. */
   goToMark(mark: PageMark): void {
     this.host.tables.goTo(mark);
@@ -1302,7 +1313,15 @@ export class DatabaseDesk {
   // The page's database, and what of it is selected, read again
   private sync(): void {
     const { selection, tables } = this.host;
-    const { model } = tables;
+    const { model, view } = tables;
+
+    // Something selected since: the panel that asked for the light has gone, and with it what would end it. Told
+    // of it, the desk is back here
+    if (view.lighting && selection.selected.size > 0 && selection.version !== view.lightingSince) {
+      tables.light(undefined);
+      return;
+    }
+
     const { alone } = selection;
     const was = this.state;
     const now = alone === undefined ? undefined : this.targetOf(alone, model);
@@ -1343,6 +1362,7 @@ export class DatabaseDesk {
       marks: tables.marks,
       states: tables.view.states,
       only: tables.view.only,
+      lighting: tables.view.lighting,
       target,
       several:
         alone === undefined &&

@@ -2,8 +2,9 @@
 // blocks and the relations left lit when it is pointed at or selected, the rest being dimmed, and the rows
 // that carry the tie. Pure: hover.ts says what is pointed at, view.ts lights it up.
 import { namedAt, type TypeDef } from '@applied/contracts/database';
-import { readersOf, readsOf } from './access.js';
+import { readersOf, readsOf, touchedBy, triggersUsing } from './access.js';
 import type { DatabaseModel, TypeBlock } from './model.js';
+import { sameName } from './table-edits.js';
 
 /** What is pointed at or selected: a block, with one of its columns or none, or a relation. */
 export type Target =
@@ -15,6 +16,10 @@ export interface Focus {
   relations: ReadonlySet<string>;
   rows: readonly { key: string; column: number }[];
 }
+
+/** What the page's panel asks to have lit, which no block is: a role, by its name ("public" for everyone), or a
+ * function, by its number. */
+export type Lighting = { kind: 'role'; role: string } | { kind: 'function'; id: number };
 
 /** Which type of the page a column's word names: its key and its block; undefined for none. */
 export type TypeOf = (word: string) => TypeBlock | undefined;
@@ -173,4 +178,52 @@ export function keptLit(focus: Focus | undefined, selected: readonly Target[]): 
     blocks: new Set([...focus.blocks, ...of('block')]),
     relations: new Set([...focus.relations, ...of('relation')]),
   };
+}
+
+const NOTHING: ReadonlySet<string> = new Set();
+
+/**
+ * lightingOf
+ *
+ * Args:    lighting: a role or a function; model: the page's
+ * Returns: what it lights: the tables and the views a role may do something on, by a line of its own (one that
+ *          only takes back lights nothing); the tables whose triggers call the function. No relation: they are
+ *          not what is asked
+ */
+export function lightingOf(lighting: Lighting, model: DatabaseModel): Focus {
+  const keys =
+    lighting.kind === 'role'
+      ? [...touchedBy(model, lighting.role).blocks.values()].flatMap(({ key, may }) =>
+          may ? [key] : [],
+        )
+      : triggersUsing(model, lighting.id).map(({ key }) => key);
+
+  return { blocks: new Set(keys), relations: NOTHING, rows: [] };
+}
+
+/**
+ * lightingKept
+ *
+ * Args:    lighting: what is lit; was: the page before a change; now: the page after it
+ * Returns: the same, under its new name for a role called otherwise meanwhile; undefined once it is gone
+ */
+export function lightingKept(
+  lighting: Lighting,
+  was: Pick<DatabaseModel['page'], 'roles'>,
+  now: Pick<DatabaseModel['page'], 'roles' | 'functions'>,
+): Lighting | undefined {
+  if (lighting.kind === 'function') {
+    return now.functions.some(({ id }) => id === lighting.id) ? lighting : undefined;
+  }
+
+  const { role } = lighting;
+  const known = was.roles.find(({ name }) => sameName(name, role));
+
+  // Everyone, and a role some right names without the page having it
+  if (!known || now.roles.some(({ name }) => sameName(name, role))) {
+    return lighting;
+  }
+
+  const renamed = now.roles.find(({ id }) => id === known.id);
+  return renamed && { kind: 'role', role: renamed.name };
 }

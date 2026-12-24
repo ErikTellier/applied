@@ -133,12 +133,14 @@ export async function opened(): Promise<OpenDesk> {
   const notices: string[] = [];
   const selection = {
     selected,
+    version: 0,
     get alone(): string | undefined {
       return selected.size === 1 ? [...selected][0] : undefined;
     },
     selectOnly: (keys: string[]): void => {
       selected.clear();
       keys.forEach((key) => selected.add(key));
+      selection.version += 1;
       tell();
     },
     busy: false,

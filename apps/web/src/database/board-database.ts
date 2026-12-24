@@ -27,6 +27,7 @@ import type { Rect } from '../board/rect.js';
 import { landedCopies, type Made } from './copies.js';
 import { DatabaseStore } from './database-store.js';
 import { DatabaseDraft } from './draft.js';
+import type { Lighting } from './focus.js';
 import { Lanes } from './lanes.js';
 import { linkedColumns, type DatabaseModel } from './model.js';
 import { PageDefinition } from './page-definition.js';
@@ -162,6 +163,7 @@ export class BoardDatabase {
       this.page = id;
       this.marks = [];
       this.readAt = 0;
+      this.view.lighting = undefined;
       this.store.open(region, level);
       this.store.setPage(this.definition.def);
       this.reading?.abort();
@@ -276,6 +278,19 @@ export class BoardDatabase {
   /** What is of one state shown alone, the rest left faint; undefined for the whole page. */
   showOnly(state: Shown | undefined): void {
     this.view.showOnly(state);
+    this.tell();
+  }
+
+  /**
+   * light
+   *
+   * Args:    focus: a role by its name, a function by its number; undefined for neither
+   * Purpose: what the role may touch, or the tables whose triggers call the function, lit and the rest
+   *          dimmed, over the state shown alone, until another is asked, something is selected on the board,
+   *          it leaves the page or the page is left. `view.lighting` is what is lit now, told by onChange()
+   */
+  light(focus: Lighting | undefined): void {
+    this.view.lightUp(focus);
     this.tell();
   }
 

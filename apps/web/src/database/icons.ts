@@ -4,6 +4,10 @@
 // its type.
 import { namedAt, type ColumnDef, type TypeDef } from '@applied/contracts/database';
 
+// An eye: what is seen of a page, and a view, which sees a table through a condition
+const EYE =
+  'M3 12s3.5-6 9-6 9 6 9 6-3.5 6-9 6-9-6-9-6zM12 9.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0 -5z';
+
 export const ICONS = {
   table: 'M4 5h16v14H4zM4 10h16M10 10v9',
   key: 'M8 8a4 4 0 1 0 0 8 4 4 0 0 0 0 -8zM12 12h9M17.5 12v3.5',
@@ -28,8 +32,7 @@ export const ICONS = {
   inPlace: 'M4 6h16v12H4z',
   planned: 'M4 9V6h3M10.5 6h3M17 6h3v3M20 15v3h-3M13.5 18h-3M7 18H4v-3',
   remove: 'M4 6h16v12H4zM4 18L20 6',
-  everything:
-    'M3 12s3.5-6 9-6 9 6 9 6-3.5 6-9 6-9-6-9-6zM12 9.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0 -5z',
+  everything: EYE,
   arrange: 'M4 4h6v6H4zM14 4h6v4h-6zM14 12h6v8h-6zM4 14h6v6H4z',
   manyToOne: 'M4 7l6 5-6 5M4 12h16M17 8v8',
   oneToOne: 'M4 12h16M7 8v8M17 8v8',
@@ -37,6 +40,18 @@ export const ICONS = {
   manyToMany: 'M4 7l6 5-6 5M4 12h16M20 7l-6 5 6 5',
   enforced: 'M4 12h16',
   unenforced: 'M4 12h.01M9.3 12h.01M14.7 12h.01M20 12h.01',
+  // What a database does and who may touch it (docs/specs/database-behaviour.md)
+  view: EYE,
+  bolt: 'M13 3L6 13.5h5L10.5 21 18 10.5h-5.5z',
+  shield: 'M12 3.5l7 2.5v5.5c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6z',
+  role: 'M12 5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0 -7zM5.5 19.5c.8-3.5 3.5-5 6.5-5s5.7 1.5 6.5 5',
+  function: 'M14 5c-3 0-3 2-3.5 5L9 17c-.5 2.5-1.5 3-3 3M7.5 11h7',
+  filter: 'M5 6h14l-5.5 7v5l-3 1.5V13z',
+  pen: 'M5 19l1-4L16 5l3 3L9 18zM14 7l3 3',
+  trash: 'M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12',
+  before: 'M4 12h9M10 8.5l4 3.5-4 3.5M18 6v12',
+  after: 'M6 6v12M10 12h9M16 8.5l4 3.5-4 3.5',
+  extension: 'M5 9h4a2 2 0 1 1 4 0h4v4a2 2 0 1 1 0 4v3H5z',
   slip: 'M4 15c1.5-3 3-3 4 0s2.5 3 4 0 2.5-3 4 0 2.5 3 4 0',
 } as const;
 

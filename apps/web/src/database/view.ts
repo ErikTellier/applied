@@ -20,7 +20,17 @@ import type { Selection } from '../board/selection.js';
 import { BlockLayer, type PictureFrame } from './block-picture.js';
 import { eachBlock, type SeenBlock } from './blocks.js';
 import { FarTitles } from './far-titles.js';
-import { focusOf, keptLit, typesOf, type Focus, type Target, type TypeOf } from './focus.js';
+import {
+  focusOf,
+  keptLit,
+  lightingKept,
+  lightingOf,
+  typesOf,
+  type Focus,
+  type Lighting,
+  type Target,
+  type TypeOf,
+} from './focus.js';
 import {
   columnOf,
   HANDLES_FROM,
@@ -88,6 +98,12 @@ export class DatabaseView {
   /** The one state shown, undefined for the whole page, and how many things there are of each. */
   only: Shown | undefined;
   states: Readonly<Record<Shown, number>> = { planned: 0, remove: 0 };
+  /** The role or the function whose tables are lit, undefined for none. */
+  lighting: Lighting | undefined;
+  /** The selection's version when it was asked: one made since ends it (editing/desk.ts). */
+  lightingSince = -1;
+  // The page's own part as last seen, to follow a role by its number when it is called otherwise
+  private pageSeen: DatabaseModel['page'] | undefined;
   private readonly abort = new AbortController();
   // Where the pointer is on the canvas, in CSS pixels, undefined away from it; whether a button is held
   private pointer: { x: number; y: number } | undefined;
@@ -325,6 +341,20 @@ export class DatabaseView {
       this.only = undefined;
     }
 
+    const { page } = this.host.model();
+
+    if (this.lighting && this.pageSeen && this.pageSeen !== page) {
+      this.lighting = lightingKept(this.lighting, this.pageSeen, page);
+    }
+
+    this.pageSeen = page;
+    this.refocus();
+  }
+
+  /** What a role may touch, or the tables whose triggers call a function, lit alone; undefined for neither. */
+  lightUp(lighting: Lighting | undefined): void {
+    this.lighting = lighting;
+    this.lightingSince = this.stage?.selection.version ?? -1;
     this.refocus();
   }
 
@@ -495,14 +525,16 @@ export class DatabaseView {
     const model = this.host.model();
     const hovered = this.hoverTarget;
     const selected = this.selectedTargets(model);
-    const { only } = this;
-    this.blocks.faint = only !== undefined;
+    const { only, lighting } = this;
+    this.blocks.faint = only !== undefined && lighting === undefined;
     const next = this.hushed
       ? undefined
-      : only !== undefined
-        ? keptLit(inState(model, only), selected)
-        : (keptLit(hovered && focusOf([hovered], model, this.typeOf), selected) ??
-          focusOf(selected, model, this.typeOf));
+      : lighting !== undefined
+        ? lightingOf(lighting, model)
+        : only !== undefined
+          ? keptLit(inState(model, only), selected)
+          : (keptLit(hovered && focusOf([hovered], model, this.typeOf), selected) ??
+            focusOf(selected, model, this.typeOf));
 
     if (next === undefined && this.focus === undefined) {
       return;
