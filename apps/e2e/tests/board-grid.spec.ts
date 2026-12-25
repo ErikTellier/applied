@@ -7,13 +7,14 @@
 // - in a screen played, and in its picture downloaded, it is drawn as on the board;
 // - its fills and alignments set in its bar, which leaves its cells and grips seen, and all of it kept on a reload;
 // - in a frame and in a group, it moves and is copied with them; "@" and an address stay plain words in a cell;
+// - as tall as its rows from the first frame on a board where nothing was drawn, the font not there yet;
 // - tidied up with others, it moves whole and keeps its size;
 // - a remark pinned on it stands beside it, off the cells chosen, the grips and its bar.
 import { readFile } from 'node:fs/promises';
 import type { Page } from '@playwright/test';
 import { BRICK_FILLS, SHAPE_FRAME } from '@applied/contracts/brick';
 import { GRID_MARK } from '@applied/contracts/grid';
-import { E2E } from '../servers.js';
+import { E2E, E2E_SQUARES, seedBoard } from '../servers.js';
 import { reset } from '../support/agents.js';
 import {
   boardFrame,
@@ -254,6 +255,63 @@ test('cells go from a spreadsheet to the board and back', async ({ page }) => {
   await page.keyboard.type('no');
   await expect(cell(page)).toBeHidden();
   expect(await tables(page, last)).toEqual(both);
+});
+
+test.describe('on a board where nothing was drawn yet', () => {
+  // The font is asked for by the first text seen: on another board it is there before the table
+  test.beforeEach(() => {
+    seedBoard(0);
+  });
+  test.afterEach(() => {
+    seedBoard(E2E_SQUARES);
+  });
+
+  async function openBoard(page: Page): Promise<void> {
+    await page.goto('/?stats');
+    await expect(page.getByText(/^An empty/)).toBeVisible();
+    await page.waitForLoadState('networkidle');
+    await page.locator('canvas').first().focus();
+  }
+
+  test('it is as tall as its rows, its first cell open', async ({ page }) => {
+    await openBoard(page);
+    await page.keyboard.press('/');
+    await page.keyboard.type('table');
+    await expect(page.getByRole('button', { name: 'Table', exact: true })).toBeVisible();
+    await page.keyboard.press('Enter');
+    // Three rows, each a line of 20 and its space of 15
+    await expect.poll(async () => (await tables(page, 0))[0]?.height).toBe(105);
+    await expect(cell(page)).toBeFocused();
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Escape');
+    const box = await page.locator('.grid-desk').boundingBox();
+    expect(Math.abs((box?.height ?? 0) - 105)).toBeLessThanOrEqual(1);
+  });
+
+  test('its height is put right once the font is there, no step of the history', async ({
+    page,
+  }) => {
+    await openBoard(page);
+    let go = (): void => undefined;
+    const gone = new Promise<void>((resolve) => {
+      go = resolve;
+    });
+    await page.route(/\.woff2/u, async (route) => {
+      await gone;
+      await route.continue();
+    });
+    // Narrow letters, which take less room than what is guessed of them
+    await paste(page, `Part\tNote\nCamera\t${'ill '.repeat(8)}`);
+    await expect.poll(async () => (await tables(page, 0))[0]?.height).toBeGreaterThan(70);
+    go();
+    await expect.poll(async () => (await tables(page, 0))[0]?.height).toBe(70);
+
+    // One step takes it away, and one brings it back as tall as its rows
+    await page.keyboard.press('Control+z');
+    await expect.poll(async () => (await tables(page, 0)).length).toBe(0);
+    await page.keyboard.press('Control+Shift+z');
+    await expect.poll(async () => (await tables(page, 0))[0]?.height).toBe(70);
+  });
 });
 
 test('it is drawn in a screen played and in its picture', async ({ page }) => {

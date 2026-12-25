@@ -222,7 +222,9 @@ Approved by the user on 2026-12-24.
 - It is a new kind of brick, a **grid** (shape 12, apart from a database's table), whose text holds everything: a line of
   column widths, alignments and cell fills, then a line a row, its cells parted by tabs. 50 columns, 500 rows, 1,000
   characters a cell and 100,000 in all. A migration widens the two limits of the board's file; no brick is written again.
-- Its height is always its rows', so it is resized by its width alone. It does not turn.
+- Its height is always its rows', so it is resized by its width alone. It does not turn. On a board where nothing was
+  drawn yet, the font is not there: the table is laid out with rough widths, exact while nothing is written in it, and put
+  right once the font comes, with no step of the history. One saved at another height is put right when it is chosen.
 - "Table" is behind the dock's plus and in Ctrl+K. `/` opens the plus, on the board or in a line nothing is written in yet.
 - Its bar has the fill of the cells chosen with their columns' alignment, the size and colour of its text, and the colour
   of its lines. It hides while a cell is written, and never covers the cells chosen nor the grips. "Add a setting" and

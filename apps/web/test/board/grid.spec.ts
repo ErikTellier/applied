@@ -125,6 +125,8 @@ describe('a small table drawn', () => {
     expect(textHeight(COSTS, 1, 90, measure, SHAPE_GRID)).toBe(145);
     const brick = gridBrick();
     expect(refitted(brick, brick, measure)).toEqual({ height: 105 });
+    // The font not there yet: nothing written, the same height
+    expect(refitted(brick, brick, undefined)).toEqual({ height: 105 });
   });
 
   it('puts its words in their cells, numbers at the right of theirs', () => {

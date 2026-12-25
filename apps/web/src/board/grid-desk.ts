@@ -40,7 +40,7 @@ import {
   writeCells,
 } from './grid-edits.js';
 import { boardPaints, FILL_ROW, TEXT_ROW } from './palette-glsl.js';
-import { refitted } from './refit.js';
+import { refitted, ROUGH_WIDTHS } from './refit.js';
 import { type Selection, target } from './selection.js';
 import { faceFamily, faceWeight } from './text-faces.js';
 import { gridPlaces, lineRatio, type Measure } from './text-layout.js';
@@ -70,6 +70,10 @@ export interface GridHost {
   redo: () => void;
   ref: () => string;
   measure: () => Measure | undefined;
+  /** Once the font is there, asked for if nothing did. */
+  measured: () => Promise<unknown>;
+  /** Changes that are no step of the history. */
+  settle: (changes: EditChange[]) => void;
   select: (keys: string[]) => void;
   focus: () => void;
   shown: () => void;
@@ -130,6 +134,11 @@ export class GridDesk {
   private held: Held | undefined;
   // A column's edge pulled: from where, and the table as it was
   private pulled: { x: number; column: number; grid: Grid } | undefined;
+  // The tables made or written before the font was there, their heights to be put right once it is
+  private readonly rough = new Set<string>();
+  private asked = false;
+  // The last height put right, not tried twice: what lays the table out may hold it to another
+  private tried = '';
   // The button held over the cells
   private taking = false;
 
@@ -158,6 +167,7 @@ export class GridDesk {
       this.leave();
     }
 
+    this.mend();
     this.draw();
   }
 
@@ -286,6 +296,71 @@ export class GridDesk {
     });
   }
 
+  // The font's widths; rough ones until it is there, the table then put right
+  private widths(key: string): Measure {
+    const measure = this.host.measure();
+
+    if (!measure) {
+      this.rough.add(key);
+
+      if (!this.asked) {
+        this.asked = true;
+        void this.host.measured().then(() => {
+          // The board gone meanwhile
+          if (this.root.isConnected) {
+            this.held = undefined;
+            this.follow();
+          }
+        });
+      }
+    }
+
+    return measure ?? ROUGH_WIDTHS;
+  }
+
+  // The tables laid out with rough widths as tall as their rows, now that the font is there
+  private mend(): void {
+    if (this.rough.size === 0 || !this.host.measure() || !this.host.writes()) {
+      return;
+    }
+
+    const keys = [...this.rough];
+    this.rough.clear();
+    keys.forEach((key) => {
+      this.fit(key);
+    });
+  }
+
+  // A table as tall as its rows, whatever made it, with no step of the history: whether it was not
+  private fit(key: string): boolean {
+    const measure = this.host.measure();
+    const now = this.host.keyNow(key);
+    const fields = this.host.fieldsOf(now);
+
+    if (!measure || fields?.shape !== SHAPE_GRID) {
+      return false;
+    }
+
+    const { height = fields.height } = refitted(fields, fields, measure);
+    const change = `${now} ${String(fields.height)} ${String(height)}`;
+
+    if (height === fields.height || change === this.tried) {
+      this.tried = height === fields.height ? '' : change;
+      return false;
+    }
+
+    this.tried = change;
+
+    try {
+      this.host.settle([{ op: 'update', id: target(now), fields: { height } }]);
+    } catch {
+      // Out of the board's extent: it stays as it was
+      return false;
+    }
+
+    return true;
+  }
+
   private make(at: Point, cells?: string[][]): string | undefined {
     const brick = gridBrick(cells);
     const { height = brick.height } = refitted(brick, brick, this.host.measure());
@@ -300,6 +375,7 @@ export class GridDesk {
       return undefined;
     }
 
+    this.widths(ref);
     this.host.select([ref]);
     this.draw();
     return ref;
@@ -310,12 +386,10 @@ export class GridDesk {
     const { selection } = this.host;
     const key = selection.alone;
     const fields = key === undefined || key.startsWith('a') ? undefined : this.host.fieldsOf(key);
-    const measure = this.host.measure();
 
     if (
       key === undefined ||
       fields?.shape !== SHAPE_GRID ||
-      !measure ||
       selection.busy ||
       selection.isLocked(key) ||
       !this.host.writes()
@@ -345,7 +419,7 @@ export class GridDesk {
       textSizeCode(fields.textSize, fields.textPx),
       fields.width,
       fields.height,
-      measure,
+      this.widths(key),
       fields.font ?? 0,
       fields.lineHeight ?? 0,
     );
@@ -354,7 +428,13 @@ export class GridDesk {
 
   // What is laid over the table, as it is now
   private draw(): void {
-    const held = this.read();
+    let held = this.read();
+
+    // Read again only when it changed: a table made, or brought back by an undo, at another height
+    if (held && held.places !== this.held?.places && this.fit(held.key)) {
+      held = this.read();
+    }
+
     this.held = held;
     this.root.hidden = !held;
 
