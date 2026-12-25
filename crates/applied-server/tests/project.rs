@@ -17,7 +17,8 @@ use applied_contracts::brick::{SHAPE_FRAME, inside_origin};
 use applied_server::db::{MIGRATIONS, migrate_with};
 use applied_server::http::App;
 use applied_server::project::{
-    Desktop, ProjectAction, RecentProject, UpdateState, example_project, write_new_project,
+    Desktop, NewProject, ProjectAction, RecentProject, UpdateState, example_project,
+    write_new_project, write_started_project,
 };
 use applied_server::versions::folder_of;
 use axum::http::StatusCode;
@@ -85,7 +86,10 @@ fn hands_each_command_to_the_desktop_app() {
         );
 
         for (name, body) in [
-            ("new", json!({})),
+            (
+                "new",
+                json!({ "name": " Drone ", "pages": [{ "title": "The idea", "kind": "whiteboard" }] }),
+            ),
             ("open", json!({})),
             ("copy", json!({})),
             ("example", json!({})),
@@ -111,7 +115,10 @@ fn hands_each_command_to_the_desktop_app() {
     assert_eq!(
         *asked.0.lock().expect("asked"),
         vec![
-            ProjectAction::New,
+            ProjectAction::New(NewProject {
+                name: "Drone".to_owned(),
+                pages: vec![json!({ "title": "The idea", "kind": "whiteboard" })],
+            }),
             ProjectAction::Open,
             ProjectAction::SaveCopy,
             ProjectAction::Example,
@@ -372,6 +379,36 @@ fn writes_a_new_project_named_after_its_file_its_first_page_the_welcome_page() {
     assert_eq!(pages, [("Welcome".to_owned(), 0)]);
     assert_eq!(texts.len(), 3);
     assert!(texts[0].starts_with("# How it works"), "{}", texts[0]);
+}
+
+#[test]
+fn writes_a_project_with_the_pages_it_starts_from() {
+    let board = TempBoard::new();
+    let mut connection = board.migrated();
+    let pages = [
+        json!({ "title": "The system", "kind": "whiteboard" }),
+        json!({ "title": "The data", "kind": "database" }),
+        json!({ "title": "The numbers", "kind": "variables" }),
+    ];
+    write_started_project(&mut connection, "Shop", &pages).expect("written");
+
+    let made: Vec<(String, i64)> = connection
+        .prepare("SELECT title, kind FROM page ORDER BY ord")
+        .expect("prepared")
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+        .expect("read")
+        .collect::<Result<_, _>>()
+        .expect("rows");
+    let titles: Vec<&str> = made.iter().map(|(title, _)| title.as_str()).collect();
+    assert_eq!(titles, ["The system", "The data", "The numbers"]);
+    assert_eq!(made[0].1, 0);
+    assert_ne!(made[1].1, made[2].1);
+
+    let unknown = [
+        json!({ "title": "A", "kind": "whiteboard" }),
+        json!({ "kind": "spell" }),
+    ];
+    assert!(write_started_project(&mut connection, "Shop", &unknown).is_err());
 }
 
 #[test]

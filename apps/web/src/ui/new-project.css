@@ -1,0 +1,32 @@
+/* What a new project starts from (new-project.tsx): four buttons, two by two; the dialog around them is
+   the versions'. */
+
+.project-starts {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.project-start {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-md);
+  background: transparent;
+}
+
+.project-start:hover,
+.project-start:focus-visible {
+  border-color: var(--color-accent);
+  background: var(--color-accent-soft);
+}
+
+.project-start span {
+  color: var(--color-muted);
+}

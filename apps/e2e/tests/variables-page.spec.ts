@@ -208,6 +208,30 @@ test('lines copied are text a person reads, and paste back into a section', asyn
   ).toBeVisible();
 });
 
+test('lines pasted in the last line of a section are added there, one each', async ({ page }) => {
+  await openOwn(page, 'Motor');
+  await typeLines(page.getByTestId('add-line').first(), ['Mass = 85 g']);
+  await page.getByRole('button', { name: 'Add a section' }).click();
+  const title = page.getByRole('textbox', { name: 'Section title' });
+  await title.fill('Second');
+  await title.press('Enter');
+  const second = page.getByRole('region', { name: 'Second' });
+
+  // A line of the first section selected, then the field of the second pasted in
+  await cell(page, 'Mass', 'name').click();
+  const field = second.getByTestId('add-line').first();
+  await field.click();
+  await page.evaluate(() => {
+    const data = new DataTransfer();
+    data.setData('text/plain', 'Propeller = 85 g\nArm = 40 g');
+    document.activeElement?.dispatchEvent(
+      new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }),
+    );
+  });
+  await expect(second.locator('tr[data-line="Propeller"]')).toBeVisible();
+  await expect(second.locator('tr[data-line="Arm"]')).toBeVisible();
+});
+
 test('a colour line shows its light and dark values', async ({ page }) => {
   const id = await openOwn(page, 'Brand');
   await api('POST', '/v1/variables', {
