@@ -165,12 +165,16 @@ test('keeps the bar of a screen chosen and its own apart, one under the other', 
   ];
 
   try {
-    // By their bars, at the end of the first, then at its top
-    for (const y of [844, 100]) {
-      const screen = await viewAt(page, corner.x + 195, corner.y + y);
-      const inside = onScreen(screen, corner.x + 195, corner.y + y - 40);
-      await page.mouse.click(inside.x, inside.y);
+    const screen = await viewAt(page, corner.x + 195, corner.y + 100);
+    const name = onScreen(screen, corner.x + 20, corner.y - 12);
+    await page.mouse.click(name.x, name.y);
+
+    // At its top, then down to its end, where the other's bar is
+    for (const down of [0, 744]) {
+      await page.mouse.wheel(0, down);
+      await page.waitForTimeout(500);
       await expect(bar(page)).toBeInViewport();
+      await expect(page.locator('.screen-bar')).toHaveCount(down === 0 ? 1 : 2);
       const own = await bar(page).boundingBox();
 
       for (const other of await page.locator('.screen-bar').all()) {

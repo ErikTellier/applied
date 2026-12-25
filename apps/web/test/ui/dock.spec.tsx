@@ -7,6 +7,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { STROKE_HIGHLIGHTER, STROKE_PEN } from '@applied/contracts/stroke';
 import { DEFAULT_TOOL_SETTINGS } from '../../src/board/tool-settings.js';
 import { Dock, type DockProps } from '../../src/ui/shell/dock.js';
+// Fetched by the dock at its first use: here already, so that no test waits for it on a busy computer
+import '../../src/ui/shell/everything.js';
 import { ToolBar } from '../../src/ui/shell/tool-bar.js';
 import type { Tool } from '../../src/board/shell-store.js';
 import { boardPaints } from '../../src/board/palette-glsl.js';
