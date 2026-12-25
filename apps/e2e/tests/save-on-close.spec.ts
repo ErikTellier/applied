@@ -4,7 +4,7 @@
 // its own, so the change in flight waits in SQLite, and is written once the lock is let go. A request held by
 // Playwright instead would never reach the server, which is not what happens to a person.
 import { DatabaseSync } from 'node:sqlite';
-import type { BrickFields } from '@applied/contracts/brick';
+import type { BrickFields } from '@applied/contracts/change';
 import { query, savedChanges } from '../support/board-view.js';
 import { brick, emptyCorner, remove } from '../support/test-bricks.js';
 import { expect, test, type Page } from '../support/test.js';
@@ -33,25 +33,25 @@ const rowsOf = (text: string) =>
     [`${text}%`],
   );
 
-// One brick made, its request in flight and held; then it is moved, and two more are made behind it
+// One brick made, its request in flight and held; then it is moved, and the others are made behind it
 async function workBehindASave(page: Page, name: string, made: BrickFields[]): Promise<void> {
-  await page.evaluate((first) => {
+  const [first, ...others] = made;
+  await page.evaluate((fields) => {
     const editor = (window as unknown as { __board: Editor }).__board;
-    editor.apply([{ op: 'create', ref: 'first', brick: first }]);
-  }, made[0]);
+    editor.apply([{ op: 'create', ref: 'first', brick: fields }]);
+  }, first);
   await expect
     .poll(() => page.evaluate(() => (window as unknown as { __board: Editor }).__board.sending))
     .toBe(1);
   await page.evaluate(
-    (others) => {
+    ({ x, waiting }) => {
       const editor = (window as unknown as { __board: Editor }).__board;
-      editor.apply([{ op: 'update', id: 'first', fields: { x: others.x } }]);
-      editor.apply([
-        { op: 'create', ref: 'second', brick: others.second },
-        { op: 'create', ref: 'third', brick: others.third },
-      ]);
+      editor.apply([{ op: 'update', id: 'first', fields: { x } }]);
+      editor.apply(
+        waiting.map((fields, i) => ({ op: 'create', ref: `behind-${String(i)}`, brick: fields })),
+      );
     },
-    { x: (made[0]?.x ?? 0) + 40, second: made[1], third: made[2] },
+    { x: (first?.x ?? 0) + 40, waiting: others },
   );
   expect(await rowsOf(name), 'nothing is written yet').toEqual([]);
 }
@@ -85,6 +85,13 @@ for (const [how, go] of Object.entries(GOING)) {
     );
     await page.goto('/?stats');
     await page.waitForFunction(() => '__board' in window);
+    // Pressed once, as any page a person works in: the browser would ask before leaving from then on
+    await page.mouse.click(700, 500);
+    const asked: string[] = [];
+    page.on('dialog', (dialog) => {
+      asked.push(dialog.type());
+      void dialog.accept();
+    });
     const release = holdWrites();
     let back = page;
 
@@ -96,6 +103,7 @@ for (const [how, go] of Object.entries(GOING)) {
         release();
       }
 
+      expect(asked, 'nothing is asked: all of it is sent').toEqual([]);
       // Each once, the first where it was moved to
       await expect
         .poll(async () => (await rowsOf(name)).map(({ text, x }) => ({ text, x })))
@@ -134,6 +142,45 @@ test('keeps a change made just before the page is closed', async ({ page }) => {
   } finally {
     await remove(
       back,
+      (await rowsOf(name)).map(({ id }) => id),
+    );
+  }
+});
+
+test('asks before the page goes when what waits is too large for its last request', async ({
+  page,
+}) => {
+  const name = 'Large';
+  const corner = await emptyCorner();
+  await page.goto('/?stats');
+  await page.waitForFunction(() => '__board' in window);
+  await page.mouse.click(700, 500);
+  const made = Array.from({ length: 100 }, (_, i) =>
+    brick(corner.x + i * 20, corner.y, 140, 60, `${name} ${String(i)} ${'word '.repeat(60)}`),
+  );
+  const release = holdWrites();
+
+  try {
+    try {
+      await workBehindASave(page, name, made);
+      const asked = page.waitForEvent('dialog');
+      await page.close({ runBeforeUnload: true });
+      const dialog = await asked;
+      expect(dialog.type()).toBe('beforeunload');
+      await dialog.dismiss();
+    } finally {
+      release();
+    }
+
+    // The person stays: it is saved as ever, and nothing is asked any more
+    await savedChanges(page);
+    expect(await rowsOf(name)).toHaveLength(made.length);
+    const closed = page.waitForEvent('close');
+    await page.close({ runBeforeUnload: true });
+    await closed;
+  } finally {
+    await remove(
+      page.isClosed() ? await page.context().newPage() : page,
       (await rowsOf(name)).map(({ id }) => id),
     );
   }

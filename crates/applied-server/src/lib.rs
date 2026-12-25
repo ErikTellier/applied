@@ -47,6 +47,7 @@ pub mod readers;
 pub mod rebake;
 pub mod remarks;
 pub mod replace;
+pub mod saving;
 pub mod seed;
 pub mod session_routes;
 pub mod sessions;
