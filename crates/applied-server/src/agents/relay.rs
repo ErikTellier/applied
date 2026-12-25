@@ -165,6 +165,7 @@ pub fn parse_response(bytes: &[u8]) -> Option<(u16, Vec<u8>)> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::mcp::READ_ONLY;
     use super::*;
 
     #[test]
@@ -188,6 +189,30 @@ mod tests {
         assert_eq!(answer["id"], json!(7));
         assert_eq!(answer["result"]["isError"], json!(true));
         assert_eq!(answer["result"]["content"][0]["text"], json!(NOT_OPEN));
+    }
+
+    #[test]
+    fn what_agents_are_told_reads_well_and_says_where_agents_are_let_in() {
+        for told in [NOT_OPEN, AGENTS_OFF, READ_ONLY] {
+            assert!(
+                told.contains("the menu under the project's name, Agents"),
+                "{told}"
+            );
+        }
+
+        // A file saved once in the wrong encoding: "\u{203a}" had become "\u{e2}\u{20ac}\u{ba}"
+        let tools = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" });
+        let begun = json!({ "jsonrpc": "2.0", "id": 2, "method": "initialize", "params": {} });
+        let link = Path::new("no-such-folder/agents.json");
+        let answers = [tools, begun].map(|asked| relay_one(&asked, link).unwrap_or_default());
+
+        for told in [NOT_OPEN, AGENTS_OFF, READ_ONLY]
+            .map(str::to_owned)
+            .into_iter()
+            .chain(answers.map(|answer| answer.to_string()))
+        {
+            assert!(!told.contains("\u{e2}\u{20ac}") && !told.contains('\u{c3}'));
+        }
     }
 
     #[test]
