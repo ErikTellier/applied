@@ -31,6 +31,7 @@ pub mod database;
 pub mod diagram;
 pub mod effects;
 pub mod formulas;
+pub mod grids;
 pub mod journal;
 pub mod layout;
 pub mod layout_args;

@@ -31,6 +31,7 @@ import {
   PLACING_ABSOLUTE,
   PLACING_CLIP,
   PLACING_HIDDEN,
+  shapeAlign,
   shapeBytes,
   styleOf,
   styleParts,
@@ -998,7 +999,13 @@ export function writeLiveInstance(
   // A free text's or a frame's style holds a rectangle, its lettering says what it is, as in a
   // chunk; a stroke's says it is drawn apart
   const { free, frame, apart, bits } = shapeBytes(fields.shape);
-  bytes[2] = letteringOf(fields.textSize, fields.align, free, frame, apart);
+  bytes[2] = letteringOf(
+    fields.textSize,
+    shapeAlign(fields.shape, fields.align),
+    free,
+    frame,
+    apart,
+  );
   bytes[3] = styleOf(
     fields.border,
     fields.dashed ? 1 : 0,

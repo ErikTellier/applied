@@ -28,6 +28,14 @@ import { parseChanges } from '../dist/board.change.js';
 import { encodeChunk } from '../dist/board.chunk.js';
 import { foldText } from '../dist/board.fold.js';
 import { arrangeGraph } from '../dist/board.graph.js';
+import {
+  cellText,
+  columnAlign,
+  gridPlain,
+  GRID_MARK,
+  readGrid,
+  writeGrid,
+} from '../dist/board.grid.js';
 import { formatMore, isLayoutMore, parseMore, PINS, pinSide } from '../dist/board.layout-more.js';
 import {
   flowOf,
@@ -71,6 +79,9 @@ import {
   STATUS,
 } from './database-fixtures.mjs';
 import { FACES } from './faces.mjs';
+
+// A small table of what a drone costs (docs/specs/one-simple-app.md, its drawing), a cell filled
+const COSTS = `${GRID_MARK}191 130 110;4.0=4\nPart\tSupplier\tPrice\n4 motors\tTurnigy\t96 €\nCamera\tSony\t410 €\nBattery\tTattu\t148 €\nTotal\t\t654 €`;
 
 const FIXTURES = new URL('../fixtures/', import.meta.url);
 const base64 = (bytes) => Buffer.from(bytes).toString('base64');
@@ -592,6 +603,39 @@ const chunks = [
       ...row,
     })),
   ),
+  // A grid (docs/specs/one-simple-app.md, item 21), its lines' colour its own, over a box
+  chunkOf(
+    'a grid',
+    0,
+    0,
+    [
+      { shape: 0, x: 40, y: 40, width: 900, height: 500, text: 'Costs', align: 2 },
+      { shape: 12, x: 80, y: 80, width: 431, height: 175, strokeColor: 1, text: COSTS },
+    ].map((row, i) => ({
+      id: 3 + i,
+      fill: 0,
+      color: 0,
+      border: 1,
+      dashed: 0,
+      textSize: 1,
+      align: 0,
+      handSized: 0,
+      order: (i + 1) * 1024,
+      angle: 0,
+      locked: 0,
+      image: '',
+      imageAverage: 0,
+      inside: 0,
+      insideScale: 1,
+      layout: 0,
+      look: 0,
+      borderWidth: 0,
+      textPx: 0,
+      points: '',
+      groups: [],
+      ...row,
+    })),
+  ),
   // Chunks drawn at random, from a fixed seed so the file stays the same: Rust writes the same
   // bytes for each (docs/specs/faster-safer-development.md, item 7)
   ...(await fc.sample(chunkArbitrary(), { seed: 20_261_220, numRuns: 80 })).map(
@@ -724,6 +768,7 @@ const points = base64(
 const stroke = { ...brick, shape: 6, fill: 0, border: 0, text: '', width: 1, points };
 const frame = { ...brick, shape: 5, width: 800, height: 600 };
 const block = { ...brick, shape: 10, fill: 0, border: 0, text: '', width: 236, height: 172 };
+const costs = { ...brick, shape: 12, fill: 0, text: COSTS, width: 431, height: 175 };
 const bodies = [
   {
     changes: [
@@ -1142,8 +1187,19 @@ const bodies = [
     { ...brick, definition: CUSTOMERS },
     { ...brick, definition: GROUP },
     { ...frame, definition: CUSTOMERS },
-    { ...block, shape: 12, definition: CUSTOMERS },
+    { ...block, shape: 13, definition: CUSTOMERS },
+    { ...costs, text: 'Part' },
+    { ...costs, text: `${GRID_MARK}191\nPart\tPrice` },
+    { ...costs, angle: 0.25 },
+    { ...brick, text: COSTS },
   ].map((refused) => ({ changes: [{ op: 'create', ref: 't', brick: refused }] })),
+  // A grid (docs/specs/one-simple-app.md, item 21)
+  {
+    changes: [
+      { op: 'create', ref: 'g', brick: { ...costs, strokeColor: 1, name: 'Costs' } },
+      { op: 'update', id: 9, fields: { text: `${GRID_MARK}191\n` } },
+    ],
+  },
   update({ definition: 8 }),
   update({ definition: 'customers' }),
   { changes: [{ op: 'update', kind: 'arrow', id: 3, fields: { definition: CUSTOMERS } }] },
@@ -1364,6 +1420,79 @@ const folds = [
   '😀 smile',
   '',
 ].map((text) => ({ text, folded: foldText(text) }));
+
+// The grids' texts (docs/specs/one-simple-app.md, item 21): those read, and those refused
+const grids = [
+  COSTS,
+  ...[
+    '191\n',
+    '24c 2000l 100r\n\t\t',
+    '100 100;0.1=3 1.0=254\nPart\tPrice\n4 motors\t96 €',
+    '100 100;1.0=3 0.1=3\nPart\tPrice\n4 motors\t96 €',
+    '100;0.0=255\nPart',
+    '100;0.0=08\nPart',
+    '100;2.0=1\nPart',
+    '100;\nPart',
+    '100;0.0=1;0.0=2\nPart',
+    '23\nPart',
+    '2001\nPart',
+    '100x\nPart',
+    '0100\nPart',
+    '100  100\nPart\tPrice',
+    '100 100\nPart',
+    '100\nPart\tPrice',
+    '100',
+    '',
+    '100\r\nPart',
+    `100\nPart${GRID_MARK}`,
+    `${Array.from({ length: 50 }, () => '100').join(' ')}\n${'\t'.repeat(49)}`,
+    `${Array.from({ length: 51 }, () => '100').join(' ')}\n${'\t'.repeat(50)}`,
+    `100${'\n'.repeat(500)}`,
+    `100${'\n'.repeat(501)}`,
+    `100\n${'é'.repeat(1000)}`,
+    `100\n${'🔑'.repeat(1001)}`,
+    `100${`\n${'x'.repeat(1000)}`.repeat(100)}`,
+  ].map((text) => GRID_MARK + text),
+  'Part\tPrice',
+  '',
+].map((text) => {
+  const grid = readGrid(text);
+  return {
+    text,
+    plain: gridPlain(text),
+    ...(grid && {
+      grid,
+      written: writeGrid(grid),
+      aligns: grid.columns.map((_, column) => columnAlign(grid, column)),
+    }),
+  };
+});
+// What is typed in a cell, as it is kept, and whether it is a number
+const cells = [
+  '96 €',
+  '€96',
+  '-3.5',
+  '\u2212 3',
+  '+1 200,50',
+  '1\u202f200\u00a0€',
+  "1'000",
+  '12 %',
+  '12%',
+  '3.',
+  '.5',
+  '4 motors',
+  '85 g',
+  '2026-12-25',
+  '€',
+  '',
+  '  two\tcells\r\non a line ',
+  `mark${GRID_MARK}ed`,
+  '🔑'.repeat(1001),
+].map((typed) => {
+  const text = cellText(typed);
+  const one = { columns: [{ width: 100 }], rows: [[{ text: '' }], [{ text }]] };
+  return { typed, text, number: columnAlign(one, 0) === 2 };
+});
 
 const titles = [
   { title: 'Plan' },
@@ -2508,6 +2637,7 @@ export const FIXTURE_CASES = {
   changes,
   titles,
   fold: folds,
+  grids: [...grids, ...cells],
   layouts,
   'graph-layouts': graphCases,
   looks: lookCases,

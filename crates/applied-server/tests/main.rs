@@ -35,6 +35,7 @@ mod lines;
 mod lists;
 mod looks;
 mod mcp;
+mod mcp_grids;
 mod mcp_looks;
 mod mcp_play;
 mod mcp_undo;

@@ -198,3 +198,16 @@ Approved by the user on 2026-12-24.
 - The bar stands for the frame's title and hides it. Under 24 px wide a screen has no bar.
 - The page that plays does not carry the scrolls, the variants nor the links to a page: the menu says it of the first two.
 - The desktop app saves through the system's own dialog, with no permission added.
+
+### D. A small table (2026-12-25)
+
+- It is a new kind of brick, a **grid** (shape 12, apart from a database's table), whose text holds everything: a line of
+  column widths, alignments and cell fills, then a line a row, its cells parted by tabs. 50 columns, 500 rows, 1,000
+  characters a cell and 100,000 in all. A migration widens the two limits of the board's file; no brick is written again.
+- Its height is always its rows', so it is resized by its width alone. It does not turn.
+- "Table" is in the dock's Insert and in Ctrl+K. `/` opens the Insert menu, on the board or in an empty line.
+- The cell chosen stays open to the keyboard: typing replaces its text, Enter or a double click opens it, the arrows move
+  between cells. A grip above the column and one beside the row open their menus.
+- Cells hold plain words on one line, wrapped to their column: a line break pasted in one becomes a space.
+- Agents add one with `kind: "table"` and its `rows`, `columns` and `cells`, and read it back under the same names.
+- An outline wider than the thin one a table is made with is partly covered by the head's ground and the cells' fills.

@@ -866,6 +866,9 @@ function Shell({
       case 'image':
         imagePicker?.click();
         return;
+      case 'table':
+        engine.addTable();
+        return;
       case 'recent':
         if (button?.path !== undefined) {
           command('recent', button.path);
@@ -1302,6 +1305,13 @@ function Shell({
                   onImage={() => {
                     run('image');
                   }}
+                  onTable={
+                    database
+                      ? undefined
+                      : () => {
+                          run('table');
+                        }
+                  }
                   onIcons={() => {
                     engine.openLibrary('add');
                   }}

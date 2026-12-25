@@ -295,6 +295,14 @@ export const LayoutRowIcon = (): ReactElement => (
   </Icon>
 );
 
+/** A small table (docs/specs/one-simple-app.md, item 21): its head and its cells. */
+export const SmallTableIcon = (): ReactElement => (
+  <Icon>
+    <rect x="2.5" y="3" width="11" height="10" rx="1.5" />
+    <path d="M2.5 6.5h11M2.5 9.75h11M7 6.5V13" />
+  </Icon>
+);
+
 export const LayoutGridIcon = (): ReactElement => (
   <Icon>
     <rect x="3" y="3" width="6" height="6" rx="1" />

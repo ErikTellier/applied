@@ -11,6 +11,7 @@ import {
 } from '@applied/contracts/brick';
 import type { BrickFields } from '@applied/contracts/change';
 import { LAYOUT_NONE, isGraphMode, readingOrder, unpackLayout } from '@applied/contracts/layout';
+import { gridPlain } from '@applied/contracts/grid';
 import { richPlain } from '@applied/contracts/rich-text';
 import type { BrickRow, LayerRow } from '../../api/layers.js';
 import type { PageArrow } from '../../board/arrows.js';
@@ -648,7 +649,7 @@ function firstLine(fields: BrickFields | PageArrow): string {
     return schema ? `${schema}.${name}` : name;
   }
 
-  const text = 'rich' in fields && fields.rich ? richPlain(fields.text) : fields.text;
+  const text = 'rich' in fields && fields.rich ? richPlain(fields.text) : gridPlain(fields.text);
   return (
     text
       .split('\n')

@@ -152,6 +152,7 @@ import {
 import { ownNumber } from './count.js';
 import { copyLook, pasteLookEdits, type CopiedLook } from './look-copy.js';
 import type { RulerLayer } from './ruler-layer.js';
+import type { GridDesk } from './grid-desk.js';
 import type { WritingLine } from './writing-line.js';
 import { guideLines } from './rulers.js';
 import { childEdits, isChildProperty, isLayoutProperty, layoutEdits } from './layout-edits.js';
@@ -502,6 +503,8 @@ export interface BoardEngine {
    * selected; closed.
    */
   openLibrary: (mode: 'add' | 'replace') => void;
+  /** A small table added at the view's centre, its first cell opened. */
+  addTable: () => void;
   closeLibrary: () => void;
   /** An icon placed at a point of the screen (a drop), or the view's centre; selected. */
   placeIcon: (name: string, point?: Point) => void;
@@ -836,6 +839,8 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       return;
     }
 
+    grids?.follow();
+
     // The Pencil's card shows its settings while it is on (docs/specs/pencil.md)
     if (shell.get().tool === 'pencil') {
       inspector.set({
@@ -873,6 +878,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
         ...(child ? { child } : {}),
         ...(covered && 'lineStyles' in shown && shown.lineStyles ? { lineStyles: covered } : {}),
         ...grouping(bricks),
+        ...(grids && 'tables' in shown && shown.tables ? { cells: grids.look() } : {}),
         ...(selection.locked ? { locked: true } : {}),
         ...(selection.hidden ? { hidden: true } : {}),
       },
@@ -1140,6 +1146,8 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
 
   // The line written on the empty board (docs/specs/one-simple-app.md, items 9 to 12), once its code is there
   let writing: WritingLine | undefined;
+  // The small table worked on (docs/specs/one-simple-app.md, item 21), once its code is there
+  let grids: GridDesk | undefined;
 
   // The view set, kept within its level, the zoom and the path shown
   const setView = (next: View): void => {
@@ -1149,6 +1157,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     shell.set({ zoom: zoomPercent(view.scale) });
     showRulers();
     writing?.place();
+    grids?.place();
   };
 
   // What the page shown holds: the board's bounds for the board's page, else its region's, which the
@@ -1405,6 +1414,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     }
 
     writing?.end();
+    grids?.end();
 
     if (flight !== undefined) {
       cancelAnimationFrame(flight);
@@ -2597,6 +2607,11 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
         history.apply(changes);
       }
 
+      return;
+    }
+
+    if (property === 'cellFill' || property === 'cellAlign') {
+      grids?.set(property, Number(value));
       return;
     }
 
@@ -3881,6 +3896,11 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
         : { x: view.centerX, y: view.centerY });
     const clipped = readClipboard(text);
 
+    // The cells of a spreadsheet: a small table (item 21)
+    if (!clipped && grids?.paste(text, at)) {
+      return true;
+    }
+
     // Several short lines: an object each (docs/specs/one-simple-app.md, item 12)
     if (!clipped && writing?.paste(text, at)) {
       return true;
@@ -4488,7 +4508,8 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   };
 
   // A key the selection takes
-  const selectionKey = (pressed: KeyInput): boolean => selection.key(pressed.key, pressed.shift);
+  const selectionKey = (pressed: KeyInput): boolean =>
+    grids?.key(pressed.key) === true || selection.key(pressed.key, pressed.shift);
 
   const zoomTo = (scale: number): void => {
     zoomCentred(scale / view.scale);
@@ -4824,6 +4845,10 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       }
 
       selection.doubleClick(input(point, false));
+
+      if (grids?.open(input(point, false).board)) {
+        return;
+      }
 
       // A picture is cropped where a box's text is written, and a box it fills that has no text yet;
       // Enter writes there still (docs/specs/inspector-looks.md, item 5)
@@ -5206,6 +5231,48 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       },
     });
   });
+  void untilLoaded(() => import('./grid-desk.js')).then((code) => {
+    grids = new code.GridDesk({
+      element: host,
+      canvas: renderer.canvas,
+      view: () => view,
+      viewport: () => renderer.viewport,
+      writes: () =>
+        shell.get().tool === 'select' &&
+        (page.kind ?? 'whiteboard') === 'whiteboard' &&
+        viewedVersion() === undefined &&
+        !play.get().playing,
+      selection,
+      fieldsOf: (key) => editor.fieldsOf(key),
+      keyNow: (key) => editor.keyNow(key),
+      apply: (changes) => {
+        history.apply(changes);
+      },
+      begin: () => {
+        history.begin();
+      },
+      end: () => {
+        history.end();
+      },
+      undo: () => {
+        revert('undo');
+      },
+      redo: () => {
+        revert('redo');
+      },
+      ref: nextRef,
+      measure: () => renderer.measure,
+      select: (keys) => {
+        setTool('select');
+        selection.selectOnly(keys);
+      },
+      focus: focusBoard,
+      shown: refreshInspector,
+      notice: (message) => {
+        renderer.uploads.notice(message);
+      },
+    });
+  });
   void blocks.spell(board.variableComma === true);
 
   const variableActionsOf = variableActions({
@@ -5377,6 +5444,10 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     redo: () => {
       revert('redo');
     },
+    addTable: () => {
+      setTool('select');
+      grids?.add({ x: view.centerX, y: view.centerY });
+    },
     addImages: (files) => {
       addFiles(files);
     },
@@ -5403,6 +5474,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     focus: focusBoard,
     stop: () => {
       writing?.end();
+      grids?.end();
       play.dispose();
       desk?.destroy();
       keepPageView();

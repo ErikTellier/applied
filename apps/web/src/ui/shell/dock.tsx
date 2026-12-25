@@ -23,6 +23,7 @@ import './dock.css';
  *                 (docs/specs/database-diagram.md, item 4)
  *   - onTool:     a tool made the one in use (engine.setTool)
  *   - onImage:    Insert › Image: the image file picker opened
+ *   - onTable:    Insert › Table: a small table added, its first cell opened; left out where there is none
  *   - onIcons:    Insert › Icon: the icon library opened
  *   - onPageCard: Insert › Page card; left out, the item is disabled and says how cards are made
  *                 (a page dragged from the tree)
@@ -35,6 +36,7 @@ export interface DockProps {
   onTool: (tool: Tool) => void;
   onImage: () => void;
   onIcons: () => void;
+  onTable?: (() => void) | undefined;
   onPageCard?: (() => void) | undefined;
   onDone?: (() => void) | undefined;
 }
@@ -60,10 +62,37 @@ export function Dock({
   onTool,
   onImage,
   onIcons,
+  onTable,
   onPageCard,
   onDone,
 }: DockProps): ReactElement {
   const [insertOpen, setInsertOpen] = useState(false);
+
+  // "/" on the board, or in a line nothing is written in yet, opens the Insert menu
+  // (docs/specs/one-simple-app.md, item 21)
+  useEffect(() => {
+    const slash = (event: KeyboardEvent): void => {
+      const { target } = event;
+
+      if (
+        event.key === '/' &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        (target instanceof HTMLCanvasElement ||
+          (target instanceof HTMLInputElement &&
+            target.value === '' &&
+            target.closest('.writing-line')))
+      ) {
+        event.preventDefault();
+        event.stopPropagation();
+        setInsertOpen(true);
+      }
+    };
+    window.addEventListener('keydown', slash, true);
+    return () => {
+      window.removeEventListener('keydown', slash, true);
+    };
+  }, []);
 
   return (
     <div className="shell-dock">
@@ -72,7 +101,7 @@ export function Dock({
           type="button"
           className="shell-dock-button insert"
           aria-label="Insert"
-          title="Insert: image, icon, page card"
+          title="Insert: image, table, icon, page card (/)"
           aria-haspopup="menu"
           aria-expanded={insertOpen}
           onClick={() => {
@@ -88,6 +117,7 @@ export function Dock({
             }}
             onImage={onImage}
             onIcons={onIcons}
+            onTable={onTable}
             onPageCard={onPageCard}
             onDone={onDone}
           />
@@ -204,12 +234,14 @@ function InsertMenu({
   onClose,
   onImage,
   onIcons,
+  onTable,
   onPageCard,
   onDone,
 }: {
   onClose: () => void;
   onImage: () => void;
   onIcons: () => void;
+  onTable: (() => void) | undefined;
   onPageCard: (() => void) | undefined;
   onDone: (() => void) | undefined;
 }): ReactElement {
@@ -247,9 +279,16 @@ function InsertMenu({
     onDone?.();
   };
 
+  // What opens takes the keyboard itself
+  const pickThen = (run: () => void) => () => {
+    onClose();
+    run();
+  };
+
   return (
     <div ref={menu} role="menu" aria-label="Insert" className="shell-dock-menu">
       <MenuItem label="Image" d={PATHS.image} run={pick(onImage)} />
+      {onTable && <MenuItem label="Table" d={PATHS.table} run={pickThen(onTable)} />}
       <MenuItem label="Icon" shortcut="I" d={PATHS.icon} run={pick(onIcons)} />
       <MenuItem
         label="Page card"

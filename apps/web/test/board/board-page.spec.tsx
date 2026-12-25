@@ -187,6 +187,7 @@ function fakeEngine(): BoardEngine {
     originalProportions: vi.fn(),
     applyTextStyle: vi.fn(),
     openLibrary: vi.fn(),
+    addTable: vi.fn(),
     closeLibrary: vi.fn(),
     placeIcon: vi.fn(),
     replaceIcon: vi.fn(),

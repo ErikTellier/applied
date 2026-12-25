@@ -13,13 +13,14 @@ use crate::brick::{
     MAX_BRICK_SIDE, MAX_FONT, MAX_GROUP_DEPTH, MAX_GROUP_ID, MAX_IMAGE_FIT, MAX_INSIDE_ID,
     MAX_INSIDE_SCALE, MAX_LABEL_TEXT_SIZE, MAX_LINE_HEIGHT, MAX_NAME_LENGTH, MAX_ORDER, MAX_PAINT,
     MAX_SHAPE, MAX_TEXT_LENGTH, MAX_TEXT_PX, MAX_USUAL_SIDE, MIN_INSIDE_SCALE, MIN_LINE_HEIGHT,
-    MIN_STROKE_SIDE, MIN_TEXT_PX, MIN_TEXT_SIDE, SHAPE_CARD, SHAPE_ENUM, SHAPE_FRAME, SHAPE_ICON,
-    SHAPE_IMAGE, SHAPE_RECTANGLE, SHAPE_STROKE, SHAPE_TABLE, SHAPE_TEXT, TEXT_SIZES, angle_of,
-    angle_step, border_of_width, group_rule, has_image_fill, has_stroke_color, is_icon_name,
-    is_image_hash, is_line_height, is_shadow, is_sizing, text_of_size, text_units,
+    MIN_STROKE_SIDE, MIN_TEXT_PX, MIN_TEXT_SIDE, SHAPE_CARD, SHAPE_ENUM, SHAPE_FRAME, SHAPE_GRID,
+    SHAPE_ICON, SHAPE_IMAGE, SHAPE_RECTANGLE, SHAPE_STROKE, SHAPE_TABLE, SHAPE_TEXT, TEXT_SIZES,
+    angle_of, angle_step, border_of_width, group_rule, has_image_fill, has_stroke_color,
+    is_icon_name, is_image_hash, is_line_height, is_shadow, is_sizing, text_of_size, text_units,
 };
 use crate::chunk::CHUNK_STEP;
 use crate::database::{definition_kind, is_definition};
+use crate::grid::{GRID_MARK, read_grid};
 use crate::layout::{NO_LAYOUT, is_layout};
 use crate::layout_more::is_layout_more;
 use crate::look::{NO_LOOK, is_look, look_rule};
@@ -150,7 +151,8 @@ impl BrickFields {
 /// a picture, as their fill, and its fit (docs/specs/shadow-and-image-fill.md); a frame and a card
 /// have no name but their title (docs/specs/layers-and-modes.md); a table and an enum have their
 /// definition, no text, no fill, no border and no angle, and keep their shape; of the others, only a
-/// frame may have a definition, a group's (docs/specs/database-diagram.md)
+/// frame may have a definition, a group's (docs/specs/database-diagram.md); a grid's text is its cells and
+/// no other brick's is, it is not turned, and it keeps its shape (docs/specs/one-simple-app.md, item 21)
 pub fn brick_rule(brick: &BrickFields, was: Option<u8>) -> Option<&'static str> {
     let block = |shape: u8| shape == SHAPE_TABLE || shape == SHAPE_ENUM;
 
@@ -183,6 +185,20 @@ pub fn brick_rule(brick: &BrickFields, was: Option<u8>) -> Option<&'static str> 
             || brick.angle != 0.0)
     {
         return Some("a table and an enum have no text, name, fill, border, points nor angle");
+    }
+
+    let grid = brick.shape == SHAPE_GRID;
+
+    if was.is_some_and(|was| (was == SHAPE_GRID) != grid) {
+        return Some("a grid cannot become another shape, nor another shape a grid");
+    }
+
+    if brick.text.starts_with(GRID_MARK) != grid {
+        return Some("a grid's text is its cells, no other brick's is");
+    }
+
+    if grid && brick.angle != 0.0 {
+        return Some("a grid is not turned");
     }
 
     // A picture fills a box's shapes too (docs/specs/shadow-and-image-fill.md)
@@ -898,6 +914,15 @@ fn text_value(field: &Value, at: &str) -> Checked<String> {
     let Some(text) = field.as_str() else {
         return refuse(at, "not a string");
     };
+
+    // A grid's cells (docs/specs/one-simple-app.md, item 21): checked whole, longer than a text may be
+    if text.starts_with(GRID_MARK) {
+        return if read_grid(text).is_some() {
+            Ok(text.to_owned())
+        } else {
+            refuse(at, "not a grid")
+        };
+    }
 
     if text.chars().count() > MAX_TEXT_LENGTH {
         return refuse(at, &format!("longer than {MAX_TEXT_LENGTH} characters"));

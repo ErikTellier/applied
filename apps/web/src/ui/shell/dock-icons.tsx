@@ -50,6 +50,7 @@ export const PATHS = {
   // The Insert menu
   image: 'M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4M15 9h.01',
   icon: 'M12 3l2.6 5.6 6 .7-4.5 4.1 1.2 6L12 16.5 6.7 19.4l1.2-6L3.4 9.3l6-.7z',
+  table: 'M4 5h16v14H4zM4 10h16M4 14.5h16M10 10v9',
   pageCard: 'M5 4h14v16H5zM9 9h6M9 13h6M9 17h3',
   // The shapes
   rectangle: 'M4 6h16v12H4z',

@@ -45,6 +45,11 @@
       "types": "./dist/board.graph.d.ts",
       "default": "./dist/board.graph.js"
     },
+    "./grid": {
+      "@applied/source": "./src/board.grid.ts",
+      "types": "./dist/board.grid.d.ts",
+      "default": "./dist/board.grid.js"
+    },
     "./layout": {
       "@applied/source": "./src/board.layout.ts",
       "types": "./dist/board.layout.d.ts",

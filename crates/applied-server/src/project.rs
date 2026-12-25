@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 
 use applied_contracts::brick::{Bricks, inside_at};
 use applied_contracts::fold::{fold, fold_into};
+use applied_contracts::grid::{GRID_MARK, grid_plain};
 use applied_contracts::rich_text::rich_plain;
 use rusqlite::Connection;
 use rusqlite::functions::FunctionFlags;
@@ -611,6 +612,8 @@ pub fn search_from(connection: &Connection, query: &str, page: i64) -> Result<Va
             let mut text: String = row.get(1)?;
             if row.get::<_, i64>(7)? != 0 {
                 text = rich_plain(&text);
+            } else if text.starts_with(GRID_MARK) {
+                text = grid_plain(&text).to_owned();
             }
             // Its name, when that is what was found
             let name: String = row.get(8)?;

@@ -52,6 +52,8 @@ import {
   chunkKey,
   INSTANCE_BYTES,
   letteringAt,
+  lineColorAt,
+  lineColorOf,
   lookAt,
   richAt,
   shapeAt,
@@ -612,6 +614,7 @@ export class BoardTexts {
           ? { x, y: y - FRAME_TITLE_GAP, textSize: lettering.textSize, width }
           : undefined,
         chunk.frames?.[i] ?? 0,
+        lineColorAt(bytes, i),
       );
 
       // Laid out without one of its faces: left out, and again once it is loaded
@@ -696,7 +699,7 @@ export class BoardTexts {
 
       // Its own size, or its preset's; its layer is its band's (docs/specs/free-values.md)
       const code = textSizeCode(fields.textSize, fields.textPx);
-      const key = `${String(fields.color)}|${String(code)}|${String(fields.align)}|${String(fields.shape)}|${String(fields.look ?? 0)}|${String(fields.width)}|${String(fields.height)}|${fields.rich === true ? 'r' : ''}|${String(fields.font ?? 0)}|${String(fields.lineHeight ?? 0)}|${fields.styleMore ?? ''}|${fields.text}`;
+      const key = `${String(fields.color)}|${String(lineColorOf(fields))}|${String(code)}|${String(fields.align)}|${String(fields.shape)}|${String(fields.look ?? 0)}|${String(fields.width)}|${String(fields.height)}|${fields.rich === true ? 'r' : ''}|${String(fields.font ?? 0)}|${String(fields.lineHeight ?? 0)}|${fields.styleMore ?? ''}|${fields.text}`;
       let glyphs = kept.get(key) ?? this.liveGlyphs.get(key);
 
       // Written before one of its pages was emptied: again
@@ -722,7 +725,8 @@ export class BoardTexts {
           parseStyle(fields.styleMore),
         );
         font.pages.met = 0;
-        writeGlyphs(out, layout, 0, 0, 0, font, fields.color);
+        const lines = lineColorOf(fields);
+        writeGlyphs(out, layout, 0, 0, 0, font, fields.color, 0, undefined, 0, lines);
 
         // Laid out without one of its faces: left out, not kept, and again once it is loaded
         if (font.faces.missing !== 0) {

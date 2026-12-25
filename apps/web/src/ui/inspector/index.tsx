@@ -19,6 +19,7 @@ import {
   NoteIcon,
   PencilIcon,
   TextIcon,
+  SmallTableIcon,
 } from '../action-icons.js';
 import { PageIcon } from '../page-icon.js';
 import { useSimplified } from '../shell/mode.js';
@@ -26,6 +27,7 @@ import { SelectionIcon } from '../shell/panel-icons.js';
 import { AdvancedLine, advancedInUse } from './advanced.js';
 import { ArrowPanel } from './arrow.js';
 import { BoxPanel, FORM_ICONS } from './box.js';
+import { TablePanel } from './table.js';
 import { CardPanel } from './card.js';
 import { keepKeyboard } from './controls.js';
 import { FramePanel } from './frame.js';
@@ -125,6 +127,8 @@ function HeadIcon({ state }: { state: ShownInspector }): ReactElement {
     <ImageIcon />
   ) : state.icons ? (
     <IconsIcon />
+  ) : state.tables ? (
+    <SmallTableIcon />
   ) : state.cards ? (
     <PageIcon size={16} />
   ) : state.strokes ? (
@@ -199,6 +203,8 @@ export function Inspector({
       <PicturePanel {...props} />
     ) : state.icons ? (
       <IconPanel {...props} />
+    ) : state.tables ? (
+      <TablePanel {...props} />
     ) : state.cards ? (
       <CardPanel {...props} />
     ) : state.strokes ? (

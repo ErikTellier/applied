@@ -32,6 +32,7 @@ import {
   RectangleIcon,
   SaveCopyIcon,
   SelectIcon,
+  SmallTableIcon,
   SwatchIcon,
   TextIcon,
   TitleIcon,
@@ -83,6 +84,7 @@ export type RibbonAction =
   | `style:${LineStyle}`
   | 'library'
   | 'image'
+  | 'table'
   | 'newProject'
   | 'openProject'
   | 'saveCopy'
@@ -278,6 +280,7 @@ export const RIBBON_COMMANDS: readonly RibbonCommand[] = [
   ...TOOLS,
   action('Home', 'Media', 'library', 'Icon library (I)', IconsIcon),
   action('Home', 'Media', 'image', 'Image from a file', ImageIcon),
+  action('Home', 'Media', 'table', 'Table', SmallTableIcon),
   ...HOME_COLORS.map(({ index, name }) =>
     action('Home', 'Colour', `color:${String(index)}` as RibbonAction, name, swatch(index), {
       needs: 'selection',
