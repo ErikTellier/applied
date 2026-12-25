@@ -39,7 +39,7 @@ import { loadedOnce } from '../loaded.js';
 import { PATHS, PathIcon } from '../shell/dock-icons.js';
 import { LinkIcon, TidyIcon } from '../shell/selection-icons.js';
 import { Bar, Dot, type BarItem } from './bar.js';
-import { apartFrom, boxAround, clearOf, placeBar, type Box } from './place.js';
+import { apartFrom, besidePins, boxAround, clearOf, placeBar, type Box } from './place.js';
 
 const databaseBar = loadedOnce(() =>
   import('./database-bar.js').then((module) => module.DatabaseBar),
@@ -50,10 +50,13 @@ const CELLS = '.grid-desk.active .grid-ring, .grid-desk.active .grid-head';
 // A frame or two after what moved last, the screens' bars are at their place too
 const SETTLING_FRAMES = 3;
 
-// Where what a selector finds is, in the board
-function boxesFound(bar: HTMLElement, selector: string): Box[] {
+// The remarks' pins in sight: how many is read at each frame, which costs nothing of a live list
+const PINS = document.getElementsByClassName('remark-pin');
+
+// The boxes of the screens' bars, of the remarks' pins or of a table's cells, in the board
+function boxesIn(bar: HTMLElement, elements: Iterable<Element>): Box[] {
   const board = bar.offsetParent?.getBoundingClientRect();
-  return [...document.querySelectorAll(selector)].map((one) => {
+  return [...elements].map((one) => {
     const { x, y, width, height } = one.getBoundingClientRect();
     return { x: x - (board?.x ?? 0), y: y - (board?.y ?? 0), width, height };
   });
@@ -113,7 +116,9 @@ export function ObjectBar({
         !document.activeElement?.closest('.writing-line')
           ? placeBar(box, engine.view, engine.viewport, size, over)
           : undefined;
-      const wanted = at ? `${String(at.left)} ${String(at.top)} ${cells ?? ''}` : '';
+      const wanted = at
+        ? `${String(at.left)} ${String(at.top)} ${String(PINS.length)} ${cells ?? ''}`
+        : '';
       const last = placed.current;
       placed.current = { wanted, frames: wanted === last.wanted ? last.frames + 1 : 0 };
 
@@ -122,13 +127,21 @@ export function ObjectBar({
         return;
       }
 
-      const clear = at && {
-        left: at.left,
-        top: clearOf(at, size, boxesFound(bar, '.screen-bar')),
-      };
+      const clear = at && clearOf(at, size, boxesIn(bar, document.querySelectorAll('.screen-bar')));
+      const left =
+        at && clear !== undefined && PINS.length > 0
+          ? besidePins(
+              { left: at.left, top: clear },
+              size,
+              boxesIn(bar, PINS),
+              engine.viewport.width,
+            )
+          : at?.left;
       const top =
-        clear && cells !== undefined ? apartFrom(clear, size, boxesFound(bar, CELLS)) : clear?.top;
-      bar.style.left = at && top !== undefined ? `${String(at.left)}px` : '-999px';
+        clear !== undefined && left !== undefined && cells !== undefined
+          ? apartFrom({ left, top: clear }, size, boxesIn(bar, document.querySelectorAll(CELLS)))
+          : clear;
+      bar.style.left = left !== undefined && top !== undefined ? `${String(left)}px` : '-999px';
       bar.style.top = `${String(top ?? 0)}px`;
     },
     [box, engine, over],

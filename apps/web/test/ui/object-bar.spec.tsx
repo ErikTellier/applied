@@ -6,7 +6,13 @@ import type { InspectorActions } from '../../src/ui/inspector/sections.js';
 import { TryColourContext } from '../../src/ui/inspector/try-colour.js';
 import { Bar } from '../../src/ui/object-bar/bar.js';
 import { itemsOf } from '../../src/ui/object-bar/object-bar.js';
-import { apartFrom, boxAround, clearOf, placeBar } from '../../src/ui/object-bar/place.js';
+import {
+  apartFrom,
+  besidePins,
+  boxAround,
+  clearOf,
+  placeBar,
+} from '../../src/ui/object-bar/place.js';
 import { ARROW, BOX, STATES } from './inspector-states.js';
 
 const actions = (): InspectorActions =>
@@ -103,6 +109,21 @@ describe('placeBar', () => {
     expect(apartFrom({ left: 90, top: 400 }, size, [ring, grip])).toBe(400);
     expect(apartFrom({ left: 90, top: 310 }, size, [ring, grip])).toBe(8);
     expect(apartFrom({ left: 90, top: 310 }, size, [ring, { ...grip, y: 10 }])).toBeUndefined();
+  });
+
+  it('goes beside the pins of the remarks, at their left when there is room', () => {
+    const pin = (x: number, y = 120): Parameters<typeof besidePins>[2][number] => ({
+      x,
+      y,
+      width: 28,
+      height: 28,
+    });
+    const from = (left: number, pins: Parameters<typeof besidePins>[2]): number =>
+      besidePins({ left, top: 110 }, size, pins, 1000);
+    expect(from(300, [pin(450)])).toBe(450 - 4 - 200);
+    expect(from(300, [pin(450), pin(240)])).toBe(240 - 4 - 200);
+    expect(from(20, [pin(100)])).toBe(100 + 28 + 4);
+    expect(from(300, [pin(450, 300)])).toBe(300);
   });
 
   it('takes the box round a turned object', () => {

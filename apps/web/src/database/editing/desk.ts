@@ -1474,6 +1474,7 @@ const KEPT_TOOLS: ReadonlySet<Tool> = new Set<Tool>([
   'eraser',
   'note',
   'text',
+  'remark',
 ]);
 
 const beyond = (from: Point, to: Point): boolean =>

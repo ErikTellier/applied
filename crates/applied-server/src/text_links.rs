@@ -32,6 +32,10 @@ use crate::variables::variable_by_id;
 const WITH_LINKS: &str = "SELECT id, text FROM brick
      WHERE instr(text, char(57350)) > 0 AND instr(text, char(57353)) > 0 ORDER BY id";
 
+// The remarks' texts that hold one, of which a project has a few dozen (crate::remarks)
+const REMARKS_WITH_LINKS: &str =
+    "SELECT id, text FROM remark_text WHERE instr(text, char(57353)) > 0 ORDER BY id";
+
 // The most letters of an object's name a link shows, and what one without a name nor words is called
 const NAME_LETTERS: usize = 60;
 const UNTITLED: &str = "Untitled";
@@ -54,7 +58,7 @@ fn short(name: &str) -> String {
 
 // What an object is called: its name, else its first line of words. The links in it are left out: two texts citing
 // each other would otherwise be written again and again
-fn object_name(connection: &Connection, id: i64) -> Result<Option<String>, DbError> {
+pub(crate) fn object_name(connection: &Connection, id: i64) -> Result<Option<String>, DbError> {
     let row: Option<(u8, String, String, bool, Option<String>)> = connection
         .prepare_cached(
             "SELECT shape, name, text, rich, CASE WHEN shape IN (10, 11) THEN definition ->> '$.name' END
@@ -202,7 +206,8 @@ fn with_links(
     Ok(out)
 }
 
-// Each text holding a link, written again when `change` makes it another: the last change logged, 0 for none
+// Each text holding a link, written again when `change` makes it another: the last change logged, 0 for none. Those of
+// the remarks with them, which are no change of the board
 fn rewrite(
     connection: &Connection,
     mut change: impl FnMut(&TextLink<'_>) -> Result<Option<String>, DbError>,
@@ -223,6 +228,27 @@ fn rewrite(
                 .execute(params![brick, now])?;
             seq = log_as_it_is(connection, brick)?;
         }
+    }
+
+    let remarks: Vec<(i64, String)> = connection
+        .prepare_cached(REMARKS_WITH_LINKS)?
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<Result<_, _>>()?;
+    let mut said = false;
+
+    for (id, text) in remarks {
+        let now = with_links(&text, &mut change)?;
+
+        if now != text {
+            connection
+                .prepare_cached("UPDATE remark_text SET text = ?2 WHERE id = ?1")?
+                .execute(params![id, now])?;
+            said = true;
+        }
+    }
+
+    if said {
+        crate::remarks::bump(connection)?;
     }
 
     Ok(seq)
@@ -307,7 +333,9 @@ pub fn after_batch(
     }
 
     let cited: bool = connection
-        .prepare_cached(&format!("SELECT EXISTS ({WITH_LINKS})"))?
+        .prepare_cached(&format!(
+            "SELECT EXISTS ({WITH_LINKS}) OR EXISTS ({REMARKS_WITH_LINKS})"
+        ))?
         .query_row([], |row| row.get(0))?;
 
     if !cited {

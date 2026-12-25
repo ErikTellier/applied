@@ -226,8 +226,8 @@ export function ReplacePanel({
         {!said && kept.length > 0 && <span>{` (left as they are: ${kept.join(', ')})`}</span>}
       </p>
       <p className="replace-out">
-        Left out: links, formulas, what is locked, the names of databases, of variables, of layers
-        and of pages.
+        Left out: remarks, links, formulas, what is locked, the names of databases, of variables, of
+        layers and of pages.
       </p>
       <div className="replace-places">
         {[...listed].map(([id, places]) => (

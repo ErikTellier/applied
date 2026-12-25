@@ -205,6 +205,8 @@ export interface TextRow {
   bullet: boolean;
   /** Whether its checkbox is ticked; none when left out. */
   check?: boolean | undefined;
+  /** For a row of a checkbox's line: the width of the widest of the neighbouring ones, which start together. */
+  across?: number | undefined;
   divider: boolean;
   centred: boolean;
   underline: boolean;
@@ -274,7 +276,9 @@ export function blockHeightOf(layout: TextLayout): number {
  *          alignment places it
  */
 export function rowStart(row: TextRow, centreX: number, layout: TextLayout): number {
-  return row.centred ? centreX - row.width / 2 : lineStart(row.width, centreX, layout);
+  return row.centred
+    ? centreX - row.width / 2
+    : lineStart(row.across ?? row.width, centreX, layout);
 }
 
 /**
@@ -1254,6 +1258,7 @@ export function layoutRows(
         indent,
         bullet: bullet && i === 0,
         ...(check && i === 0 ? { check: line.kind === LINE_DONE } : {}),
+        ...(check ? { across: 0 } : {}),
         divider: false,
         centred: title,
         underline: line.underline,
@@ -1290,7 +1295,29 @@ export function layoutRows(
     }
   }
 
+  placeChecks(kept);
   return kept;
+}
+
+// Neighbouring checkboxes start together, whatever the alignment: each of their rows is told how wide the widest is
+function placeChecks(rows: TextRow[]): void {
+  let from = 0;
+
+  while (from < rows.length) {
+    let to = from;
+    let across = 0;
+
+    for (let row = rows[to]; row?.across !== undefined; row = rows[to]) {
+      across = Math.max(across, row.width);
+      to += 1;
+    }
+
+    for (const row of rows.slice(from, to)) {
+      row.across = across;
+    }
+
+    from = to + 1;
+  }
 }
 
 // A plot's rows (docs/specs/plots-and-algebra.md, items 6 and 15b): its block's title over it, then its numbers, placed

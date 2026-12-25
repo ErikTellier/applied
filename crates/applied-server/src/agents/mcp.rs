@@ -16,7 +16,7 @@ use super::looks;
 use super::text_looks::text_looks_schema;
 use super::{
     AgentMode, ToolError, ToolResult, board, database, diagram, effects, formulas, page_style,
-    pictures, prefab_tools, tools, variables, visual,
+    pictures, prefab_tools, remarks, tools, variables, visual,
 };
 use crate::http::App;
 use crate::trace::{reading, writing};
@@ -79,6 +79,8 @@ never deleted\"): never give its code. A page holds one database: make \
 a page for each, and a group for each domain or schema of it. An id kept from another database is an ordinary column, whose purpose may say what it \
 identifies, never a relation. Mark \"enforced\": false only a relation between two tables of the same database whose foreign key was left out on purpose, \
 because the code or the person says so: never from the names alone without telling the person that it is a guess.\n\
+Remarks: the person pins questions and wishes on what is drawn. When asked to look at them, list_remarks, do what each \
+asks, answer_remark in a sentence saying what you did, and leave the settling to the person unless they asked for it.\n\
 Before a large change (several screens or pages redrawn, a page replaced whole, many objects deleted), call save_version with a \
 name saying what comes next, so the person can go back to the project as it was.";
 
@@ -97,7 +99,7 @@ pub struct Tool {
 /// TOOLS
 ///
 /// Usage:  every tool, in the order the list gives them: those that read, then those that write.
-pub const TOOLS: [Tool; 21] = [
+pub const TOOLS: [Tool; 25] = [
     Tool {
         name: "outline",
         title: "Project outline",
@@ -208,6 +210,75 @@ pub const TOOLS: [Tool; 21] = [
         description: "The project's prefabs: each one's id, name, group, original frame and page, size, copies' count, and its variants' properties with each variant's values. Read it before placing copies.",
         writes: false,
         schema: || json!({ "type": "object", "properties": {}, "additionalProperties": false }),
+    },
+    Tool {
+        name: "list_remarks",
+        title: "List the remarks",
+        description: "The remarks still open in the project: what the person, or an agent, pinned on an object or a place of a page, each with its page, what it is on (a brick's id and name, or x and y) and its thread, the oldest text first. The settled ones too with settled.",
+        writes: false,
+        schema: || {
+            json!({
+                "type": "object",
+                "properties": {
+                    "page": { "type": "integer", "description": "Only this page's." },
+                    "settled": { "type": "boolean", "description": "The settled ones too." },
+                },
+                "additionalProperties": false,
+            })
+        },
+    },
+    Tool {
+        name: "pin_remark",
+        title: "Pin a remark",
+        description: "A remark on a brick, or on a place of a page, for the person to answer: a question, something that is missing. It changes nothing of what is drawn.",
+        writes: true,
+        schema: || {
+            json!({
+                "type": "object",
+                "properties": {
+                    "page": { "type": "integer" },
+                    "brick": { "type": "integer", "description": "The brick it is on, which it follows." },
+                    "x": { "type": "number", "description": "Without a brick: its place on the page." },
+                    "y": { "type": "number" },
+                    "text": { "type": "string", "description": "@[page 12] or @[object 34] in it is a link there." },
+                    "agent": { "type": "string", "description": "Your name, as the person knows you: it signs the text." },
+                },
+                "required": ["page", "text"],
+                "additionalProperties": false,
+            })
+        },
+    },
+    Tool {
+        name: "answer_remark",
+        title: "Answer a remark",
+        description: "A text at the end of an open remark's thread. The person sees it at once.",
+        writes: true,
+        schema: || {
+            json!({
+                "type": "object",
+                "properties": {
+                    "remark": { "type": "integer" },
+                    "text": { "type": "string", "description": "@[page 12] or @[object 34] in it is a link there." },
+                    "agent": { "type": "string", "description": "Your name, as the person knows you: it signs the text." },
+                },
+                "required": ["remark", "text"],
+                "additionalProperties": false,
+            })
+        },
+    },
+    Tool {
+        name: "settle_remark",
+        title: "Settle a remark",
+        description: "Puts a remark away, its thread kept: only when what it asks is done, or the person said so.",
+        writes: true,
+        schema: || {
+            json!({
+                "type": "object",
+                "properties": { "remark": { "type": "integer" } },
+                "required": ["remark"],
+                "additionalProperties": false,
+            })
+        },
     },
     Tool {
         name: "create_section",
@@ -1252,6 +1323,10 @@ fn run(connection: &Connection, name: &str, args: &Value, project: &str) -> Tool
         "set_page_style" => page_style::set_page_style(connection, args),
         "make_prefab" => prefab_tools::make_prefab_tool(connection, args),
         "list_prefabs" => prefab_tools::list_prefabs_tool(connection),
+        "list_remarks" => remarks::list_remarks_tool(connection, args),
+        "pin_remark" => remarks::pin_remark_tool(connection, args),
+        "answer_remark" => remarks::answer_remark_tool(connection, args),
+        "settle_remark" => remarks::settle_remark_tool(connection, args),
         _ => Err(ToolError(format!("Unknown tool: {name}"))),
     }
 }

@@ -107,6 +107,13 @@ const PUT: readonly Tile[] = [
     d: PATHS.pageCard,
     tip: 'Drag a page from the tree',
   },
+  {
+    name: 'Remark',
+    words: 'comment pin ask question note thread',
+    d: 'M4.5 5h15v11.5h-8L7 20.5v-4H4.5z',
+    keys: 'C',
+    run: tool('remark'),
+  },
   { name: 'Hand', words: 'move pan board space', d: PATHS.hand, keys: 'H', run: tool('hand') },
 ];
 

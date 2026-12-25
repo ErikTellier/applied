@@ -604,6 +604,8 @@ pub fn undo_last(connection: &Connection) -> Result<Undone, ToolError> {
         undo_page(&transaction, page)?;
     }
 
+    super::remarks::undo_remarks(&transaction, &undo)?;
+
     transaction.execute(
         "UPDATE agent_step SET undone = 1, undo_from = ?2, undo_to = ?3 WHERE id = ?1",
         params![id, undo_from, change_counter(&transaction)?],

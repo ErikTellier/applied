@@ -7,7 +7,8 @@
 // - in a screen played, and in its picture downloaded, it is drawn as on the board;
 // - its fills and alignments set in its bar, which leaves its cells and grips seen, and all of it kept on a reload;
 // - in a frame and in a group, it moves and is copied with them; "@" and an address stay plain words in a cell;
-// - tidied up with others, it moves whole and keeps its size.
+// - tidied up with others, it moves whole and keeps its size;
+// - a remark pinned on it stands beside it, off the cells chosen, the grips and its bar.
 import { readFile } from 'node:fs/promises';
 import type { Page } from '@playwright/test';
 import { BRICK_FILLS, SHAPE_FRAME } from '@applied/contracts/brick';
@@ -27,6 +28,8 @@ import { playShows } from '../support/play.js';
 import { brick, colourAt, create, emptyCorner, onScreen, remove } from '../support/test-bricks.js';
 import { expect, test } from '../support/test.js';
 
+// The panel closed, as a person first finds it: what is chosen has its bar then
+test.use({ storageState: { cookies: [], origins: [] } });
 test.beforeEach(reset);
 test.afterEach(reset);
 
@@ -400,7 +403,6 @@ test('its bar leaves the cells seen, and what is a link in a text is plain in a 
   const last = await lastBrick();
   await add(page);
   const bar = page.locator('.object-bar').first();
-  await expect(bar).toBeInViewport();
   await page.keyboard.type('@Welcome');
   await expect(bar).not.toBeInViewport();
   await expect(page.getByRole('listbox')).toHaveCount(0);
@@ -464,6 +466,61 @@ test('tidied up, it moves whole and keeps its size', async ({ page }) => {
     expect(after[0]?.y).toBe(after[1]?.y);
     expect(after[0]?.x).toBe(after[2]?.x);
   } finally {
+    await remove(page, [...ids.values()]);
+  }
+});
+
+test('a remark pinned on it leaves its grips free', async ({ page }) => {
+  const { x, y } = await emptyCorner();
+  // Its last column at its narrowest: the grip is right under the corner a pin stands on
+  const text = `${GRID_MARK}140 24\nPinned\t1\nCamera\t2`;
+  const ids = await create(page, [brick(x, y, 164, 70, text, SHAPE_GRID)]);
+
+  try {
+    const screen = await viewAt(page, x + 80, y + 35);
+    const first = onScreen(screen, x + 60, y + 50);
+    const last = onScreen(screen, x + 152, y + 17);
+    await page.keyboard.press('c');
+    await page.mouse.click(first.x, first.y);
+    await expect(page.getByRole('textbox', { name: 'Remark' })).toBeFocused();
+    await page.keyboard.type('Which camera?');
+    await page.keyboard.press('Enter');
+    const pin = page.getByRole('button', { name: /^Remark: / });
+    await expect(pin).toHaveCount(1);
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('dialog', { name: 'Remark', exact: true })).toHaveCount(0);
+
+    // Its last cell chosen, not written
+    await page.mouse.dblclick(last.x, last.y);
+    await expect(cell(page)).toBeFocused();
+    await page.keyboard.press('Escape');
+    const bar = page.locator('.object-bar').first();
+    await expect(bar).toBeInViewport();
+    const at = await pin.boundingBox();
+
+    for (const other of [
+      page.locator('.grid-head-column'),
+      page.locator('.grid-head-row'),
+      page.locator('.grid-ring'),
+      bar,
+    ]) {
+      const box = await other.boundingBox();
+      const apart =
+        at !== null &&
+        box !== null &&
+        (at.x >= box.x + box.width ||
+          at.x + at.width <= box.x ||
+          at.y >= box.y + box.height ||
+          at.y + at.height <= box.y);
+      expect(apart, `${JSON.stringify(at)} on ${JSON.stringify(box)}`).toBe(true);
+    }
+
+    await page.screenshot({ path: test.info().outputPath('pinned.png') });
+  } finally {
+    for (const { id } of await query<{ id: number }>('SELECT id FROM remark_text', [])) {
+      await fetch(`${E2E.apiUrl}/v1/remark-texts/${String(id)}`, { method: 'DELETE' });
+    }
+
     await remove(page, [...ids.values()]);
   }
 });

@@ -46,6 +46,7 @@ pub mod project;
 pub mod raster;
 pub mod readers;
 pub mod rebake;
+pub mod remarks;
 pub mod replace;
 pub mod seed;
 pub mod session_routes;

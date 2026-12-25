@@ -355,6 +355,11 @@ export class BoardEditor {
     return live ? (live.fields ?? undefined) : this.layer.bakedFields(id);
   }
 
+  /** Whether a brick of the page was deleted since its chunk was baked. */
+  isDeleted(key: string): boolean {
+    return (this.layer.get(key) ?? this.layer.byIdOf(Number(key.slice(1))))?.fields === null;
+  }
+
   /**
    * groupsOf
    *

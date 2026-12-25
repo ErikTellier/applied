@@ -949,6 +949,9 @@ pub struct RichRow {
     pub bullet: bool,
     /// Whether its checkbox is ticked, on the first row of a line that has one.
     pub check: Option<bool>,
+    /// For a row of a checkbox's line, the width of the widest of the neighbouring ones, indent included: they start
+    /// together whatever the alignment.
+    pub across: Option<f64>,
     pub divider: bool,
     pub underline: bool,
     pub strike: bool,
@@ -1281,12 +1284,39 @@ fn rows_within(
         }
     }
 
+    place_checks(&mut rows, spacing)?;
+
     Some(RichLayout {
         rows,
         room,
         offset_y: font.looks.placed_down(available, used),
         spacing,
     })
+}
+
+// Neighbouring checkboxes start together: each of their rows is told how wide the widest is (text-layout.ts too)
+fn place_checks(rows: &mut [RichRow], spacing: f64) -> Option<()> {
+    for run in rows.chunk_by_mut(|a, b| a.across.is_some() && b.across.is_some()) {
+        if run[0].across.is_none() {
+            continue;
+        }
+
+        let mut across: f64 = 0.0;
+
+        for row in run.iter() {
+            let words = match &row.runs {
+                Some(runs) => runs.width,
+                None => Hand::new(row.face, spacing).width(&row.text)? * row.font_size,
+            };
+            across = across.max(row.indent + words);
+        }
+
+        for row in run {
+            row.across = Some(across);
+        }
+    }
+
+    Some(())
 }
 
 // A line's first row, its words left out: its face, size, height, alignment (a title centred) and
@@ -1324,6 +1354,7 @@ fn rich_row(
         indent,
         bullet,
         check,
+        across: check.map(|_| 0.0),
         divider: line.kind == LINE_DIVIDER,
         underline: line.underline,
         strike: line.strike,
@@ -1363,6 +1394,7 @@ fn set_row(
         indent: 0.0,
         bullet: false,
         check: None,
+        across: None,
         divider: false,
         underline: false,
         strike: false,
@@ -1431,9 +1463,10 @@ pub fn paint_rich(
                 .filter(|&c| tone_of(c).is_none())
                 .map(|c| scaled.glyph_id(c))
                 .collect();
-            let width = match &row.runs {
-                Some(runs) => runs.width * scale,
-                None => line_width(&scaled, &ids, spacing),
+            let width = match (row.across, &row.runs) {
+                (Some(across), _) => across * scale - indent,
+                (None, Some(runs)) => runs.width * scale,
+                (None, None) => line_width(&scaled, &ids, spacing),
             };
             let pen = left
                 + indent
@@ -1928,6 +1961,28 @@ mod tests {
             (middle(seen[&MARK_GREY]) - middle(seen[&layout.rows[0].color])).abs() <= 1,
             "{seen:?}"
         );
+    }
+
+    #[test]
+    fn neighbouring_checkboxes_start_together() {
+        let font = TextFont::default();
+        let text = "- [ ] Ask\n- [x] A longer one\n- a bullet\n- [ ] Alone";
+        for align in [ALIGN_CENTER, ALIGN_RIGHT] {
+            let layout =
+                layout_rich(text, 1, 400.0, 200.0, SHAPE_RECTANGLE, align, font).expect("built in");
+            // The first column each row's square is painted on
+            let mut lefts = [i64::MAX; 4];
+            let height = layout.rows[0].height * 4.0;
+            paint_rich(&layout, (800.0, 400.0), 4.0, |x, y, coverage, color| {
+                if coverage > 0.5 && (color == MARK_GREY || color == MARK_BLUE) {
+                    let row = ((y as f64 - (400.0 - 2.0 * height)) / height) as usize;
+                    lefts[row] = lefts[row].min(x);
+                }
+            });
+            assert_eq!(lefts[0], lefts[1], "{lefts:?}");
+            assert!(lefts[3] > lefts[0], "{lefts:?}");
+            assert_eq!(layout.rows[2].across, None);
+        }
     }
 
     #[test]

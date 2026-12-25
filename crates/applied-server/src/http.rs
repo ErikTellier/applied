@@ -92,6 +92,8 @@ pub struct App {
     pub versions: crate::versions::Opened,
     /// The recordings of what the page and the server do (docs/specs/session-recorder.md).
     pub sessions: Arc<Sessions>,
+    /// Tells the pages at once of a change of the remarks.
+    pub(crate) news: crate::remarks::News,
 }
 
 // The project's lines calculated
@@ -270,6 +272,7 @@ impl App {
             path: path.to_path_buf(),
             versions: crate::versions::Opened::default(),
             sessions,
+            news: crate::remarks::News::default(),
         }))
     }
 
@@ -422,6 +425,8 @@ fn api_routes() -> Router<Arc<App>> {
         .merge(crate::replace::routes())
         // Play's links and starts (docs/specs/variables-and-prefabs.md, step 5)
         .merge(crate::play::play_routes())
+        // The remarks (docs/specs/one-simple-app.md, items 27 to 29)
+        .merge(crate::remarks::routes())
         // The recordings of a session (docs/specs/session-recorder.md)
         .merge(session_routes())
         // The project's versions (docs/specs/variables-and-prefabs.md, step 6), and one of them
