@@ -157,6 +157,7 @@ import { childEdits, isChildProperty, isLayoutProperty, layoutEdits } from './la
 import { type Restyle, styleEdits } from './style-edits.js';
 import { isPinProperty, pinEdits } from './pin-edits.js';
 import { BoardPlay } from './board-play.js';
+import { openOnObject, ScreenList, type ScreensHost } from './screen-list.js';
 import { lookStateOf } from './look-state.js';
 import { mode } from '../ui/shell/mode.js';
 import { newPageTarget } from '../ui/shell/page-tree-rows.js';
@@ -520,6 +521,8 @@ export interface BoardEngine {
   readonly prefabs: PrefabActions;
   /** Play and the links (docs/specs/variables-and-prefabs.md, step 5). */
   readonly play: BoardPlay;
+  /** The screens of the page and the bars above them (docs/specs/one-simple-app.md, C). */
+  readonly screens: ScreenList;
   focus: () => void;
   stop: () => void;
 }
@@ -1241,6 +1244,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     const url = new URL(window.location.href);
     url.searchParams.set('page', String(page.id));
     url.searchParams.delete('in');
+    url.searchParams.delete('object');
     return url.pathname + url.search + url.hash;
   };
 
@@ -4287,15 +4291,9 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
         return true;
       }
 
-      // Ctrl+Alt+P: Play, in Advanced alone as its button is (docs/specs/variables-and-prefabs.md,
-      // item 34); elsewhere it says so
+      // Ctrl+Alt+P: the chosen screen played where it is (docs/specs/one-simple-app.md, item 20)
       if (pressed.alt && (letter === 'p' || pressed.code === 'KeyP')) {
-        if (mode() === 'advanced') {
-          play.start();
-        } else {
-          renderer.uploads.notice('Play is in Advanced: press Ctrl+Shift+A first.');
-        }
-
+        play.start();
         return true;
       }
 
@@ -4568,17 +4566,40 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   showLooks();
 
   // Play and the links (docs/specs/variables-and-prefabs.md, step 5)
-  const play = new BoardPlay({
+  const screensHost: ScreensHost = {
     host,
     clips: renderer.clips,
     hitSource: renderer.hitSource,
     viewport: () => renderer.viewport,
     view: () => view,
     setView,
-    requestFrame: () => {
-      renderer.requestFrame();
+    picture: (box, width, around) => renderer.picture(box, width, around),
+    revision: () => renderer.revision,
+    chunks: () => renderer.chunksRevision,
+    editing: () => selection.editing,
+    closeText: () => {
+      selection.close();
     },
-    snapshot: (rect) => renderer.snapshot(rect),
+    pageLoaded: () => {
+      const bounds = pageBounds();
+      return !bounds || renderer.loadedWithin(bounds);
+    },
+    fonts: () => renderer.whenMeasure(),
+    ground: () => (renderer.stats.textsMode === 'gpu' ? renderer.ground : undefined),
+    keyNow: (key) => editor.keyNow(key),
+    notice: (text) => {
+      renderer.uploads.notice(text);
+    },
+    addressOf: (id) => {
+      const url = new URL(addressOf(), window.location.href);
+      url.searchParams.set('object', String(id));
+      return url.href;
+    },
+    duplicate: (key) => {
+      setTool('select');
+      selection.selectOnly([editor.keyNow(key)]);
+      duplicate();
+    },
     fieldsOf: (key) => editor.fieldsOf(key),
     childrenOf: (frame) => editor.childrenOf(frame),
     frameOf: (key) => editor.frameOf(key),
@@ -4587,8 +4608,6 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     select: (keys) => {
       selection.selectOnly(keys);
     },
-    uiHidden: () => shell.get().uiHidden,
-    setUiHidden,
     page: () => ({ id: page.id, region: page.region }),
     pages: () => notebook.pages.map(({ id, title, region }) => ({ id, title, region })),
     openPage: (id) => {
@@ -4606,7 +4625,24 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     anyPrefab: () => editor.prefabs.any,
     focusBoard,
     onObjects,
-  });
+  };
+  const play = new BoardPlay(screensHost);
+  const screens = new ScreenList(screensHost, play);
+  renderer.onDrawn = () => {
+    play.drawn();
+    screens.drawn();
+  };
+  // An address that names an object opens on it (its copied link)
+  const linked = Number(new URLSearchParams(window.location.search).get('object'));
+
+  if (linked > 0) {
+    openOnObject(linked, screensHost, (box, key) => {
+      // Said once: the address is the page's again
+      window.history.replaceState(window.history.state, '', addressOf());
+      notebookActions.find(page.id, box, key);
+    });
+  }
+
   // A link set on an original is its copies' too: the links read again with the prefabs
   prefabs.subscribe(() => {
     play.prefabsMoved(prefabs.state.list?.rev);
@@ -5300,9 +5336,11 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       return tables;
     },
     play,
+    screens,
     focus: focusBoard,
     stop: () => {
       play.dispose();
+      screens.dispose();
       desk?.destroy();
       keepPageView();
       window.removeEventListener('popstate', onPop);

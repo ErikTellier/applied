@@ -1,0 +1,107 @@
+/* The bars above the drawn screens (docs/specs/one-simple-app.md, C): over the board and its texts, under
+   the panels. The bar lets the pointer through to its frame's title, which it stands for and hides; its
+   buttons take it. */
+.screen-bars {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.screen-bar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: flex;
+  align-items: center;
+  box-sizing: border-box;
+  overflow: hidden;
+  font: 500 13px var(--font-ui);
+  color: var(--color-muted);
+}
+
+.board-area[data-dark] .screen-bar:not([data-chosen]) {
+  color: rgb(255 255 255 / 80%);
+}
+
+.screen-bar[data-chosen] {
+  color: #1d4ed8;
+}
+
+.board-area[data-dark] .screen-bar[data-chosen] {
+  color: #93b4ff;
+}
+
+/* Over its frame's own title, which the graphics card draws from afar: hidden by the page's colour, and
+   nothing else of the board with it */
+.screen-bar-name {
+  align-self: flex-end;
+  min-width: 0;
+  margin-right: auto;
+  padding: 6px 4px 5px 0;
+  line-height: 17px;
+  background: var(--screen-ground, var(--color-board));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.screen-bar-button {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text);
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.board-area[data-dark] .screen-bar .screen-bar-button {
+  color: rgb(255 255 255 / 90%);
+}
+
+.screen-bar-button:hover {
+  background: rgb(29 33 40 / 8%);
+}
+
+.screen-bar-button:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: -2px;
+}
+
+.screen-bars .notebook-menu,
+.screen-bars .notebook-menu-backdrop {
+  pointer-events: auto;
+}
+
+/* No icon in these menus: their names say it */
+.screen-bars .list-menu-icon {
+  display: none;
+}
+
+.screen-menu-note {
+  max-width: 230px;
+  margin: 6px 8px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--color-muted);
+}
+
+.screen-full-bar {
+  position: absolute;
+  top: 20px;
+  right: 20px;
+  display: flex;
+  gap: 2px;
+  padding: 4px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-xl);
+  background: var(--color-surface);
+}

@@ -16,7 +16,8 @@ import { BoardEditor } from '../../src/board/board-editor.js';
 import type { BoardEngine } from '../../src/board/board-engine.js';
 import type { BoardPlay } from '../../src/board/board-play.js';
 
-const PLAY_STATE = { playing: false, size: 'fit', canBack: false };
+const NO_BARS: readonly never[] = [];
+const PLAY_STATE = { playing: false, moved: false, canBack: false };
 import { History } from '../../src/board/history.js';
 import { BlockDesk } from '../../src/board/blocks.js';
 import { InspectorStore } from '../../src/board/inspector-state.js';
@@ -232,10 +233,14 @@ function fakeEngine(): BoardEngine {
       stop: vi.fn(),
       restart: vi.fn(),
       back: vi.fn(),
-      setSize: vi.fn(),
       setLink: vi.fn(),
       setFirst: vi.fn(),
     } as unknown as BoardPlay,
+    screens: {
+      get: () => NO_BARS,
+      subscribe: () => () => undefined,
+      play: { get: () => PLAY_STATE, subscribe: () => () => undefined },
+    } as unknown as BoardEngine['screens'],
     blocks: new BlockDesk({
       page: () => 1,
       fieldsOf: () => undefined,

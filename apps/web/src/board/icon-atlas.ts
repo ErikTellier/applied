@@ -113,6 +113,17 @@ export class IconAtlas<P> {
     }
   }
 
+  /** Whether an icon of this frame is still being drawn at the size it wants. */
+  get busy(): boolean {
+    for (const slots of this.slots.values()) {
+      if (slots.some((slot) => slot !== undefined && !slot.ready && slot.seen === this.frame)) {
+        return true;
+      }
+    }
+
+    return false;
+  }
+
   /** A new frame: what it wants is kept over what earlier frames wanted. */
   begin(): void {
     this.frame += 1;

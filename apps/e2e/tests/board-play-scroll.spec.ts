@@ -1,18 +1,15 @@
 // A screen of another page whose scroll starts part of the way down (docs/specs/variables-and-prefabs.md,
 // item 37): reached while the board still loads, Play shows it before its chunk is there, and its
 // scroll still starts where it was set, then stays where the person left it when Play comes back.
-import { BRICK_FILLS, insideOrigin, SHAPE_FRAME } from '@applied/contracts/brick';
+import { insideOrigin, SHAPE_FRAME } from '@applied/contracts/brick';
 import { CHUNK_SIZE } from '@applied/contracts/chunk';
-import { expect, test, type Page } from '../support/test.js';
-import { boardFrame, distance, rgb, TOLERANCE } from '../support/board-view.js';
-import { readStats } from '../support/stats.js';
+import { expect, test } from '../support/test.js';
+import { playFilled, playPress, playShown } from '../support/play.js';
 import {
   brick,
-  colourAt,
   create,
   emptyCorner,
   type Hooks,
-  onScreen,
   remove,
 } from '../support/test-bricks.js';
 import { E2E } from '../servers.js';
@@ -21,12 +18,6 @@ const PHONE = { width: 390, height: 800 };
 const TOP_FILL = 2;
 const MIDDLE_FILL = 5;
 const END_FILL = 6;
-
-async function filledWith(page: Page, x: number, y: number, fill: number): Promise<boolean> {
-  const view = { view: await readStats(page), size: await boardFrame(page) };
-  const colour = await colourAt(page, onScreen(view, x, y));
-  return distance(colour, rgb(BRICK_FILLS[fill] ?? 0)) <= TOLERANCE;
-}
 
 test('a screen of a page not loaded yet starts where its scroll was set', async ({ page }) => {
   test.setTimeout(60_000);
@@ -60,20 +51,16 @@ test('a screen of a page not loaded yet starts where its scroll was set', async 
     band(1, MIDDLE_FILL),
     band(2, END_FILL),
   ]);
-  // Waits for the view held on a screen
-  const held = async (x: number): Promise<void> => {
-    await expect
-      .poll(async () => Math.abs((await readStats(page)).centerX - (x + PHONE.width / 2)))
-      .toBeLessThan(2);
+  // Waits for a screen shown, all it holds there or not
+  const held = async (name: string): Promise<void> => {
+    await expect.poll(async () => (await playShown(page))?.screen).toBe(`#${String(ids.get(name))}`);
   };
   const go = async (): Promise<void> => {
-    await held(home.x);
-    const view = { view: await readStats(page), size: await boardFrame(page) };
-    const point = onScreen(view, home.x + 195, home.y + 428);
-    await page.mouse.click(point.x, point.y);
+    await held('Scroll home');
+    await playPress(page, home.x + 195, home.y + 428);
   };
   const showing = (fill: number) => (): Promise<boolean> =>
-    filledWith(page, far.x + 20, far.y + 400, fill);
+    playFilled(page, far.x + 20, far.y + 400, fill);
 
   let release = (): void => undefined;
   const released = new Promise<void>((resolve) => {
@@ -129,7 +116,7 @@ test('a screen of a page not loaded yet starts where its scroll was set', async 
     await page.keyboard.press('Control+Alt+P');
     await expect(page.locator('canvas.play-layer')).toBeVisible();
     await go();
-    await held(far.x);
+    await held('Scroll far');
     release();
     await expect.poll(showing(MIDDLE_FILL)).toBe(true);
 
@@ -138,7 +125,7 @@ test('a screen of a page not loaded yet starts where its scroll was set', async 
     await expect.poll(showing(END_FILL)).toBe(true);
     await page.keyboard.press('Backspace');
     await go();
-    await held(far.x);
+    await held('Scroll far');
     await expect.poll(showing(END_FILL)).toBe(true);
     await page.keyboard.press('Escape');
   } finally {

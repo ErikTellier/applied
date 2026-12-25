@@ -1,15 +1,25 @@
-/* Play and the links on the board (docs/specs/variables-and-prefabs.md, step 5): Play's layer over the
-   board, above the browser's texts, taking every press; the line from the object selected to where it
-   leads, and the handle dragged onto a screen. */
+/* Play and the links on the board (docs/specs/variables-and-prefabs.md, step 5, and
+   docs/specs/one-simple-app.md, C): Play's canvas over the frame it plays in, above the browser's texts,
+   or in what covers the display; the line from the object selected to where it leads, and the handle
+   dragged onto a screen. */
 .play-layer {
   position: absolute;
-  inset: 0;
-  z-index: 40;
-  width: 100%;
-  height: 100%;
-  outline: none;
+  z-index: 8;
+  outline: 2.5px solid var(--color-accent);
+  outline-offset: 1px;
   cursor: default;
   touch-action: none;
+}
+
+.play-full {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  background: #e9ebee;
+}
+
+.play-full .play-layer {
+  outline: none;
 }
 
 .play-lines {
