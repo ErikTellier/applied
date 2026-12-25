@@ -1,0 +1,42 @@
+/* "Add a setting", at the foot of a panel (docs/specs/one-simple-app.md, item 6): a field, and what it
+   finds under it. */
+.insp-settings {
+  display: flex;
+  flex-direction: column;
+}
+
+.insp-add-setting {
+  padding: 12px;
+}
+
+.insp-add-setting .insp-field {
+  color: var(--color-muted);
+}
+
+.insp-add-setting input::placeholder {
+  color: var(--color-muted);
+}
+
+.insp-setting-list {
+  max-height: 280px;
+  margin: 4px 0 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.insp-setting-list li {
+  padding: 5px 8px;
+  border-radius: var(--radius-sm);
+  color: var(--color-text);
+  cursor: pointer;
+}
+
+.insp-setting-list li[role='presentation'] {
+  color: var(--color-muted);
+  cursor: default;
+}
+
+.insp-setting-list li[aria-selected='true'] {
+  background: var(--color-field);
+}

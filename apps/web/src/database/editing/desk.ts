@@ -22,6 +22,7 @@ import { boardToScreen, type Point, type View, type Viewport } from '../../board
 import { DRAG_THRESHOLD_PX, type PointerInput, type Selection } from '../../board/selection.js';
 import type { ShellStore, Tool } from '../../board/shell-store.js';
 import type { PageMark } from '../../api/database.js';
+import type { MarkPlace } from '../slips.js';
 import type { BoardDatabase } from '../board-database.js';
 import type { DatabaseDraft, Joined } from '../draft.js';
 import type { Lighting } from '../focus.js';
@@ -1096,14 +1097,9 @@ export class DatabaseDesk {
     this.host.selection.selectOnly([]);
   }
 
-  /** The view moved to what a mark is on, selected. */
-  goToMark(mark: PageMark): void {
-    this.host.tables.goTo(mark);
-  }
-
-  /** What a mark is on, by its name: a table, a column, or the column a relation points by. */
-  nameOfMark(mark: PageMark): string {
-    return this.host.tables.nameOfMark(mark);
+  /** Where a mark of the page is, undefined once what it is on is gone. */
+  placeOfMark(mark: PageMark): MarkPlace | undefined {
+    return this.host.tables.placeOfMark(mark);
   }
 
   /** Every block placed again by its relations; settles once it is done. */

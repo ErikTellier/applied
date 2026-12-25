@@ -1,17 +1,12 @@
 // @vitest-environment jsdom
 // The Effects section (docs/specs/inspector-looks.md, items 9 to 12): + adds a drop shadow over the
 // others, four at most, and replaces lists that differ; a row's kind, its settings, its eye, its −;
-// its order by the arrows and by a drag; nothing in Simplified.
+// its order by the arrows and by a drag.
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import type { Effect } from '@applied/contracts/style-more';
 import type { EffectsState } from '../../src/board/effect-state.js';
 import type { InspectorState } from '../../src/board/inspector-state.js';
 import { EffectsList } from '../../src/ui/inspector/effects-section.js';
-import { setMode } from '../../src/ui/shell/mode.js';
-
-beforeEach(() => {
-  setMode('advanced');
-});
 
 afterEach(() => {
   cleanup();
@@ -132,11 +127,5 @@ describe('EffectsList', () => {
   it('has no spread for an icon, whose silhouette takes none', () => {
     shown([DROP], ['drop']);
     expect(screen.queryByRole('textbox', { name: 'Shadow spread' })).toBeNull();
-  });
-
-  it('is not in Simplified', () => {
-    setMode('simplified');
-    shown([DROP]);
-    expect(screen.queryByRole('region', { name: 'Effects' })).toBeNull();
   });
 });

@@ -10,6 +10,7 @@ import type { DatabaseDraft } from '../../src/database/draft.js';
 import '../../src/ui/inspector/database/page.js';
 import '../../src/ui/inspector/database/panel.js';
 import { InspectorPanel } from '../../src/ui/shell/inspector-panel.js';
+import { askAll } from './ask-settings.js';
 import { opened, type OpenDesk } from '../database/open-desk.js';
 
 // The page the desk is on
@@ -50,6 +51,7 @@ function Panel({ page, selection }: { page: OpenDesk; selection: ShownInspector 
 export async function shown(
   make: ((draft: DatabaseDraft) => string | undefined) | EditChange,
   selection = ONE,
+  all = true,
 ): Promise<OpenDesk> {
   // jsdom lays nothing out, and has no scrolling
   Element.prototype.scrollIntoView = vi.fn();
@@ -69,6 +71,11 @@ export async function shown(
   page.selection.selectOnly(key === undefined ? [] : [key]);
   render(<Panel page={page} selection={selection} />);
   await screen.findByRole('heading', { level: 2 });
+
+  // Every section, those that say nothing yet too: settings.spec.tsx tells which are there at first
+  if (all) {
+    askAll();
+  }
 
   return page;
 }

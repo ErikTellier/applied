@@ -10,10 +10,10 @@
   height: 52px;
   padding: 0 10px;
   box-sizing: border-box;
-  border-bottom: 1px solid #eceef1;
-  background: #fff;
+  border-bottom: 1px solid var(--color-line);
+  background: var(--color-surface);
   font-size: 13px;
-  color: #1d2128;
+  color: var(--color-text);
 }
 
 .top-bar-button {
@@ -26,13 +26,13 @@
   border: 0;
   border-radius: 6px;
   background: none;
-  color: #5b6270;
+  color: var(--color-muted);
   cursor: pointer;
 }
 
 .top-bar-button:hover:not(:disabled) {
-  background: #f1f3f5;
-  color: #1d2128;
+  background: var(--color-field);
+  color: var(--color-text);
 }
 
 .top-bar-button:disabled {
@@ -41,15 +41,26 @@
 }
 
 .top-bar-button[aria-pressed='true'] {
-  background: #e8effe;
-  color: #2563eb;
+  background: var(--color-accent-soft);
+  color: var(--color-accent-strong);
 }
 
-.top-bar-divider {
-  width: 1px;
-  height: 16px;
-  margin: 0 4px;
-  background: #e3e5e8;
+/* The zoom, in the bar; it floats over the board once the interface is hidden (styles.css) */
+.top-bar .zoom-menu {
+  position: relative;
+  top: auto;
+  right: auto;
+  flex: none;
+  z-index: 4;
+}
+
+.top-bar .zoom-percent {
+  border-color: transparent;
+  box-shadow: none;
+}
+
+.top-bar .zoom-percent:hover {
+  background: var(--color-field);
 }
 
 /* The path: each name kept whole while pages above are left to fold into "…", so the path's own
@@ -71,7 +82,7 @@
 .top-bar-folder {
   min-width: 24px;
   overflow: hidden;
-  color: #5b6270;
+  color: var(--color-muted);
   text-overflow: ellipsis;
 }
 
@@ -100,7 +111,7 @@
   border: 0;
   border-radius: 4px;
   background: none;
-  color: #5b6270;
+  color: var(--color-muted);
   font: inherit;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -111,7 +122,7 @@
 .top-bar-more {
   padding: 2px 7px;
   border-radius: 6px;
-  background: #f1f3f5;
+  background: var(--color-field);
 }
 
 .top-bar-crumb-folded {
@@ -122,7 +133,7 @@
 .top-bar-more:hover,
 .top-bar-more[aria-expanded='true'] {
   background: #e8eaee;
-  color: #1d2128;
+  color: var(--color-text);
 }
 
 .top-bar-slash {

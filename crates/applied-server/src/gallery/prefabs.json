@@ -5,7 +5,7 @@
       "tool": "check_sheet",
       "name": "sheet",
       "title": "Prefabs",
-      "lead": "Select an object and press Ctrl+Alt+K: it becomes an original. Its copies follow it, but for what is their own. In Advanced (Ctrl+Shift+A).",
+      "lead": "Select an object and press Ctrl+Alt+K: it becomes an original. Its copies follow it, but for what is their own.",
       "groups": [
         {
           "title": "The originals",
@@ -251,7 +251,7 @@
             {
               "name": "Copies in a layout",
               "try": "Change the original, then drag a copy before another.",
-              "see": "Six parts drawn once. Insert, then Prefabs, adds a seventh.",
+              "see": "Six parts drawn once. Press I, then Prefabs, to add a seventh.",
               "draw": [
                 {
                   "op": "add",

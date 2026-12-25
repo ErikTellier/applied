@@ -29,9 +29,9 @@ import {
   Spacer,
   type IconChoice,
 } from './controls.js';
-import { useSimplified } from '../shell/mode.js';
 import { SIDE_ICONS } from './look-icons.js';
 import { eachOf, useEditEach, useRestyle } from './restyle.js';
+import { useShown } from './settings.js';
 import { Swatches } from './swatches.js';
 import { type Edit, COLORS } from './shared.js';
 
@@ -62,7 +62,7 @@ const SIDES: readonly IconChoice<number>[] = [
  *
  * Returns: the border's colour, − beside it taking the border away, its width (any half unit, its
  *          presets behind the chevron) and its style; with none, + alone in its title. Its colour is
- *          its own (docs/specs/stroke-colour.md). In Simplified, its colours as swatches and its style.
+ *          its own (docs/specs/stroke-colour.md). Its colours are swatches until its code is asked for.
  *          Under it, a rectangle's or a frame's sides, pressed when drawn
  */
 export function StrokeSection({
@@ -73,9 +73,9 @@ export function StrokeSection({
   state: InspectorState;
   edit: Edit;
   styles?: boolean;
-}): ReactElement {
+}): ReactElement | null {
   const none = state.borderWidth === 0;
-  const simplified = useSimplified();
+  const shows = useShown();
   const restyle = useRestyle();
   const sides = state.looks?.sides;
   const colour: ColourProps = {
@@ -85,16 +85,24 @@ export function StrokeSection({
     entries: COLORS,
     palette: 'Colours',
     prefix: 'Colour',
+    tries: 'strokeColor',
     set: (paint) => {
       edit('strokeColor', paint);
     },
   };
+  const code = shows('strokeCode');
+  const width = shows('strokeWidth');
   const remove = {
     label: 'Remove the stroke',
     press: () => {
       edit('borderWidth', 0);
     },
   };
+
+  // One taken away has no section: it is asked for
+  if (none && !shows('stroke')) {
+    return null;
+  }
 
   return (
     <Section
@@ -108,15 +116,15 @@ export function StrokeSection({
               edit('borderWidth', BORDER_HALVES[BORDER_THIN] / 2);
             }}
           />
-        ) : simplified ? (
+        ) : !code ? (
           <IconButton {...remove} icon={<MinusIcon />} />
         ) : undefined
       }
     >
-      {!none && (simplified ? <Swatches {...colour} /> : <ColourRow {...colour} remove={remove} />)}
-      {!none && (styles || !simplified) && (
+      {!none && (code ? <ColourRow {...colour} remove={remove} /> : <Swatches {...colour} />)}
+      {!none && (styles || width) && (
         <Row>
-          {!simplified && <BorderWidth value={state.borderWidth} edit={edit} />}
+          {width && <BorderWidth value={state.borderWidth} edit={edit} />}
           {styles ? (
             <IconChoices
               label="Stroke style"
@@ -135,7 +143,7 @@ export function StrokeSection({
           )}
         </Row>
       )}
-      {!none && !simplified && sides !== undefined && (
+      {!none && shows('strokeSides') && sides !== undefined && (
         <Row>
           <IconChoices
             label="Stroke sides"

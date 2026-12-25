@@ -1,0 +1,20 @@
+/* The row at the tree's foot that opens the layers (layers-foot.tsx). */
+.layers-foot {
+  display: flex;
+  flex: none;
+  gap: 8px;
+  align-items: center;
+  height: 36px;
+  padding: 0 16px;
+  border: 0;
+  border-top: 1px solid var(--color-line);
+  background: none;
+  color: var(--color-muted);
+  font: inherit;
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+
+.layers-foot:hover {
+  background: var(--color-field);
+}

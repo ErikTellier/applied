@@ -141,16 +141,10 @@ test('shows the page with nothing selected, then the bricks selected, naming the
     if (size) {
       await page.setViewportSize(size);
     }
-    await (
-      await section(page, 'Fill')
-    )
-      .getByRole('button', { name: /^Fill: [0-9A-F]{6}, choose a colour$/u })
-      .click();
     await expect(card.getByRole('button', { name: 'Fill yellow' })).toHaveAttribute(
       'aria-pressed',
       'true',
     );
-    await page.keyboard.press('Escape');
 
     await pick(page, screen, second, true);
     await expect(card.getByRole('heading', { name: '2 objects' })).toBeVisible();

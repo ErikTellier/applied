@@ -113,3 +113,23 @@ export async function newFolder(page: Page, name?: string): Promise<void> {
 
   await expect(field).toHaveCount(0);
 }
+
+/**
+ * toCheck
+ *
+ * Args:    page
+ * Returns: what the page has to check, listed by typing "to check" in the tree's search
+ *          (docs/specs/one-simple-app.md, item 8): the rows are its options, by group
+ */
+export async function toCheck(page: Page): Promise<Locator> {
+  const field = page.getByRole('combobox', { name: 'Search the pages' });
+
+  if ((await field.count()) === 0) {
+    await tree(page)
+      .getByRole('button', { name: /^Search/u })
+      .click();
+  }
+
+  await field.fill('to check');
+  return page.getByRole('listbox', { name: 'Results' });
+}

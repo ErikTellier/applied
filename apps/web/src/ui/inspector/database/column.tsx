@@ -18,7 +18,16 @@ import {
   Section,
   type IconChoice,
 } from '../controls.js';
-import { Arrow, DescriptionSection, Glyph, Labelled, StateRow, TextRow } from './parts.js';
+import { Part } from '../settings.js';
+import {
+  Arrow,
+  DescriptionSection,
+  Glyph,
+  Labelled,
+  PartSection,
+  StateRow,
+  TextRow,
+} from './parts.js';
 import { OnDeleteMenu } from './relation.js';
 
 /**
@@ -132,14 +141,16 @@ export function ColumnPanel({
             change({ [mark]: !column[mark] });
           }}
         />
-        <TextRow
-          label="Default"
-          value={column.default}
-          hint="None"
-          set={(value) => {
-            change({ default: value });
-          }}
-        />
+        <Part part="default">
+          <TextRow
+            label="Default"
+            value={column.default}
+            hint="None"
+            set={(value) => {
+              change({ default: value });
+            }}
+          />
+        </Part>
       </Section>
       {links.map((link) => (
         <Link key={link.key} desk={desk} link={link} column={column.id} model={model} />
@@ -150,22 +161,26 @@ export function ColumnPanel({
           change({ purpose });
         }}
       />
-      <Section title="Column">
-        <StateRow
-          value={column.state}
-          set={(state) => {
-            change({ state });
-          }}
-        />
-        <TextRow
-          label="Check"
-          value={column.check}
-          hint="None"
-          set={(check) => {
-            change({ check });
-          }}
-        />
-      </Section>
+      <PartSection title="Column" parts={['state', 'check']}>
+        <Part part="state">
+          <StateRow
+            value={column.state}
+            set={(state) => {
+              change({ state });
+            }}
+          />
+        </Part>
+        <Part part="check">
+          <TextRow
+            label="Check"
+            value={column.check}
+            hint="None"
+            set={(check) => {
+              change({ check });
+            }}
+          />
+        </Part>
+      </PartSection>
       <Section label="Arrange">
         <div role="group" aria-label="Arrange" className="insp-row insp-arrange">
           <IconButton

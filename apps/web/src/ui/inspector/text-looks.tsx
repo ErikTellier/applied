@@ -1,6 +1,6 @@
-// What the Text section sets past the font (docs/specs/inspector-looks.md, items 13 to 17), in
-// Advanced alone: the space between the letters and the most lines shown, then the capitals and the
-// text's place from top to bottom. Each press changes its own setting of every object selected, and
+// What the Text section sets past the font (docs/specs/inspector-looks.md, items 13 to 17),
+// each once it is used or asked for: the space between the letters and the most lines shown, then the
+// capitals and the text's place from top to bottom. Each press changes its own setting of every object selected, and
 // leaves the others as each has them.
 import type { ReactElement } from 'react';
 import {

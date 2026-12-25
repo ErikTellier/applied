@@ -2487,7 +2487,7 @@ button.notebook-fold:hover {
 
 /* The Variables panel (docs/specs/variables-and-prefabs.md, item 10): the agents' panel's frame,
    a line a variable, its count a button selecting what uses it */
-/* The inspector's Colours section in Advanced: a line a colour, its name and its count */
+/* The inspector's Colours section, their names asked for: a line a colour, its name and its count */
 .insp-colour-rows {
   display: flex;
   flex-direction: column;

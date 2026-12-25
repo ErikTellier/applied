@@ -6,6 +6,7 @@
 // - the project's prefabs shown in a section of a variables page, one placed from there on a whiteboard.
 // Each test deletes the pages it made, and their lines with them.
 import { expect, test, type Page } from '../support/test.js';
+import { shown } from '../support/inspector.js';
 import { E2E } from '../servers.js';
 
 test.setTimeout(60_000);
@@ -65,9 +66,8 @@ async function openBoard(page: Page, id: number): Promise<void> {
   await expect(page.getByRole('complementary', { name: 'Inspector' })).toBeVisible();
 }
 
-async function advanced(page: Page): Promise<void> {
+async function unfolded(page: Page): Promise<void> {
   await page.addInitScript(() => {
-    localStorage.setItem('applied.mode', 'advanced');
     // What is seldom used, left open by its line "More"
     localStorage.setItem('applied.formula-more', 'open');
   });
@@ -107,7 +107,7 @@ async function draw(page: Page, dx: number, dy: number, w: number, h: number): P
 test('a drawing to scale follows a length of a variables page, and changes it', async ({
   page,
 }) => {
-  await advanced(page);
+  await unfolded(page);
   const sums = await newPage('Arm sums', 'variables');
   const board = await newPage('Arm drawn');
   await api('POST', '/v1/variables', {
@@ -139,7 +139,7 @@ test('a drawing to scale follows a length of a variables page, and changes it', 
   const scale = inspector
     .getByRole('textbox', { name: 'Board units in 1 mm' })
     .or(inspector.getByRole('spinbutton', { name: 'Board units in 1 mm' }));
-  await scale.fill('2');
+  await (await shown(page, scale, 'Scale')).fill('2');
   await scale.press('Enter');
   const middle = await at(page, -180, 20);
   await page.mouse.click(middle.x, middle.y);
@@ -170,7 +170,7 @@ test('a drawing to scale follows a length of a variables page, and changes it', 
 test('a value of another page is shown in an object, its slider changes it there', async ({
   page,
 }) => {
-  await advanced(page);
+  await unfolded(page);
   const sums = await newPage('Flow sums', 'variables');
   const board = await newPage('Flow drawn');
   await api('POST', '/v1/variables', {
@@ -204,7 +204,7 @@ test('a value of another page is shown in an object, its slider changes it there
 test('the prefabs are shown on a variables page, and one is placed from there', async ({
   page,
 }) => {
-  await advanced(page);
+  await unfolded(page);
   const design = await newPage('Design', 'variables');
   const board = await newPage('Screens');
   await openBoard(page, board);

@@ -236,7 +236,7 @@ test('a formula that has no value is only written, and the switch makes one so',
   const middle = await at(page, 140, 120);
   await page.mouse.click(middle.x, middle.y);
   const inspector = page.getByRole('complementary', { name: 'Inspector' });
-  const more = inspector.getByRole('button', { name: 'More' });
+  const more = inspector.getByRole('button', { name: 'More', exact: true });
 
   if ((await more.getAttribute('aria-expanded')) !== 'true') {
     await more.click();

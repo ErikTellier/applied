@@ -5,7 +5,7 @@
       "tool": "check_sheet",
       "name": "sheet",
       "title": "Play",
-      "lead": "Press Ctrl+Shift+A for every setting, then Ctrl+Alt+P: the page is played from its first screen. Escape stops.",
+      "lead": "Press Ctrl+Alt+P: the page is played from its first screen. Escape stops.",
       "groups": [
         {
           "title": "The screens played",

@@ -4,7 +4,7 @@
 // through them, Enter or a press opens the page and shows the object selected; the results stay, so
 // the next one is a press away. After Enter the keyboard stays in the field, for the same reason;
 // after a press it goes to the board, as for any press of the tree. Escape or the cross gives the
-// pages back. Loaded on first use (React.lazy), so the first script does not grow.
+// pages back. "To check" lists what may be wrong anywhere (to-check.ts). Loaded on first use (React.lazy), so the first script does not grow.
 import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import { DEFAULT_PAGE_TITLE } from '@applied/contracts/title';
 import type { Notebook } from '../../api/notebook.js';
@@ -17,6 +17,7 @@ import {
   SEARCH_WAIT_MS,
   type Pick,
 } from '../found-text.js';
+import { boardVariables } from '../../board/variables.js';
 import { remarkAsks } from '../../board/remark-asks.js';
 import { findRemarks, type RemarkGroup } from '../remarks/remark-rows.js';
 import { askPicked } from '../inspector/database/open-line.js';
@@ -41,6 +42,9 @@ export interface TreeSearchProps {
   onClose: () => void;
   search?: (words: string, page: number, signal?: AbortSignal) => Promise<TreeFound>;
 }
+
+// What asks for all that may be wrong, or for as much of it as can be no other word
+const ASKS_CHECK = /^(to )?check$|^to c(h(ec?)?)?$/iu;
 
 // A result as listed: what it says, what lies under it, what picking it does
 interface Row {
@@ -137,6 +141,7 @@ export function TreeSearch({
   search = searchTree,
 }: TreeSearchProps): ReactElement {
   const onPick = (pick: Pick): void => {
+    setReads((n) => n + 1);
     askPicked(pick);
 
     if (pick.remark !== undefined) {
@@ -152,6 +157,9 @@ export function TreeSearch({
   const [current, setCurrent] = useState(0);
   const input = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
+  const [checks, setChecks] = useState<{ words: string; groups: Group[] } | undefined>(undefined);
+  // What is to check is read again each time one comes back to the field, or goes to one of them
+  const [reads, setReads] = useState(0);
   const typed = words.trim();
 
   // Asked for, the first time or again: the keyboard in the field, its words selected
@@ -185,13 +193,48 @@ export function TreeSearch({
     };
   }, [typed, page, search]);
 
+  // "To check" typed (docs/specs/one-simple-app.md, item 8): what may be wrong, over what the words find
+  useEffect(() => {
+    if (!ASKS_CHECK.test(typed)) {
+      return undefined;
+    }
+
+    const aborted = new AbortController();
+    const timer = window.setTimeout(() => {
+      void import('./to-check.js')
+        .then(({ toCheck }) =>
+          toCheck(notebook, boardVariables.all(), page, aborted.signal).then(
+            ({ wrong, unsaid }) => {
+              if (!aborted.signal.aborted) {
+                setChecks({
+                  words: typed,
+                  groups: [
+                    { name: 'To check', rows: wrong, more: false },
+                    { name: 'Not described', rows: unsaid, more: false },
+                  ].filter(({ rows: held }) => held.length > 0),
+                });
+              }
+            },
+          ),
+        )
+        .catch(() => undefined);
+    }, SEARCH_WAIT_MS);
+
+    return () => {
+      window.clearTimeout(timer);
+      aborted.abort();
+    };
+  }, [typed, page, notebook, reads]);
+
   // The answer before stays listed until the next one comes
   const groups = useMemo(
-    () =>
-      answer && typed !== ''
+    () => [
+      ...(checks?.words === typed ? checks.groups : []),
+      ...(answer && typed !== ''
         ? [...answer.remarks, ...searchGroups(answer.found, answer.words, notebook)]
-        : [],
-    [answer, typed, notebook],
+        : []),
+    ],
+    [answer, checks, typed, notebook],
   );
   const rows = useMemo(() => groups.flatMap((group) => group.rows), [groups]);
   const at = Math.min(current, rows.length - 1);
@@ -237,6 +280,9 @@ export function TreeSearch({
             autoComplete="off"
             spellCheck={false}
             value={words}
+            onFocus={() => {
+              setReads((n) => n + 1);
+            }}
             onChange={(event) => {
               setWords(event.target.value);
               setCurrent(0);

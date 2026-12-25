@@ -106,7 +106,7 @@
           "y": 486,
           "width": 340,
           "height": 60,
-          "text": "Seven slides that present the app. Open them, then Ctrl+Shift+A and Ctrl+Alt+P.",
+          "text": "Seven slides that present the app. Open them, then press Ctrl+Alt+P.",
           "textSize": 16,
           "color": "#5B6472",
           "align": "left",
@@ -314,7 +314,7 @@
           "width": 106,
           "height": 30,
           "fill": "#FFFFFF",
-          "text": "Ctrl+Shift+A",
+          "text": "Ctrl+I",
           "corners": 8,
           "stroke": {
             "color": "#CBD5E1",
@@ -333,7 +333,7 @@
           "y": 982,
           "width": 250,
           "height": 28,
-          "text": "Advanced: every setting",
+          "text": "every setting of what is chosen",
           "textSize": 14,
           "color": "#5B6472",
           "align": "left"

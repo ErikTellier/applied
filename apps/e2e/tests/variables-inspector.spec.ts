@@ -1,17 +1,17 @@
 // A variables page's inspector as a person uses it (docs/specs/variables-pages.md, items 8, 9 and
-// 11, and the design page's "Check this page"), with the real mouse, on pages of the test's own:
+// 11, and one-simple-app.md, item 8), with the real mouse, on pages of the test's own:
 // - Used by: a line followed by objects of two whiteboards lists both; a press on one opens that
 //   page with its objects selected there;
 // - Try a range on a value given: what follows it shown as the value goes through its range, a test
 //   that follows it as a grid of its cases, a cross where it is false; on a test, the same grid
 //   against one of its values;
-// - Check this page: every test of the page run, the failing ones listed and each a way to its
-//   line.
+// - "to check" in the search: the tests of the page that fail listed, each a way to its line.
 // Each test deletes the pages it made, their bricks and lines with them.
 import { insideOrigin } from '@applied/contracts/brick';
 import { expect, test, type Locator, type Page } from '../support/test.js';
 import { E2E } from '../servers.js';
 import type { Hooks } from '../support/test-bricks.js';
+import { toCheck } from '../support/tree.js';
 
 test.setTimeout(60_000);
 
@@ -189,9 +189,7 @@ test('Try a range on a value given shows what follows it, and on a test its case
   await expect(tryRange(page).getByText(/^Check: \d+ of 50 false, the first at /u)).toBeVisible();
 });
 
-test('Check this page runs every test, lists the failing ones and goes to them', async ({
-  page,
-}) => {
+test('"to check" lists the tests that fail and goes to them', async ({ page }) => {
   const led = await own('LED check', 'variables');
   await lines(led.id, [
     'Vs = 1.5 V',
@@ -204,15 +202,13 @@ test('Check this page runs every test, lists the failing ones and goes to them',
   ]);
   await open(page, led.id);
 
-  const check = page.getByRole('region', { name: 'Check this page' });
-  await check.getByRole('button', { name: 'Check this page' }).click();
-  await expect(check.getByText('2 of 3 tests fail:')).toBeVisible();
-  const failing = check.getByRole('listitem');
+  const failing = (await toCheck(page))
+    .getByRole('group', { name: 'To check' })
+    .getByRole('option', { name: /^Check/u });
   await expect(failing).toHaveCount(2);
   await expect(failing.first()).toContainText('False');
 
   // A failing one pressed: its line selected, its inspector shown
-  const name = (await failing.nth(1).getByRole('button').textContent()) ?? '';
-  await failing.nth(1).getByRole('button').click();
-  await expect(inspector(page).getByRole('heading', { level: 2 })).toHaveText(name);
+  await failing.nth(1).click();
+  await expect(inspector(page).getByRole('heading', { level: 2 })).toHaveText(/^Check/u);
 });

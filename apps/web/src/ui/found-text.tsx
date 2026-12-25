@@ -3,6 +3,7 @@
 // the line of a text that holds the words, and that line with the words marked, whatever their case
 // and accents (board.fold.ts).
 import type { ReactElement } from 'react';
+import type { Line } from './inspector/database/open-line.js';
 import { foundIn } from '@applied/contracts/fold';
 
 /** How long a search waits after a key before it asks the server, in ms. */
@@ -20,8 +21,11 @@ export interface Pick {
   box?: { x: number; y: number; width: number; height: number };
   /** Of a database's table, the column to select in it. */
   column?: number;
-  /** Of a database page, what has no place on the board: its line is to be open in the page's panel. */
-  line?: PageLine;
+  /** Of a database page, what has no place on the board: its line is to be open in the page's panel, or in
+   * the object's when there is one. */
+  line?: Line;
+  /** A line that is calculated, by its number: shown where it is, on its page or in its box. */
+  variable?: number;
   /** The remark whose thread is to be open there. */
   remark?: number;
 }

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // The inspector's fields of a text's looks and of the pins (docs/specs/inspector-looks.md, items 13
-// to 20): shown in Advanced alone, each named and reached by the keyboard, "Mixed" over objects that
-// differ, and counted by Simplified's line.
+// to 20): each named and reached by the keyboard, "Mixed" over objects that
+// differ.
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { PINS } from '@applied/contracts/layout-more';
 import type { StyleMore } from '@applied/contracts/style-more';

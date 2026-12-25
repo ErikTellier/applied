@@ -10,7 +10,6 @@ import type { Variable } from '../../api/variables.js';
 import { arrowKeyOf } from '../../board/arrows.js';
 import { copyLines, type BlockDesk } from '../../board/blocks.js';
 import { fieldOf, inputOf, nameOf } from '../../board/lines.js';
-import { useSimplified } from '../shell/mode.js';
 import type { Choice } from '../variables-page/proposals.js';
 import { TypedField } from '../variables-page/typed-field.js';
 
@@ -157,7 +156,7 @@ export function CopySection({
  * ArrowSection
  *
  * Args:    carried: what the arrow carries, undefined for nothing
- * Returns: the value and who gives it, its own inputs (Advanced), its label
+ * Returns: the value and who gives it, its own inputs, its label
  */
 export function ArrowSection({
   desk,
@@ -166,7 +165,6 @@ export function ArrowSection({
   choices,
   carried,
 }: SectionProps & { carried: ArrowLine | undefined }): ReactElement {
-  const simplified = useSimplified();
   const line = (id: number | undefined): Variable | undefined =>
     id === undefined ? undefined : lines.find((one) => one.id === id);
   const giver = line(carried?.giver);
@@ -214,7 +212,7 @@ export function ArrowSection({
           )}
         </section>
       )}
-      {carried && carried.inputs.length > 0 && !simplified && (
+      {carried && carried.inputs.length > 0 && (
         <section className="line-inspector-section" aria-label="Of this arrow">
           <h3>Of this arrow</h3>
           {carried.inputs.map(({ line: id, source, input }) => {

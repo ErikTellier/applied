@@ -12,7 +12,6 @@ import { resultWords, waiting, type ResultForm, type VariableSection } from '../
 import type { NotebookPage } from '../../api/notebook.js';
 import type { Variable, VariableChange } from '../../api/variables.js';
 import { Switch } from '../inspector/controls.js';
-import { useSimplified } from '../shell/mode.js';
 import { CaseGrid } from './case-grid.js';
 import { FindValue } from './find-value.js';
 import { byId, dependsOn, formulaParts, readersOf } from './line-deps.js';
@@ -64,7 +63,6 @@ export function LineInspector({
   onSelectUses,
   onPut,
 }: LineInspectorProps): ReactElement {
-  const simplified = useSimplified();
   const known = useMemo(() => byId(lines), [lines]);
   const name = (id: number): string => {
     const one = known.get(id);
@@ -194,7 +192,7 @@ export function LineInspector({
         )}
         {line.tolerance === undefined && tolerance}
 
-        {!simplified && line.kind === 'number' && calculated && line.written !== true && (
+        {line.kind === 'number' && calculated && line.written !== true && (
           <FindValue
             key={`find-${String(line.id)}`}
             line={line}

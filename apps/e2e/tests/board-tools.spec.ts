@@ -22,7 +22,7 @@ import {
   remove,
   type Screen,
 } from '../support/test-bricks.js';
-import { inspector, typeInto } from '../support/inspector.js';
+import { ask, inspector, typeInto } from '../support/inspector.js';
 
 test.setTimeout(60_000);
 
@@ -177,6 +177,7 @@ test('takes a colour seen on the board with the pipette', async ({ page }) => {
     const screen = await viewAt(page, corner.x + 400, corner.y + 60);
     await pick(page, screen, plain);
     const card = inspector(page);
+    await ask(page, 'Fill colour code');
     await card.getByRole('button', { name: /^Fill: [0-9A-F]{6}, choose a colour$/u }).click();
     await card.getByRole('button', { name: 'Any fill' }).click();
     await card.getByRole('button', { name: 'Pick a colour in the window' }).click();

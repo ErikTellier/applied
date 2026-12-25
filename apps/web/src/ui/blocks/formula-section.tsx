@@ -16,7 +16,6 @@ import { isArrowKey } from '../../board/arrows.js';
 import { boardArrows, boardSections, fieldOf, nameOf } from '../../board/lines.js';
 import { boardVariables } from '../../board/variables.js';
 import { Switch } from '../inspector/controls.js';
-import { useSimplified } from '../shell/mode.js';
 import { FindValue } from '../variables-page/find-value.js';
 import { byId } from '../variables-page/line-deps.js';
 import {
@@ -185,7 +184,6 @@ function Shown({
     () => all.filter(({ name }) => names.get(name)?.id !== line.id),
     [all, line.id, names],
   );
-  const simplified = useSimplified();
   const known = useMemo(() => byId(lines), [lines]);
   const name = (id: number): string => {
     const one = known.get(id);
@@ -319,7 +317,7 @@ function Shown({
           </section>
         )}
         {line.tolerance === undefined && tolerance}
-        {!simplified && line.kind === 'number' && calculated && line.written !== true && (
+        {line.kind === 'number' && calculated && line.written !== true && (
           <FindValue
             line={line}
             known={known}

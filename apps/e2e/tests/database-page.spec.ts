@@ -9,10 +9,11 @@ import type { Page } from '@playwright/test';
 import type { TableDef } from '@applied/contracts/database';
 import { E2E } from '../servers.js';
 import { call, reset } from '../support/agents.js';
+import { ask } from '../support/inspector.js';
 import { boardFrame, zoomTo } from '../support/board-view.js';
 import { hideStats, readStats } from '../support/stats.js';
 import { expect, test } from '../support/test.js';
-import { tree } from '../support/tree.js';
+import { toCheck, tree } from '../support/tree.js';
 
 test.setTimeout(60_000);
 test.beforeEach(reset);
@@ -149,6 +150,7 @@ test('a group moves its tables, takes one dropped in it and lets go one dragged 
   const name = page.getByRole('textbox', { name: 'Name' });
   await name.fill('Shop');
   await name.press('Enter');
+  await ask(page, 'State');
   await page.getByRole('button', { name: 'Planned', exact: true }).click();
   await expect
     .poll(async () => {
@@ -240,12 +242,14 @@ test('lists what may be a slip, goes there, and shows one state alone', async ({
       columns: [ID, { name: 'label' }, { name: 'user_id', references: 'users' }],
     },
   ]);
-  const toCheck = page.getByRole('region', { name: 'To check' });
-  const unsaid = page.getByRole('button', { name: 'Nothing says what keys is for' });
-  await expect(unsaid).toBeHidden();
-  await toCheck.getByRole('button', { name: /^Not described/u }).click();
-  await expect(unsaid).toBeVisible();
-  await page.getByRole('button', { name: 'keys.label has no type' }).click();
+  const found = await toCheck(page);
+  await expect(
+    found
+      .getByRole('group', { name: 'Not described' })
+      .getByRole('option', { name: /^keys.*not described/u }),
+  ).toBeVisible();
+  const slip = found.getByRole('option', { name: /^keys\.label.*no type/u });
+  await slip.click();
   await expect(page.getByRole('heading', { name: 'label', exact: true })).toBeVisible();
   await page.getByRole('button', { name: /^Type/u }).click();
   await page.keyboard.type('text');
@@ -254,8 +258,9 @@ test('lists what may be a slip, goes there, and shows one state alone', async ({
   await page.keyboard.press('Escape');
   await page.keyboard.press('Escape');
   // Put right, it is listed no more
-  await expect(toCheck).toBeVisible();
-  await expect(page.getByRole('button', { name: 'keys.label has no type' })).toHaveCount(0);
+  await toCheck(page);
+  await expect(found.getByRole('group', { name: 'Not described' })).toBeVisible();
+  await expect(slip).toHaveCount(0);
   // Always light: no Dark to choose, but the background is
   await expect(page.getByRole('region', { name: 'Background' })).toBeVisible();
   await expect(page.getByRole('switch', { name: 'Dark' })).toHaveCount(0);

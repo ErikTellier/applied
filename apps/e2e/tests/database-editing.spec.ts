@@ -9,6 +9,7 @@ import type { Page } from '@playwright/test';
 import type { RelationDef, TableDef } from '@applied/contracts/database';
 import { E2E } from '../servers.js';
 import { call, reset } from '../support/agents.js';
+import { ask } from '../support/inspector.js';
 import { boardFrame, zoomTo } from '../support/board-view.js';
 import { hideStats, readStats, type BoardStats } from '../support/stats.js';
 import { expect, test } from '../support/test.js';
@@ -312,6 +313,7 @@ test('the inspector and the layers say the rest of it', async ({ page }) => {
   await page.getByRole('button', { name: /^On delete/u }).click();
   await page.getByRole('menuitemradio', { name: 'Deletes these rows too' }).click();
   await expect.poll(async () => (await relations(id))[0]?.onDelete).toBe('cascade');
+  await ask(page, 'Enforced');
   await page.getByRole('switch', { name: 'Enforced' }).click();
   await expect.poll(async () => (await relations(id))[0]?.unenforced).toBe(true);
 
@@ -322,6 +324,7 @@ test('the inspector and the layers say the rest of it', async ({ page }) => {
   const purpose = page.getByRole('textbox', { name: 'Description', exact: true });
   await purpose.fill('One seat, one evening');
   await purpose.press('Enter');
+  await ask(page, 'Index');
   await page.getByRole('button', { name: 'Add an index' }).click();
   const rows = page.getByRole('textbox', { name: 'Rows' });
   await rows.fill('cancelled_at is null');
@@ -410,5 +413,5 @@ test('shows the panel of a table dragged after its relation is redone', async ({
   await expect.poll(async () => (await relations(id)).length).toBe(1);
   await drag(page, [orders.x + 100, orders.y + 15], [orders.x + 160, orders.y + 95]);
   await expect(page.getByRole('heading', { name: 'orders', exact: true })).toBeVisible();
-  await expect(page.getByRole('region', { name: 'Indexes' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Columns' })).toBeVisible();
 });
