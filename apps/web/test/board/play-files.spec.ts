@@ -98,8 +98,17 @@ describe('playPage', () => {
     const page = playPage('#1', screens);
     const script = /<script>([\s\S]*)<\/script>\n<\/body>/.exec(page)?.[1] ?? '';
     document.body.innerHTML = '<div id="stage"></div>';
+    // What the page hears, no longer once the test ends: the window is the next file's too
+    const ends = new AbortController();
+    onTestFinished(() => {
+      ends.abort();
+      document.body.replaceChildren();
+    });
+    const hear = (event: string, heard: EventListener): void => {
+      window.addEventListener(event, heard, { signal: ends.signal });
+    };
     // eslint-disable-next-line @typescript-eslint/no-implied-eval, @typescript-eslint/no-unsafe-call
-    new Function(script)();
+    new Function('addEventListener', script)(hear);
   }
 
   const shown = (): string[] =>

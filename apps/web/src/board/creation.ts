@@ -25,8 +25,6 @@ import {
   MIN_HAND_SIDE,
   MIN_TEXT_SIDE,
   ORDER_TOP,
-  SHAPE_DIAMOND,
-  SHAPE_ELLIPSE,
   SHAPE_FRAME,
   SHAPE_NOTE,
   SHAPE_RECTANGLE,
@@ -34,25 +32,11 @@ import {
 } from '@applied/contracts/brick';
 import type { BrickFields } from '@applied/contracts/change';
 import type { Point } from './camera.js';
+import { CLICK_HEIGHT, CLICK_SIZES, CLICK_WIDTH } from './click-sizes.js';
 import type { SnapGrid } from './page-look.js';
 import { DRAG_THRESHOLD_PX, type PointerInput } from './selection.js';
 import { gridSide, onGrid } from './snap.js';
 import { FREE_TEXT_PADDING, LINE_HEIGHT_RATIO, textSizeOf } from './text-layout.js';
-
-/** A brick made by a click: its width and height, in board units (the design's). */
-export const CLICK_WIDTH = 176;
-export const CLICK_HEIGHT = 72;
-
-/** An ellipse made by a click: its width and height, in board units. */
-export const ELLIPSE_CLICK_WIDTH = 160;
-export const ELLIPSE_CLICK_HEIGHT = 100;
-
-/** A diamond made by a click: its width and height, in board units. */
-export const DIAMOND_CLICK_WIDTH = 200;
-export const DIAMOND_CLICK_HEIGHT = 120;
-
-/** A note made by a click: its side, in board units (docs/specs/note.md). */
-export const NOTE_CLICK_SIDE = 200;
 
 /** A frame made by a click: its width and height, in board units (docs/specs/frames.md). */
 const FRAME_CLICK_WIDTH = 800;
@@ -150,15 +134,8 @@ export function newBrick(
   }
 
   if (!dragged) {
-    const [width, height] = style.click
-      ? [style.click.width, style.click.height]
-      : shape === SHAPE_ELLIPSE
-        ? [ELLIPSE_CLICK_WIDTH, ELLIPSE_CLICK_HEIGHT]
-        : shape === SHAPE_DIAMOND
-          ? [DIAMOND_CLICK_WIDTH, DIAMOND_CLICK_HEIGHT]
-          : note
-            ? [NOTE_CLICK_SIDE, NOTE_CLICK_SIDE]
-            : [CLICK_WIDTH, CLICK_HEIGHT];
+    const { width, height } = style.click ??
+      CLICK_SIZES[shape] ?? { width: CLICK_WIDTH, height: CLICK_HEIGHT };
 
     return {
       locked: false,

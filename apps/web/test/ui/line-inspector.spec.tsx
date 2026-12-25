@@ -29,6 +29,7 @@ import { LineInspector } from '../../src/ui/variables-page/line-inspector.js';
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  localStorage.clear();
 });
 
 // The low-pass filter of "LED and filter": f and Rf, C given; fc and gain calculated

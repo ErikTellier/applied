@@ -29,6 +29,7 @@ import {
   paintBlock,
   type Brush,
 } from '../../src/database/table-paint.js';
+import { IconPath } from './icon-path.js';
 
 const read = (definition: object): Definition => {
   const def = readDefinition(JSON.stringify(definition));
@@ -277,7 +278,7 @@ describe('cardOf', () => {
 describe('the painting', () => {
   // An icon's path, which no canvas of a test knows
   beforeAll(() => {
-    vi.stubGlobal('Path2D', vi.fn());
+    vi.stubGlobal('Path2D', IconPath);
   });
   afterAll(() => {
     vi.unstubAllGlobals();

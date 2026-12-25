@@ -26,6 +26,7 @@ import { slipsOf } from '../../src/database/slips.js';
 import { addColumn, changeColumn, newTable } from '../../src/database/table-edits.js';
 import { paintBlock, type Brush } from '../../src/database/table-paint.js';
 import { roundedPath, viewLine } from '../../src/database/view-lines.js';
+import { IconPath } from './icon-path.js';
 import { opened } from './open-desk.js';
 
 const place = { x: 0, y: 0, width: 236, height: 120, color: 2, parent: undefined, locked: false };
@@ -257,12 +258,7 @@ describe('the painting', () => {
   ): string[] => {
     const names = new Map(Object.entries(ICONS).map(([name, path]) => [path as string, name]));
     const done: string[] = [];
-    vi.stubGlobal(
-      'Path2D',
-      class {
-        constructor(readonly path: string) {}
-      },
-    );
+    vi.stubGlobal('Path2D', IconPath);
     const held: Record<string, unknown> = {
       measureText: (text: string) => ({ width: text.length * 5 }),
       fillText: (text: string) => done.push(text),

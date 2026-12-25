@@ -145,12 +145,23 @@ describe('proposals', () => {
     expect(several.start).toBe(2);
   });
 
-  it('finds a name among 20 000 within a frame', () => {
-    const many = own(...Array.from({ length: 20_000 }, (_, at) => `Line ${String(at)}`));
+  it('reads 20 000 names once, then for each letter typed only those that fit', () => {
+    // Counted, not timed: the time is the PC's as much as the code's
+    let read = 0;
+    const many = Array.from({ length: 20_000 }, (_, at): Choice => {
+      const name = `Line ${String(at)}`;
+      return {
+        get name() {
+          read += 1;
+          return name;
+        },
+      };
+    });
     proposals('= Line 1999', 11, many);
-    const start = performance.now();
+    expect(read).toBeLessThan(20_200);
+    read = 0;
     expect(words('= Line 1999', many)[0]).toBe('Line 1999');
-    expect(performance.now() - start).toBeLessThan(50);
+    expect(read).toBeLessThan(200);
   });
 
   it('puts the word taken in place, a function with its bracket', () => {

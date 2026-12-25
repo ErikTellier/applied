@@ -86,14 +86,7 @@ import type { PictureProperty } from './shadow-edits.js';
 import { pointsOf } from './stroke-shape.js';
 import { refitted } from './refit.js';
 import { fitBox, fitFreeText, textHeight, type Measure } from './text-layout.js';
-import {
-  CLICK_HEIGHT,
-  CLICK_WIDTH,
-  DIAMOND_CLICK_HEIGHT,
-  DIAMOND_CLICK_WIDTH,
-  ELLIPSE_CLICK_HEIGHT,
-  ELLIPSE_CLICK_WIDTH,
-} from './creation.js';
+import { CLICK_SIZES } from './click-sizes.js';
 import { LINE_STYLES, linesOf, stylesOf, toggleAll, type LineStyle } from './rich-edits.js';
 
 /** How far a copy lies from its brick, right and down, in board units: a step of the dots. */
@@ -393,13 +386,6 @@ const DOT_SIDE = 16;
 
 // The shapes the Shape place turns into one another; a note, a free text, a frame keep theirs
 const BOXES: ReadonlySet<number> = new Set([SHAPE_RECTANGLE, SHAPE_ELLIPSE, SHAPE_DIAMOND]);
-
-// The size a brick leaving a dot takes: a click's, of its new shape (creation.ts)
-export const CLICK_SIZES: Readonly<Record<number, { width: number; height: number }>> = {
-  [SHAPE_RECTANGLE]: { width: CLICK_WIDTH, height: CLICK_HEIGHT },
-  [SHAPE_ELLIPSE]: { width: ELLIPSE_CLICK_WIDTH, height: ELLIPSE_CLICK_HEIGHT },
-  [SHAPE_DIAMOND]: { width: DIAMOND_CLICK_WIDTH, height: DIAMOND_CLICK_HEIGHT },
-};
 
 // Whether a brick is a dot: a pill of DOT_SIDE a side
 const isDot = (fields: Pick<BrickFields, 'shape' | 'look' | 'width' | 'height'>): boolean =>

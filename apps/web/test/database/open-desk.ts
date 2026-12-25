@@ -73,7 +73,7 @@ function drawn(tables: BoardDatabase): void {
  * opened
  *
  * Returns: the desk of an empty page and what a test does with it: a key, a text written, a drag, an undo;
- *          the test gives `fetch` back (vi.unstubAllGlobals)
+ *          closed, and `fetch` given back, once the test ends
  */
 export async function opened(): Promise<OpenDesk> {
   vi.stubGlobal('fetch', () =>
@@ -166,6 +166,13 @@ export async function opened(): Promise<OpenDesk> {
     focus: () => undefined,
     notice: (message) => notices.push(message),
     go: () => undefined,
+  });
+  // Or the marks asked for 350 ms after the last edit are asked of the next file's server
+  onTestFinished(() => {
+    vi.unstubAllGlobals();
+    desk.destroy();
+    tables.destroy();
+    editor.stop();
   });
   const input = (x: number, y: number): PointerInput => ({
     board: { x, y },
