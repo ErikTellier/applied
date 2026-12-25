@@ -217,6 +217,7 @@ import {
   type PageSettings,
   type PageTextStyle,
 } from '../api/notebook.js';
+import type { ReplaceAsk } from '../api/replace.js';
 import {
   arranged,
   boardNotebook,
@@ -592,6 +593,8 @@ interface NotebookActions {
   moveLines: (from: number, to: number) => Promise<boolean>;
   arrange: (order: NotebookOrder) => void;
   foldPage: (id: number, folded: boolean) => void;
+  /** Words replaced on a page or on all (docs/specs/one-simple-app.md, item 31): how many times. */
+  replace: (ask: ReplaceAsk) => Promise<number>;
   /**
    * A page's settings set, those given alone (docs/specs/page-settings.md), as one step of the
    * history; nothing when each is so already.
@@ -2065,6 +2068,24 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
         },
       );
     },
+    replace: async (ask) =>
+      (await import('./replacing.js')).replaceOn(
+        {
+          saved,
+          sync: () => renderer.syncNow(),
+          idOf: (key) => {
+            const now = history.resolve(key);
+            return editor.arrowIdOf(now) ?? editor.idOf(now);
+          },
+          recordOn: (on, step) => {
+            history.recordOn(String(on), step);
+          },
+          refuse: (message) => {
+            renderer.uploads.notice(message);
+          },
+        },
+        ask,
+      ),
     foldPage: (id, folded) => {
       const now = notebook.pages.find((candidate) => candidate.id === id);
 

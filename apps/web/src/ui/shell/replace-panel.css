@@ -1,0 +1,131 @@
+/* The replacement of words, under the tree's search (replace-panel.tsx): the field and its button, where, how many,
+   then the places, as the search's rows. */
+
+.replace {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.replace-line {
+  display: flex;
+  flex: none;
+  gap: 6px;
+  padding: 0 8px 6px;
+}
+
+.replace-field {
+  flex: 1;
+  box-sizing: border-box;
+  min-width: 0;
+  height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  outline: none;
+  background: none;
+  box-shadow: inset 0 0 0 1px var(--tree-line);
+  color: var(--tree-text);
+  font: inherit;
+}
+
+.replace-field:focus {
+  box-shadow: inset 0 0 0 1.5px var(--color-accent);
+}
+
+.replace-do {
+  flex: none;
+  height: 28px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 6px;
+  background: var(--color-accent);
+  color: #fff;
+  font: inherit;
+  cursor: pointer;
+}
+
+.replace-do:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.replace-where {
+  display: flex;
+  flex: none;
+  gap: 2px;
+  margin: 0 8px;
+}
+
+.replace-where button {
+  flex: 1;
+  height: 26px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--tree-muted);
+  font: inherit;
+  cursor: pointer;
+}
+
+.replace-where button[aria-pressed='true'] {
+  background: var(--tree-open);
+  color: var(--tree-text);
+}
+
+.replace-count {
+  flex: none;
+  margin: 0;
+  padding: 8px 16px 4px;
+  color: var(--tree-text);
+  font-size: 12px;
+}
+
+.replace-count span {
+  color: var(--tree-muted);
+}
+
+.replace-out {
+  flex: none;
+  margin: 0;
+  padding: 0 16px 8px;
+  color: var(--tree-muted);
+  font-size: 11px;
+}
+
+.replace-places {
+  flex: 1;
+  min-height: 0;
+  padding: 0 8px 8px;
+  overflow: hidden auto;
+  scrollbar-width: none;
+}
+
+.replace-place {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  border: 0;
+  background: none;
+  color: var(--tree-text);
+  font: inherit;
+  text-align: left;
+}
+
+.replace-place del {
+  color: var(--tree-muted);
+}
+
+.replace-place ins {
+  color: var(--color-accent);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.replace-times {
+  color: var(--tree-muted);
+  font-size: 11px;
+}

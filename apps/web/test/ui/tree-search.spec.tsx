@@ -66,6 +66,7 @@ const typed = async (words = 'reunion', found = FOUND) => {
     onTyped: vi.fn(),
     onPick: vi.fn(),
     onClose: vi.fn(),
+    onReplace: vi.fn(() => Promise.resolve(3)),
   };
   const drawn = (page: number) => (
     <TreeSearch notebook={NOTEBOOK} page={page} asked={1} {...calls} />

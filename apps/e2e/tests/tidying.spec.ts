@@ -1,12 +1,25 @@
 // Tidying (docs/specs/one-simple-app.md, items 30 to 33), with the real mouse and keyboard at zoom 100 %:
 // - "Tidy up" puts four boxes thrown about in rows and columns, an arrow following, a locked one left, in one step;
 // - E rubs out the pencil strokes the pointer goes over, whole, and not the box under them, in one step;
+// - words are replaced on two pages from the tree's search, each page undone from its own history;
 // - Ctrl+/ lists the shortcuts.
 // Each test works on objects of its own, created left of the board, deleted at its end.
-import { SHAPE_STROKE } from '@applied/contracts/brick';
+import { insideOrigin, SHAPE_STROKE } from '@applied/contracts/brick';
 import { query, savedChanges, viewAt } from '../support/board-view.js';
 import { brick, create, emptyCorner, onScreen, remove } from '../support/test-bricks.js';
 import { expect, test } from '../support/test.js';
+import { E2E } from '../servers.js';
+
+async function api<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const response = await fetch(`${E2E.apiUrl}${path}`, {
+    method,
+    ...(body === undefined
+      ? {}
+      : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
+  });
+  expect(response.ok, `${method} ${path}`).toBe(true);
+  return (await response.json()) as T;
+}
 
 test('puts four boxes in rows and columns from the menu, in one step', async ({ page }) => {
   const corner = await emptyCorner();
@@ -103,6 +116,59 @@ test('rubs out whole strokes with E, and nothing else', async ({ page }) => {
   } finally {
     await page.keyboard.press('Escape');
     await remove(page, [id, ...(await strokes()).map((one) => one.id)]);
+  }
+});
+
+test('replaces words on two pages, each undone on its own', async ({ page }) => {
+  const other = await api<{ id: number; region: number }>('POST', '/v1/pages', {
+    section: 1,
+    title: 'Replaced elsewhere',
+  });
+  const corner = await emptyCorner();
+  const far = insideOrigin(other.region);
+  const made = [
+    brick(corner.x, corner.y, 200, 60, 'A zyxwheel here'),
+    brick(far.x + 100, far.y + 100, 200, 60, 'Zyxwheel, there'),
+  ];
+  const ids = [...(await create(page, made)).values()];
+  const texts = async (): Promise<string[]> =>
+    (
+      await query<{ text: string }>(
+        `SELECT text FROM brick WHERE id IN (${ids.join(',')}) ORDER BY id`,
+        [],
+      )
+    ).map(({ text }) => text);
+
+  try {
+    await viewAt(page, corner.x + 100, corner.y + 30);
+    await page.keyboard.press('Control+f');
+    await page.getByRole('combobox', { name: 'Search the pages' }).fill('zyxwheel');
+    await page.getByRole('button', { name: 'Replace words' }).click();
+    await page.getByRole('textbox', { name: 'Replace with' }).fill('rotor');
+    await expect(page.getByText('1 place in 1 object')).toBeVisible();
+    await page.getByRole('button', { name: 'All pages' }).click();
+    await expect(page.getByText('2 places in 2 objects, on 2 pages')).toBeVisible();
+    expect(await texts()).toEqual(['A zyxwheel here', 'Zyxwheel, there']);
+
+    await page.getByRole('textbox', { name: 'Replace with' }).press('Enter');
+    await expect(page.getByText('Replaced 2 times')).toBeVisible();
+    expect(await texts()).toEqual(['A rotor here', 'Rotor, there']);
+
+    await page.getByRole('button', { name: 'Close the search' }).click();
+    await page.locator('canvas').first().focus();
+    await page.keyboard.press('Control+z');
+    await expect.poll(texts).toEqual(['A zyxwheel here', 'Rotor, there']);
+
+    // The other page has a step of its own
+    await page.getByRole('button', { name: 'Replaced elsewhere', exact: true }).click();
+    await expect(page.locator('[data-stat="history"]')).toHaveText('1 / 0');
+    await page.locator('canvas').first().focus();
+    await page.keyboard.press('Control+z');
+    await expect.poll(texts).toEqual(['A zyxwheel here', 'Zyxwheel, there']);
+  } finally {
+    // The other goes with its page
+    await remove(page, ids.slice(0, 1));
+    await api('DELETE', `/v1/pages/${String(other.id)}`);
   }
 });
 

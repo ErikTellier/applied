@@ -196,6 +196,7 @@ function fakeEngine(): BoardEngine {
     portalAction: vi.fn(),
     notebook: {
       openPage: vi.fn(),
+      replace: vi.fn(() => Promise.resolve(0)),
       addCard: vi.fn(),
       find: vi.fn(),
       back: vi.fn(),
@@ -319,6 +320,7 @@ beforeAll(async () => {
     import('../../src/ui/inspector/page-settings.js'),
     import('../../src/ui/shell/command-palette.js'),
     import('../../src/ui/shell/context-menu.js'),
+    import('../../src/ui/shell/project-menu-list.js'),
   ]);
 }, 60_000);
 
@@ -470,7 +472,7 @@ describe('BoardPage, the shell (whiteboard-shell.md)', () => {
     const engine = await shown();
 
     fireEvent.click(tree().getByRole('button', { name: 'Project Architecture du paiement' }));
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Rename project' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Rename project' }));
     const project = screen.getByRole('textbox', { name: 'Project name' });
     fireEvent.change(project, { target: { value: 'Flux' } });
     fireEvent.keyDown(project, { key: 'Enter' });
