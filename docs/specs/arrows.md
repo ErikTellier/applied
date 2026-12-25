@@ -294,3 +294,18 @@ around 100 % with p95 11.2 ms and 0.25 % dropped, a drag of 1 000 bricks with th
 are within their baselines but `open-1m-cold` (388 ms against 260: the machine's drift measured
 at delivery (a)) and `first-js` (241.8 kB gzipped against 226.8 kB, +6.6 %: the arrows' code of
 both deliveries, beyond the guard's 5 %).
+
+### The opening made shorter (2026-12-25)
+
+The cold opening of the 100 000 arrows among 1 000 000 bricks had grown past the bench's 1 300 ms.
+A profile of the page showed two costs that gave nothing: each end of each arrow wrote the text of
+its brick's key to look in a live layer that was empty, and each of the million bricks arriving was
+looked up in the map of those with an arrow.
+
+- The live layer is not asked while it holds no brick (`BoardEditor.liveBoxOf`).
+- A bit an id (`ArrowStore.anchoredBits`, 128 KB, ids folded over 2^20) is read before the map. A
+  bit shared by two ids only costs the lookup.
+
+Measured, 30 cold openings of each build taken in turn: 1 113 ms [1 077 to 1 141], at most 1 221,
+against 1 278 [1 211 to 1 344] just before and 1 237 [1 195 to 1 298] on `dev`. The first gain is
+only had while nothing changed since the last bake.

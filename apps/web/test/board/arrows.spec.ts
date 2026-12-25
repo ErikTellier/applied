@@ -236,6 +236,21 @@ describe('ArrowStore', () => {
     expect(store.endPlace(between('#1', '#2'), 'start')).toEqual({ x: CHUNK_SIZE + 110, y: 45 });
   });
 
+  it('tells apart two bricks whose ids share a bit of what is read before the map', () => {
+    boxes.clear();
+    const store = make();
+    const far = 2 ** 20 + 1;
+    store.put('a#1', 1, between(`#${String(far)}`, null), 5);
+
+    const floats = new Float32Array(2 * CHUNK_FLOATS);
+    floats.set([10, 20, 100, 50], 0);
+    floats.set([300, 220, 100, 50], CHUNK_FLOATS);
+    store.bricksArrived(0, 0, new Uint32Array([1, far]), floats.buffer);
+
+    expect(store.bakedBox(1)).toBeUndefined();
+    expect(store.bakedBox(far)).toMatchObject({ x: 300, y: 220, width: 100, height: 50 });
+  });
+
   it('looks a saved brick up once, when an arrow is first anchored to it, never while a snapshot loads', () => {
     boxes.clear();
     const looked: number[] = [];
