@@ -2,8 +2,9 @@
 // the board holds and followed by the bars above them (ui/screens/screen-bars.tsx): which screens are in
 // sight, whose bar shows everything, and where each stands. Read again only after a frame of the board,
 // which is drawn only when something changed, and only for what did.
-import { SHAPE_FRAME } from '@applied/contracts/brick';
+import { FRAME_TITLE_GAP, SHAPE_FRAME } from '@applied/contracts/brick';
 import type { BoardPlay, PlayHost } from './board-play.js';
+import { firstLine } from './first-line.js';
 import { shapeAt } from './gpu-layout.js';
 import type { BakedChunk } from './live-layer.js';
 import type { LinkIndex } from './play.js';
@@ -17,6 +18,7 @@ import {
   type BarPlace,
   type BarRoom,
 } from './screens.js';
+import { textSizeOf, titleGrowth } from './text-layout.js';
 
 // The frames in no frame each chunk holds, read in its bytes once
 const framesOf = new WeakMap<ArrayBuffer, readonly string[]>();
@@ -95,6 +97,9 @@ export interface PageScreen {
   key: string;
   name: string;
   box: Rect;
+  /** The frame's title as the board draws it, and its size, an index in TEXT_SIZES. */
+  title: string;
+  titleSize: number;
 }
 
 /**
@@ -106,6 +111,8 @@ export interface PageScreen {
 export interface ScreenBar {
   key: string;
   name: string;
+  /** The frame's title, which the bar hides where the graphics card draws it. */
+  title: string;
   room: BarRoom;
   open: boolean;
   chosen: boolean;
@@ -117,6 +124,8 @@ interface Placed {
   key: string;
   place: BarPlace;
   height: number;
+  title: string;
+  titleSize: number;
 }
 
 const NO_BARS: readonly ScreenBar[] = [];
@@ -253,9 +262,10 @@ export class ScreenList {
       this.placed = nearest(
         this.screens.filter(({ box }) => barPlace(box, view, viewport) !== undefined),
         view,
-      ).flatMap(({ key, box }) => {
+      ).flatMap(({ key, box, title, titleSize }) => {
         const place = barPlace(box, view, viewport);
-        return place ? [{ key, place, height: (box.maxY - box.minY) * view.scale }] : [];
+        const height = (box.maxY - box.minY) * view.scale;
+        return place ? [{ key, place, height, title, titleSize }] : [];
       });
       this.put();
     }
@@ -321,6 +331,8 @@ export class ScreenList {
       .map(({ key, fields }) => ({
         key,
         name: this.play.nameOf(key),
+        title: firstLine(fields.text),
+        titleSize: fields.textSize,
         box: {
           minX: fields.x,
           minY: fields.y,
@@ -355,7 +367,9 @@ export class ScreenList {
 
   // The bars put where they stand
   private put(): void {
-    for (const { key, place } of this.placed) {
+    const { scale } = this.view;
+
+    for (const { key, place, titleSize } of this.placed) {
       const element = this.elements.get(key);
 
       if (element) {
@@ -364,6 +378,10 @@ export class ScreenList {
         const top = Math.round(place.top);
         element.style.transform = `translate(${String(left)}px, ${String(top)}px)`;
         element.style.width = `${String(Math.round(place.width))}px`;
+        // Its frame's title, as large as the board draws it now and as far above the frame
+        const size = textSizeOf(titleSize) * titleGrowth(titleSize, scale) * scale;
+        element.style.setProperty('--title-size', `${String(size)}px`);
+        element.style.setProperty('--title-gap', `${String(FRAME_TITLE_GAP * scale)}px`);
       }
     }
   }
@@ -375,8 +393,9 @@ export class ScreenList {
     const bars = this.placed
       // Its title is being written, on the board
       .filter(({ key }) => edited === undefined || this.named(edited) !== key)
-      .map(({ key, place }) => ({
+      .map(({ key, place, title }) => ({
         key,
+        title,
         name: names.get(key) ?? '',
         room: place.room,
         open: [this.hovered, this.held, this.chosen, this.home].includes(key),

@@ -137,6 +137,9 @@ function Bar({
       style={{ height: BAR_HEIGHT }}
       data-chosen={bar.chosen || playing || undefined}
     >
+      <span className="screen-bar-cover" aria-hidden="true">
+        {bar.title}
+      </span>
       <span className="screen-bar-name">{name}</span>
       {room !== 'name' &&
         (playing ? (

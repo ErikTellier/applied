@@ -174,3 +174,14 @@ eraser (neither is in the board's table of tool keys today).
 ## Validation
 
 Approved by the user on 2026-12-24.
+
+## As built
+
+### C. The bar above a drawn screen (2026-12-25)
+
+- A Play shows **pictures** of the screens, drawn off screen by the board's own renderer, in a canvas over the frame. The
+  board's view no longer moves with it, and the downloads are the same pictures, so a file shows what the board shows.
+- The key plays a screen out of sight, or under 90 px wide, after bringing it into the view.
+- The bar stands for the frame's title and hides it. Under 24 px wide a screen has no bar.
+- The page that plays does not carry the scrolls, the variants nor the links to a page: the menu says it of the first two.
+- The desktop app saves through the system's own dialog, with no permission added.

@@ -16,7 +16,7 @@
   display: flex;
   align-items: center;
   box-sizing: border-box;
-  overflow: hidden;
+  isolation: isolate;
   font: 500 13px var(--font-ui);
   color: var(--color-muted);
 }
@@ -33,15 +33,39 @@
   color: #93b4ff;
 }
 
-/* Over its frame's own title, which the graphics card draws from afar: hidden by the page's colour, and
-   nothing else of the board with it */
+/* Under the bar, over its frame's own title where the graphics card draws it: the same words at the same
+   place and size, unseen on the page's colour. The outline of a chosen frame, 5 to 7 px above it, is seen through it */
+.screen-bar-cover {
+  position: absolute;
+  /* The bar ends 4 px above the frame */
+  bottom: calc(var(--title-gap) - 5px);
+  left: 0;
+  z-index: -1;
+  max-width: 100%;
+  padding: 0 0.3em 0 0;
+  overflow: hidden;
+  font-size: var(--title-size);
+  line-height: 1.43;
+  color: transparent;
+  white-space: nowrap;
+  background: var(--screen-ground, transparent);
+}
+
+.screen-bar[data-chosen] .screen-bar-cover {
+  background: linear-gradient(
+    to top,
+    var(--screen-ground, transparent) calc(5.5px - var(--title-gap)),
+    transparent calc(5.5px - var(--title-gap)) calc(7.5px - var(--title-gap)),
+    var(--screen-ground, transparent) calc(7.5px - var(--title-gap))
+  );
+}
+
 .screen-bar-name {
   align-self: flex-end;
   min-width: 0;
   margin-right: auto;
   padding: 6px 4px 5px 0;
   line-height: 17px;
-  background: var(--screen-ground, var(--color-board));
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
