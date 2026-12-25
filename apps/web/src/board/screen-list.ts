@@ -2,11 +2,9 @@
 // the board holds and followed by the bars above them (ui/screens/screen-bars.tsx): which screens are in
 // sight, whose bar shows everything, and where each stands. Read again only after a frame of the board,
 // which is drawn only when something changed, and only for what did.
-import { FRAME_TITLE_GAP, SHAPE_FRAME } from '@applied/contracts/brick';
+import { FRAME_TITLE_GAP } from '@applied/contracts/brick';
 import type { BoardPlay, PlayHost } from './board-play.js';
 import { firstLine } from './first-line.js';
-import { shapeAt } from './gpu-layout.js';
-import type { BakedChunk } from './live-layer.js';
 import type { LinkIndex } from './play.js';
 import type { Rect } from './rect.js';
 import {
@@ -19,52 +17,6 @@ import {
   type BarRoom,
 } from './screens.js';
 import { textSizeOf, titleGrowth } from './text-layout.js';
-
-// The frames in no frame each chunk holds, read in its bytes once
-const framesOf = new WeakMap<ArrayBuffer, readonly string[]>();
-
-/**
- * topFrames
- *
- * Args:    chunks: those loaded
- * Returns: the keys of the frames they hold that were in no frame when they were baked
- */
-export function topFrames(chunks: Iterable<BakedChunk>): string[] {
-  const keys: string[] = [];
-
-  for (const chunk of chunks) {
-    let held = framesOf.get(chunk.instances);
-
-    if (!held) {
-      const { parents } = chunk;
-      const inFrame = new Set<number>();
-
-      for (let n = 0; n < (parents?.index.length ?? 0); n += 1) {
-        if ((parents?.id[n] ?? 0) !== 0) {
-          inFrame.add(parents?.index[n] ?? 0);
-        }
-      }
-
-      const bytes = new Uint8Array(chunk.instances);
-      const found: string[] = [];
-
-      for (let i = 0; i < chunk.ids.length; i += 1) {
-        if (shapeAt(bytes, i) === SHAPE_FRAME && !inFrame.has(i)) {
-          found.push(`#${String(chunk.ids[i] ?? 0)}`);
-        }
-      }
-
-      held = found;
-      framesOf.set(chunk.instances, held);
-    }
-
-    for (const key of held) {
-      keys.push(key);
-    }
-  }
-
-  return keys;
-}
 
 /**
  * ScreensHost
@@ -84,6 +36,8 @@ export interface ScreensHost extends PlayHost {
   ground: () => number | undefined;
   /** The key the board holds an object by now. */
   keyNow: (key: string) => string;
+  /** Called after each frame of the board drawn, from the next one on; undefined for no more. */
+  follow: (drawn: (() => void) | undefined) => void;
   /** A message under the board. */
   notice: (text: string) => void;
   /** The page's address with an object to open it on. */
@@ -133,8 +87,8 @@ const NO_BARS: readonly ScreenBar[] = [];
 /**
  * ScreenList
  *
- * Usage:  made once by the engine: drawn() at each frame of the board; the bars read `get` (subscribe)
- *         and give their elements to attach(), which are then placed here; dispose() with the engine.
+ * Usage:  made with the bars, outside the first script: it follows each frame of the board drawn; the bars
+ *         read `get` (subscribe) and give their elements to attach(), placed here; dispose() with them.
  */
 export class ScreenList {
   private bars = NO_BARS;
@@ -168,6 +122,10 @@ export class ScreenList {
     this.area.addEventListener('pointerleave', this.left);
     document.adoptedStyleSheets.push(this.titles);
     this.stopPlay = play.subscribe(() => {
+      this.drawn();
+    });
+    void play.ready();
+    board.follow(() => {
       this.drawn();
     });
   }
@@ -273,8 +231,9 @@ export class ScreenList {
     this.tell();
   }
 
-  /** The listeners and the style sheet taken away, with the engine. */
+  /** The listeners and the style sheet taken away, with the bars. */
   dispose(): void {
+    this.board.follow(undefined);
     this.stopPlay();
     this.area.removeEventListener('pointermove', this.moved);
     this.area.removeEventListener('pointerleave', this.left);
@@ -423,35 +382,4 @@ export class ScreenList {
       listener();
     }
   }
-}
-
-// How long an address's object is waited for, and how often it is looked for, in ms
-const OBJECT_MS = 15_000;
-const OBJECT_EVERY_MS = 60;
-
-/**
- * openOnObject
- *
- * Args:    id: the object the page's address names; board: what the page holds; show: flies to it
- * Purpose: the board opens on it as soon as its bricks are loaded; on the whole page when it is on no
- *          page any more, or when the person went to another page meanwhile
- */
-export function openOnObject(
-  id: number,
-  board: Pick<ScreensHost, 'fieldsOf' | 'page'>,
-  show: (box: { x: number; y: number; width: number; height: number }, key: string) => void,
-): void {
-  const key = `#${String(id)}`;
-  const page = board.page().id;
-  const until = performance.now() + OBJECT_MS;
-  const look = (): void => {
-    const fields = board.fieldsOf(key);
-
-    if (fields && board.page().id === page) {
-      show(fields, key);
-    } else if (performance.now() < until && board.page().id === page) {
-      window.setTimeout(look, OBJECT_EVERY_MS);
-    }
-  };
-  look();
 }

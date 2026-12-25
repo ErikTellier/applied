@@ -157,7 +157,7 @@ import { childEdits, isChildProperty, isLayoutProperty, layoutEdits } from './la
 import { type Restyle, styleEdits } from './style-edits.js';
 import { isPinProperty, pinEdits } from './pin-edits.js';
 import { BoardPlay } from './board-play.js';
-import { openOnObject, ScreenList, type ScreensHost } from './screen-list.js';
+import type { ScreensHost } from './screen-list.js';
 import { lookStateOf } from './look-state.js';
 import { mode } from '../ui/shell/mode.js';
 import { newPageTarget } from '../ui/shell/page-tree-rows.js';
@@ -521,8 +521,8 @@ export interface BoardEngine {
   readonly prefabs: PrefabActions;
   /** Play and the links (docs/specs/variables-and-prefabs.md, step 5). */
   readonly play: BoardPlay;
-  /** The screens of the page and the bars above them (docs/specs/one-simple-app.md, C). */
-  readonly screens: ScreenList;
+  /** What the bars above the screens ask of the board (docs/specs/one-simple-app.md, C). */
+  readonly screens: ScreensHost;
   focus: () => void;
   stop: () => void;
 }
@@ -4566,8 +4566,13 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   showLooks();
 
   // Play and the links (docs/specs/variables-and-prefabs.md, step 5)
+  let barsDrawn: (() => void) | undefined;
   const screensHost: ScreensHost = {
     host,
+    follow: (drawn) => {
+      barsDrawn = drawn;
+      renderer.requestFrame();
+    },
     clips: renderer.clips,
     hitSource: renderer.hitSource,
     viewport: () => renderer.viewport,
@@ -4627,19 +4632,20 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     onObjects,
   };
   const play = new BoardPlay(screensHost);
-  const screens = new ScreenList(screensHost, play);
   renderer.onDrawn = () => {
     play.drawn();
-    screens.drawn();
+    barsDrawn?.();
   };
   // An address that names an object opens on it (its copied link)
   const linked = Number(new URLSearchParams(window.location.search).get('object'));
 
   if (linked > 0) {
-    openOnObject(linked, screensHost, (box, key) => {
-      // Said once: the address is the page's again
-      window.history.replaceState(window.history.state, '', addressOf());
-      notebookActions.find(page.id, box, key);
+    void import('./open-on-object.js').then(({ openOnObject }) => {
+      openOnObject(linked, screensHost, (box, key) => {
+        // Said once: the address is the page's again
+        window.history.replaceState(window.history.state, '', addressOf());
+        notebookActions.find(page.id, box, key);
+      });
     });
   }
 
@@ -5336,11 +5342,10 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       return tables;
     },
     play,
-    screens,
+    screens: screensHost,
     focus: focusBoard,
     stop: () => {
       play.dispose();
-      screens.dispose();
       desk?.destroy();
       keepPageView();
       window.removeEventListener('popstate', onPop);

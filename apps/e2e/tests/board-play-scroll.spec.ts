@@ -5,13 +5,7 @@ import { insideOrigin, SHAPE_FRAME } from '@applied/contracts/brick';
 import { CHUNK_SIZE } from '@applied/contracts/chunk';
 import { expect, test } from '../support/test.js';
 import { playFilled, playPress, playShown } from '../support/play.js';
-import {
-  brick,
-  create,
-  emptyCorner,
-  type Hooks,
-  remove,
-} from '../support/test-bricks.js';
+import { brick, create, emptyCorner, type Hooks, remove } from '../support/test-bricks.js';
 import { E2E } from '../servers.js';
 
 const PHONE = { width: 390, height: 800 };
@@ -53,7 +47,9 @@ test('a screen of a page not loaded yet starts where its scroll was set', async 
   ]);
   // Waits for a screen shown, all it holds there or not
   const held = async (name: string): Promise<void> => {
-    await expect.poll(async () => (await playShown(page))?.screen).toBe(`#${String(ids.get(name))}`);
+    await expect
+      .poll(async () => (await playShown(page))?.screen)
+      .toBe(`#${String(ids.get(name))}`);
   };
   const go = async (): Promise<void> => {
     await held('Scroll home');

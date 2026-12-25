@@ -172,22 +172,19 @@ test('gives its picture, a page to print, a page that plays and every screen', a
     expect(twice.name).toBe('file-home@2x.png');
     expect(sides(twice.bytes)).toEqual([PHONE.width * 2, PHONE.height * 2]);
     // The board's own colours: the screen's fill, and the button's
-    const colours = await page.evaluate(
-      async (data) => {
-        const image = new Image();
-        image.src = `data:image/png;base64,${data}`;
-        await image.decode();
-        const canvas = document.createElement('canvas');
-        [canvas.width, canvas.height] = [image.width, image.height];
-        const context = canvas.getContext('2d');
-        context?.drawImage(image, 0, 0);
-        return [
-          [60, 400],
-          [210, 830],
-        ].map(([x = 0, y = 0]) => [...(context?.getImageData(x, y, 1, 1).data ?? [])].slice(0, 3));
-      },
-      twice.bytes.toString('base64'),
-    );
+    const colours = await page.evaluate(async (data) => {
+      const image = new Image();
+      image.src = `data:image/png;base64,${data}`;
+      await image.decode();
+      const canvas = document.createElement('canvas');
+      [canvas.width, canvas.height] = [image.width, image.height];
+      const context = canvas.getContext('2d');
+      context?.drawImage(image, 0, 0);
+      return [
+        [60, 400],
+        [210, 830],
+      ].map(([x = 0, y = 0]) => [...(context?.getImageData(x, y, 1, 1).data ?? [])].slice(0, 3));
+    }, twice.bytes.toString('base64'));
     expect(isFill(colours[0] ?? [], HOME_FILL)).toBe(true);
     expect(isFill(colours[1] ?? [], 0)).toBe(true);
 

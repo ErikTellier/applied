@@ -3,10 +3,18 @@
 // which to show and moves them with the board (board/screen-list.ts): React draws a bar again only when
 // what it shows changes. On the whole display, two buttons in its corner. Fetched as the board is shown,
 // outside the first script.
-import { useCallback, useState, useSyncExternalStore, type ReactElement, type ReactNode } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useState,
+  useSyncExternalStore,
+  type ReactElement,
+  type ReactNode,
+} from 'react';
 import { createPortal } from 'react-dom';
 import type { FileKind } from '../../board/screen-files.js';
-import type { ScreenBar, ScreenList } from '../../board/screen-list.js';
+import type { BoardPlay } from '../../board/board-play.js';
+import { ScreenList, type ScreenBar, type ScreensHost } from '../../board/screen-list.js';
 import { BAR_GAP, BAR_HEIGHT } from '../../board/screens.js';
 import { ListMenu, type MenuEntry } from '../list-menu.js';
 import {
@@ -40,11 +48,32 @@ interface OpenMenu {
 /**
  * ScreenBars
  *
- * Args:    screens: the engine's
+ * Args:    board: what the engine lends them; play: its Play
  * Returns: the bars of the screens in sight, the menu open on one, and the display's buttons while a
  *          Play has it
  */
-export function ScreenBars({ screens }: { screens: ScreenList }): ReactElement {
+export function ScreenBars({
+  board,
+  play,
+}: {
+  board: ScreensHost;
+  play: BoardPlay;
+}): ReactElement | null {
+  const [screens, setScreens] = useState<ScreenList>();
+
+  useEffect(() => {
+    const made = new ScreenList(board, play);
+    setScreens(made);
+
+    return () => {
+      made.dispose();
+    };
+  }, [board, play]);
+
+  return screens ? <Bars screens={screens} /> : null;
+}
+
+function Bars({ screens }: { screens: ScreenList }): ReactElement {
   const bars = useSyncExternalStore(screens.subscribe, screens.get);
   const play = useSyncExternalStore(screens.play.subscribe, screens.play.get);
   const [menu, setMenu] = useState<OpenMenu>();

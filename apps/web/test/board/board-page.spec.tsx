@@ -16,7 +16,8 @@ import { BoardEditor } from '../../src/board/board-editor.js';
 import type { BoardEngine } from '../../src/board/board-engine.js';
 import type { BoardPlay } from '../../src/board/board-play.js';
 
-const NO_BARS: readonly never[] = [];
+// The bars follow a real board: the end-to-end tests have them
+vi.mock('../../src/ui/screens/screen-bars.js', () => ({ ScreenBars: () => null }));
 const PLAY_STATE = { playing: false, moved: false, canBack: false };
 import { History } from '../../src/board/history.js';
 import { BlockDesk } from '../../src/board/blocks.js';
@@ -236,11 +237,7 @@ function fakeEngine(): BoardEngine {
       setLink: vi.fn(),
       setFirst: vi.fn(),
     } as unknown as BoardPlay,
-    screens: {
-      get: () => NO_BARS,
-      subscribe: () => () => undefined,
-      play: { get: () => PLAY_STATE, subscribe: () => () => undefined },
-    } as unknown as BoardEngine['screens'],
+    screens: {} as BoardEngine['screens'],
     blocks: new BlockDesk({
       page: () => 1,
       fieldsOf: () => undefined,

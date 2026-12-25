@@ -45,9 +45,8 @@ import {
   type PlayLink,
   type Transition,
 } from './play.js';
-import { PlayStage, type Shot } from './play-stage.js';
-import { NAME_ALONE_PX } from './screens.js';
-import { topFrames } from './screen-list.js';
+import type { PlayStage, Shot } from './play-stage.js';
+import { topFrames } from './top-frames.js';
 import type { Rect } from './rect.js';
 
 // How far a press moves before it scrolls rather than presses, in CSS pixels
@@ -58,6 +57,8 @@ const MOST_DEPTH = 32;
 // How long Escape is left alone once the display was given back: the key that gave it back is not to
 // stop the Play as well
 const LEFT_FULL_MS = 400;
+// Narrower on the screen, a frame is too small to be pressed: its bar has no Play either (screens.ts)
+const SMALLEST_PX = 90;
 // Room kept around a screen brought into sight to be played, in CSS pixels
 const SHOWN_MARGIN = 48;
 const NO_CORNERS: readonly number[] = [0, 0, 0, 0];
@@ -191,6 +192,8 @@ export class BoardPlay {
   private loaded: Promise<void> | undefined;
   private session: PlaySession | undefined;
   private stage: PlayStage | undefined;
+  // What draws it, fetched with the bars, outside the first script
+  private Stage: typeof PlayStage | undefined;
   private before: { selected: string[]; page: number } | undefined;
   // The variants switched, laid over the board while a screen is drawn; undefined for none
   private laid: ReadonlyMap<string, BrickFields | null> | undefined;
@@ -302,6 +305,16 @@ export class BoardPlay {
    *          frame
    */
   start(screen = this.selectedScreen()): void {
+    if (!this.Stage) {
+      this.ready().then(
+        () => {
+          this.start(screen);
+        },
+        () => undefined,
+      );
+      return;
+    }
+
     if (this.state.playing) {
       if (screen === undefined || screen === this.state.home) {
         return;
@@ -329,10 +342,16 @@ export class BoardPlay {
     void this.reload().then(begin, begin);
   }
 
+  /** What draws a Play fetched, so that the next start is at once. */
+  async ready(): Promise<void> {
+    this.Stage ??= (await import('./play-stage.js')).PlayStage;
+  }
+
   private begin(home: string): void {
     const box = this.boxOf(home);
+    const { Stage } = this;
 
-    if (!box) {
+    if (!box || !Stage) {
       return;
     }
 
@@ -343,7 +362,7 @@ export class BoardPlay {
     this.scrolls.clear();
     this.scrollers.clear();
     this.revision = this.board.revision();
-    this.stage = new PlayStage(
+    this.stage = new Stage(
       {
         host: this.board.host,
         view: this.board.view,
@@ -386,7 +405,7 @@ export class BoardPlay {
       a.y < viewport.height &&
       b.x > 0 &&
       b.y > 0 &&
-      b.x - a.x >= NAME_ALONE_PX
+      b.x - a.x >= SMALLEST_PX
     ) {
       return;
     }
@@ -653,9 +672,7 @@ export class BoardPlay {
     const id = Number(key.slice(1));
     const box = this.links.data.links.find((one) => one.target === id && one.box)?.box;
 
-    return (
-      box && { minX: box.x, minY: box.y, maxX: box.x + box.width, maxY: box.y + box.height }
-    );
+    return box && { minX: box.x, minY: box.y, maxX: box.x + box.width, maxY: box.y + box.height };
   }
 
   /**
@@ -907,7 +924,13 @@ export class BoardPlay {
 
       if (axes !== undefined && fields.clip === true) {
         const box = rectOf(fields);
-        found.push({ key, box, axes, range: scrollRange(axes, box, this.contentsOf(children)), depth });
+        found.push({
+          key,
+          box,
+          axes,
+          range: scrollRange(axes, box, this.contentsOf(children)),
+          depth,
+        });
       }
 
       for (const child of children) {

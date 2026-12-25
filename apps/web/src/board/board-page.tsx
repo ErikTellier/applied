@@ -1213,7 +1213,9 @@ function Shell({
             {/* A page of the lists over the board: its card's tile where it would land */}
             {cardDrop && <cardDropTile.Slot drop={cardDrop} />}
             {/* The bars above the screens (docs/specs/one-simple-app.md, C) */}
-            {engine && !hidden && !variablesPage && <screenBars.Slot screens={engine.screens} />}
+            {engine && !hidden && !variablesPage && (
+              <screenBars.Slot board={engine.screens} play={engine.play} />
+            )}
             {/* The blocks that calculate (docs/specs/formulas.md, step 3): none over a
                 variables page, whose engine sleeps, so that no loop follows the board's view there */}
             {engine && (

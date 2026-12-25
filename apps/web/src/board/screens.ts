@@ -15,7 +15,7 @@ export const MOST_BARS = 30;
 
 // The widths under which the bar has Play alone, its name alone, and nothing that could be read
 const PLAY_ALONE_PX = 190;
-export const NAME_ALONE_PX = 90;
+const NAME_ALONE_PX = 90;
 const NOTHING_PX = 24;
 
 // The devices' screens, upright or wide, in CSS pixels: phones, tablets, then computers and slides
@@ -119,10 +119,7 @@ export function nearest<T extends { box: Rect }>(
   }
 
   const far = ({ box }: T): number =>
-    Math.hypot(
-      (box.minX + box.maxX) / 2 - view.centerX,
-      (box.minY + box.maxY) / 2 - view.centerY,
-    );
+    Math.hypot((box.minX + box.maxX) / 2 - view.centerX, (box.minY + box.maxY) / 2 - view.centerY);
   const kept = new Set([...screens].sort((a, b) => far(a) - far(b)).slice(0, most));
 
   return screens.filter((screen) => kept.has(screen));

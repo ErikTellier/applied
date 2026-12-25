@@ -103,7 +103,9 @@ describe('playPage', () => {
   }
 
   const shown = (): string[] =>
-    [...document.querySelectorAll<HTMLElement>('.pane')].map((pane) => pane.dataset['screen'] ?? '');
+    [...document.querySelectorAll<HTMLElement>('.pane')].map(
+      (pane) => pane.dataset['screen'] ?? '',
+    );
   const press = async (name: string): Promise<void> => {
     const pane = [...document.querySelectorAll('.pane')].at(-1);
     pane?.querySelector<HTMLElement>(`[aria-label="${name}"]`)?.click();

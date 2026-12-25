@@ -290,13 +290,20 @@ export class PlayStage {
 
   // The part of the window the canvas takes and, in its pixels, the place the screens play in: the frame
   // it was started from, on whole pixels, or the display. Undefined while that frame is out of sight
-  private area(): { left: number; top: number; width: number; height: number; home: Rect } | undefined {
+  private area():
+    { left: number; top: number; width: number; height: number; home: Rect } | undefined {
     const { ratio } = this;
 
     if (this.full) {
       const width = Math.round(window.innerWidth * ratio);
       const height = Math.round(window.innerHeight * ratio);
-      return { left: 0, top: 0, width, height, home: { minX: 0, minY: 0, maxX: width, maxY: height } };
+      return {
+        left: 0,
+        top: 0,
+        width,
+        height,
+        home: { minX: 0, minY: 0, maxX: width, maxY: height },
+      };
     }
 
     const box = this.host.boxOf(this.home);
@@ -487,12 +494,7 @@ export class PlayStage {
     const { screen } = placed;
     context.save();
     context.beginPath();
-    context.rect(
-      screen.minX,
-      screen.minY,
-      screen.maxX - screen.minX,
-      screen.maxY - screen.minY,
-    );
+    context.rect(screen.minX, screen.minY, screen.maxX - screen.minX, screen.maxY - screen.minY);
     context.clip();
 
     if (transition === 'fade') {
@@ -506,7 +508,13 @@ export class PlayStage {
       const last = shown.overlays.length - 1;
       this.drawShown(context, shown, placed, last);
       this.dim(context, shown, placed);
-      this.drawOver(context, shown.overlays[last], placed.overlays[last], moment.comeX, moment.comeY);
+      this.drawOver(
+        context,
+        shown.overlays[last],
+        placed.overlays[last],
+        moment.comeX,
+        moment.comeY,
+      );
     } else if (closes && left) {
       const last = from.overlays.length - 1;
       this.drawShown(context, shown, placed, shown.overlays.length);
@@ -634,9 +642,11 @@ export class PlayStage {
     const { dataset } = this.canvas;
     dataset['screen'] = shown.overlays.at(-1) ?? shown.screen;
     dataset['rest'] = String(!this.coming && this.topShot?.settled === true);
-    dataset['place'] = [top.minX / this.ratio, top.minY / this.ratio, placed.scale / this.ratio].join(
-      ' ',
-    );
+    dataset['place'] = [
+      top.minX / this.ratio,
+      top.minY / this.ratio,
+      placed.scale / this.ratio,
+    ].join(' ');
   }
 }
 
@@ -646,11 +656,7 @@ export class PlayStage {
  * Args:    canvas: a frame's picture; corners: its radii in board units; scale: pixels a unit
  * Purpose: what lies past its rounded corners taken away: the board behind the frame is not of it
  */
-export function round(
-  canvas: HTMLCanvasElement,
-  corners: readonly number[],
-  scale: number,
-): void {
+export function round(canvas: HTMLCanvasElement, corners: readonly number[], scale: number): void {
   const context = canvas.getContext('2d');
 
   if (!context || corners.every((radius) => radius === 0)) {

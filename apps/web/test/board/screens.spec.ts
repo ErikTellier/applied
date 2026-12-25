@@ -76,9 +76,7 @@ describe('the bars shown', () => {
     }));
     const kept = nearest(screens, { centerX: 25_195, centerY: 422, scale: 0.02 });
     expect(kept).toHaveLength(MOST_BARS);
-    expect(kept.map(({ id }) => id)).toEqual(
-      kept.map(({ id }) => id).toSorted((a, b) => a - b),
-    );
+    expect(kept.map(({ id }) => id)).toEqual(kept.map(({ id }) => id).toSorted((a, b) => a - b));
     expect(kept.some(({ id }) => id === 50)).toBe(true);
     expect(kept.some(({ id }) => id === 0)).toBe(false);
   });

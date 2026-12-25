@@ -146,7 +146,13 @@ function linksOf(list: ScreenList, { box, press, hover }: Shot & { box: PageScre
       const maxX = Math.min(at.maxX, box.maxX);
       const maxY = Math.min(at.maxY, box.maxY);
 
-      if (!link || link.action === 'variant' || link.action === 'page' || minX >= maxX || minY >= maxY) {
+      if (
+        !link ||
+        link.action === 'variant' ||
+        link.action === 'page' ||
+        minX >= maxX ||
+        minY >= maxY
+      ) {
         return [];
       }
 
@@ -185,7 +191,9 @@ async function played(list: ScreenList, start: string): Promise<string> {
       name: list.play.nameOf(key),
       width: shot.box.maxX - shot.box.minX,
       height: shot.box.maxY - shot.box.minY,
-      corners: (fields ? frameCorners(fields) : []).map((radius) => `${String(radius)}px`).join(' '),
+      corners: (fields ? frameCorners(fields) : [])
+        .map((radius) => `${String(radius)}px`)
+        .join(' '),
       picture: await dataUrl(await pngOf(shot.canvas)),
       links,
     });
