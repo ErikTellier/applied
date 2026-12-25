@@ -12,6 +12,7 @@ import { call, reset } from '../support/agents.js';
 import { boardFrame, pixelsOf } from '../support/board-view.js';
 import { readStats } from '../support/stats.js';
 import { expect, test } from '../support/test.js';
+import { toCheck } from '../support/tree.js';
 
 test.setTimeout(60_000);
 test.beforeEach(reset);
@@ -275,9 +276,9 @@ test('names the triggers and the rules of a table beside its signs', async ({ pa
   await expect(card).toContainText('own_park: Each park its own');
   expect(await place(page, 'reviews', 'filtered')).toBeUndefined();
 
-  // The one left without the filter is said by the panel, never underlined
-  const list = page.getByRole('list', { name: 'To check' });
-  await expect(list.getByRole('button', { name: /reviews/u }).first()).toBeVisible();
+  // The one left without the filter is listed by the search, never underlined
+  const list = (await toCheck(page)).getByRole('group', { name: 'To check' });
+  await expect(list.getByRole('option', { name: /reviews/u }).first()).toBeVisible();
   const slips = await page.evaluate(() => {
     const database = (window as unknown as Hooks).__database?.();
     return [...(database?.slips().values() ?? [])].length;

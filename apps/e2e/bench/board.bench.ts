@@ -132,6 +132,13 @@ const MERGE = '@merge';
 let SAMPLES = FULL_SAMPLES;
 let PLAY_MS = FULL_PLAY_MS;
 
+// The panel open, as the figures compared with were taken: closed by default since docs/specs/one-simple-app.md
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('applied.panel', 'shown');
+  });
+});
+
 // Playwright needs the fixtures' destructuring, even empty
 // eslint-disable-next-line no-empty-pattern
 test.beforeEach(({}, testInfo) => {
@@ -4907,11 +4914,11 @@ test('inspector-looks.md: panning over 8 blurred backgrounds on 1 000 000', asyn
   expectSmooth(panned);
 });
 
-// The layers' scenarios (docs/specs/layers-and-modes.md, Performance): the browser in Advanced, where the
-// layers are shown, before the page opens
-async function inAdvanced(page: Page): Promise<void> {
+// The layers' scenarios (docs/specs/layers-and-modes.md, Performance): the browser with the
+// page's layers open, before the page opens
+async function withLayers(page: Page): Promise<void> {
   await page.addInitScript(() => {
-    localStorage.setItem('applied.mode', 'advanced');
+    localStorage.setItem('applied.layers', 'open');
   });
 }
 
@@ -4922,14 +4929,14 @@ test('layers-and-modes.md: the layers of a page of 1 000 000 scrolled from top t
   page,
 }, testInfo) => {
   await ensureBoard(BENCH_1M, 1_000_000);
-  await inAdvanced(page);
+  await withLayers(page);
   await warmUp(page, BENCH_1M);
 
-  // Opened as fast as in Simplified, which the first scenarios measure
+  // Opened as fast as without them, which the first scenarios measure
   const { squares } = await sampleOpenings(page, BENCH_1M);
   record(
     testInfo,
-    'layers. 1 000 000, cold, in Advanced: every brick',
+    'layers. 1 000 000, cold, its layers open: every brick',
     describeTimes(squares),
     timesOf('layers-open-cold', squares),
   );
@@ -5031,7 +5038,7 @@ const HIDDEN_FRAME: LayoutMade = {
 test('layers-and-modes.md: a frame of 1 000 hidden and shown at every frame on 1 000 000', async ({
   page,
 }, testInfo) => {
-  await inAdvanced(page);
+  await withLayers(page);
   const bricks = await makeLayoutGrid(page, HIDDEN_FRAME);
 
   try {
@@ -5695,7 +5702,6 @@ test('variables-and-prefabs.md: a frame holding 10 000 bricks scrolls in Play on
     await putBack(page, BENCH_1M, []);
 
     // Opened again, as baked, and played from the frame
-    await inAdvanced(page);
     await page.goto(`${BENCH_1M.baseUrl}/?stats`);
     await markTime(page, SQUARES_MARK);
     await page.evaluate(

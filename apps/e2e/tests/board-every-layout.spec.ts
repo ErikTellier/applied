@@ -6,7 +6,7 @@
 // the board, where it is empty, and deletes what it made.
 import { expect, test, type Page } from '../support/test.js';
 import { query, savedChanges, viewAt } from '../support/board-view.js';
-import { inspector, typeInto } from '../support/inspector.js';
+import { ask, inspector, shown, typeInto } from '../support/inspector.js';
 import { brick, create, emptyCorner, onScreen, remove } from '../support/test-bricks.js';
 
 interface Laid {
@@ -70,6 +70,7 @@ test('wraps a row, spaces it by side, aligns one apart and turns it into a grid'
 
     // Wrapped at 320: three a line
     await press(3, 3);
+    await ask(page, 'Wrap');
     await button(page, 'Wrap').click();
     await typeInto(page, 'Width', '320');
     const wrapped = await laid();
@@ -80,7 +81,7 @@ test('wraps a row, spaces it by side, aligns one apart and turns it into a grid'
     // The gap between the lines, then more room on the left: two a line
     await typeInto(page, 'Line gap', '20');
     expect((await places())[3]).toEqual([16, 66]);
-    await button(page, 'Padding by side').click();
+    await (await shown(page, button(page, 'Padding by side'), 'Padding by side')).click();
     await typeInto(page, 'Padding left', '100');
     await expect(card.getByRole('textbox', { name: 'Padding (mixed)', exact: true })).toBeVisible();
     expect(await places()).toEqual([16, 66, 116].flatMap((y) => [100, 198].map((x) => [x, y])));
@@ -96,7 +97,7 @@ test('wraps a row, spaces it by side, aligns one apart and turns it into a grid'
 
     // Spread along the lines: 204 of room, 90 + 90 in it
     await press(3, 3);
-    await button(page, 'Space between').click();
+    await (await shown(page, button(page, 'Space between'), 'Distribute the children')).click();
     expect((await places()).slice(0, 2)).toEqual([
       [100, 16],
       [214, 16],
@@ -115,7 +116,7 @@ test('wraps a row, spaces it by side, aligns one apart and turns it into a grid'
     // A grid: the first column of its own width, the paddings together again
     await button(page, 'Grid').click();
     await typeInto(page, 'Padding', '16');
-    await button(page, 'Columns, one by one').click();
+    await (await shown(page, button(page, 'Columns, one by one'), 'Widths of the columns')).click();
     await button(page, 'Column 1 width menu').click();
     await card.getByRole('menuitemradio', { name: 'Fixed', exact: true }).click();
     await typeInto(page, 'Column 1 width', '120');
@@ -129,6 +130,7 @@ test('wraps a row, spaces it by side, aligns one apart and turns it into a grid'
     // The first over both columns, at their end, no wider than 70
     await press(30, 30);
     await typeInto(page, 'Columns taken', '2');
+    await ask(page, 'Alignment in its frame');
     await button(page, 'End').first().click();
     await button(page, 'Width sizing').click();
     await card.getByRole('menuitemradio', { name: /^Largest width/ }).click();

@@ -16,11 +16,45 @@ export const inspector = (page: Page): Locator =>
   page.getByRole('complementary', { name: 'Inspector' });
 
 /**
+ * ask
+ *
+ * Args:    page; name: a setting's
+ * Purpose: a setting the panel does not show yet asked for by its last field, "Add a setting", as a person
+ *          does (docs/specs/one-simple-app.md, item 6)
+ */
+export async function ask(page: Page, name: string): Promise<void> {
+  const field = inspector(page).getByRole('combobox', { name: 'Add a setting' });
+  await field.fill(name);
+  await field.press('Enter');
+}
+
+// How long what is in the panel already may take to be drawn, after a press on the board
+const DRAWN_MS = 700;
+
+/**
+ * shown
+ *
+ * Args:    page; what: a part of the panel; name: the setting that shows it
+ * Returns: the part, its setting asked for when the panel does not show it
+ */
+export async function shown(page: Page, what: Locator, name: string): Promise<Locator> {
+  try {
+    await what.waitFor({ timeout: DRAWN_MS });
+  } catch {
+    await ask(page, name);
+  }
+
+  await expect(what).toBeVisible();
+  return what;
+}
+
+/**
  * section
  *
  * Args:    page; name: a section's name ("Fill", "Layout", "Path") or a group's of icons
  *          ("Stroke style", "Corners", "Route")
- * Returns: the panel's section of that name, else its group of icons of that name
+ * Returns: the panel's section of that name, else its group of icons of that name, asked for when it is
+ *          not shown
  */
 export async function section(page: Page, name: string): Promise<Locator> {
   const card = inspector(page);
@@ -29,8 +63,7 @@ export async function section(page: Page, name: string): Promise<Locator> {
     .or(card.getByRole('group', { name, exact: true }))
     .first();
 
-  await expect(panel).toBeVisible();
-  return panel;
+  return shown(page, panel, name);
 }
 
 /**
@@ -51,7 +84,9 @@ export async function pickColour(page: Page, label: string, entry: string): Prom
     )
     .first();
 
-  await swatch.click();
+  await (
+    await shown(page, swatch, label.endsWith('olour') ? `${label} code` : `${label} colour code`)
+  ).click();
   await card.getByRole('button', { name: entry, exact: true }).click();
 }
 
@@ -65,12 +100,12 @@ const SHAPES = new Set(['Rectangle (R)', 'Ellipse (O)', 'Diamond (D)']);
  *
  * Args:    page; label: a tool's button's name ("Select (V)", "Draw (P)", or a shape's,
  *          "Ellipse (O)")
- * Purpose: checks the tool is the one in use: its dock button pressed; for a shape, Shapes
+ * Purpose: checks the tool is the one in use: its dock button pressed; for a shape, Shape
  *          pressed in the dock and the shape pressed in the tool's bar
  */
 export async function expectTool(page: Page, label: string): Promise<void> {
   if (SHAPES.has(label)) {
-    await expect(dockTool(page, 'Shapes (R, O, D)')).toHaveAttribute('aria-pressed', 'true');
+    await expect(dockTool(page, 'Shape (R, O, D)')).toHaveAttribute('aria-pressed', 'true');
     await expect(
       page.getByRole('toolbar', { name: 'Shape', exact: true }).getByRole('button', {
         name: label,
@@ -101,9 +136,13 @@ export const hideWrapped: (page: Page) => Promise<void> = () => Promise.resolve(
 export async function pickPreset(page: Page, label: string, name: string): Promise<void> {
   const card = inspector(page);
 
-  await card.getByRole('button', { name: `${label} presets`, exact: true }).click();
+  const presets = card.getByRole('button', { name: `${label} presets`, exact: true });
+  await (await shown(page, presets, label)).click();
   await card.getByRole('menuitemradio', { name: `${label} ${name}`, exact: true }).click();
 }
+
+// The fields whose setting has another name
+const PLACED: Record<string, string> = { X: 'Position', Y: 'Position' };
 
 /**
  * typeInto
@@ -117,6 +156,6 @@ export async function typeInto(page: Page, label: string, value: string): Promis
     .or(inspector(page).getByRole('textbox', { name: `${label} (mixed)`, exact: true }))
     .first();
 
-  await field.fill(value);
+  await (await shown(page, field, PLACED[label] ?? label)).fill(value);
   await field.press('Enter');
 }

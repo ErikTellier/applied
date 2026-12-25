@@ -21,7 +21,7 @@ import {
   TOLERANCE,
   viewAt,
 } from '../support/board-view.js';
-import { inspector, typeInto } from '../support/inspector.js';
+import { ask, inspector, section, typeInto } from '../support/inspector.js';
 import {
   brick,
   colourAt,
@@ -69,6 +69,7 @@ test('makes a fill a gradient, its stops moved by the keyboard, reloaded and und
   try {
     let screen = await viewAt(page, corner.x + 100, corner.y + 50, { texts: false });
     await clickAt(page, screen, at(100, 50));
+    await ask(page, 'Fill colour code');
     await inspector(page)
       .getByRole('button', { name: /^Fill: [0-9A-F]{6}, choose a colour$/u })
       .click();
@@ -109,6 +110,7 @@ test('undoes a gradient in one step', async ({ page }) => {
     const screen = await viewAt(page, corner.x + 100, corner.y + 50, { texts: false });
     const low = { x: corner.x + 60, y: corner.y + 92 };
     await clickAt(page, screen, { x: corner.x + 100, y: corner.y + 50 });
+    await ask(page, 'Fill colour code');
     await inspector(page)
       .getByRole('button', { name: /^Fill: [0-9A-F]{6}, choose a colour$/u })
       .click();
@@ -143,7 +145,7 @@ test('takes the sides of a stroke off, and the stroke with the last', async ({ p
     const bottom = { x: corner.x + 60, y: corner.y + 98.5 };
     const left = { x: corner.x + 1.5, y: corner.y + 60 };
     await clickAt(page, screen, { x: corner.x + 100, y: corner.y + 50 });
-    const sides = inspector(page).getByRole('group', { name: 'Stroke sides' });
+    const sides = await section(page, 'Stroke sides');
 
     await sides.getByRole('button', { name: 'Top side', exact: true }).click();
     await pressBoardCorner(page);
@@ -188,6 +190,7 @@ test('rounds the corners of a frame one by one, which cut what it holds', async 
     await expect.poll(() => off(page, screen, cut, YELLOW)).toBeLessThan(TOLERANCE);
 
     await clickAt(page, screen, at(150, 199.5));
+    await ask(page, 'Corner radius');
     await button(page, 'Corners one by one').click();
     await typeInto(page, 'Top left corner', '60');
     await savedChanges(page);
@@ -279,6 +282,7 @@ test('crops a picture on the board, Enter keeping it and Escape not', async ({ p
       },
       [red, blue],
     );
+    await ask(page, 'Picture as a fill');
     await page.getByLabel('Fill picture file').setInputFiles({
       name: 'halves.png',
       mimeType: 'image/png',

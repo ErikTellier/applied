@@ -34,6 +34,7 @@ import {
   type Hooks,
 } from '../support/test-bricks.js';
 import { dockTool } from '../support/commands.js';
+import { ask } from '../support/inspector.js';
 
 // The inspector panel, shown beside every whiteboard page (whiteboard-shell.md)
 const inspector = (page: Page) => page.getByRole('complementary', { name: 'Inspector' });
@@ -184,7 +185,8 @@ test('anchors an arrow to its corner; the inspector colours both and changes its
     await page.mouse.click(line.x, line.y + 3);
     await page.keyboard.up('Shift');
     await expect.poll(async () => (await selected(page)).length).toBe(2);
-    // The text colour's row, its picker opened by its swatch (inspector-figma.md)
+    // The text colour's row, asked for, its picker opened by its swatch (inspector-figma.md)
+    await ask(page, 'Text colour code');
     await inspector(page)
       .getByRole('button', { name: /^Text colour: [0-9A-F]{6}, choose a colour$/u })
       .click();

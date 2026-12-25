@@ -61,7 +61,7 @@ import {
   nameOf,
   fieldOf,
 } from '../../board/lines.js';
-import { askedLine } from '../../board/variables-home.js';
+import { askedLine, onLineAsked } from '../../board/variables-home.js';
 import { boardVariables } from '../../board/variables.js';
 import { ListMenu, type MenuEntry } from '../list-menu.js';
 import { MoreDotsIcon } from '../shell/selection-icons.js';
@@ -1091,6 +1091,17 @@ export function VariablesPage({
       onGoLine(id);
     }
   };
+
+  // One of its lines asked for while it is shown, by the tree's search
+  useEffect(() =>
+    onLineAsked(() => {
+      const id = askedLine((one) => rows.some(({ line }) => line.id === one));
+
+      if (id !== undefined) {
+        onGo(id);
+      }
+    }),
+  );
 
   const onSet = (id: number, input: string, final: boolean): void => {
     if (final) {

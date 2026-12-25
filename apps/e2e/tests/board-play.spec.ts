@@ -9,6 +9,7 @@
 // left of the board, where it is empty, and delete what they made.
 import { BRICK_FILLS, insideOrigin, SHAPE_FRAME } from '@applied/contracts/brick';
 import { expect, test, type Page } from '../support/test.js';
+import { ask } from '../support/inspector.js';
 import {
   boardFrame,
   distance,
@@ -265,7 +266,7 @@ test('use case 10: an order placed, scrolled, a sheet opened, back, and nothing 
     // Escape closes Play: the board is as it was, and nothing was saved
     await page.keyboard.press('Escape');
     await expect(page.locator('canvas.play-layer')).toHaveCount(0);
-    await expect(page.getByRole('button', { name: /^Play/ })).toBeVisible();
+    await expect(page.getByRole('toolbar', { name: 'Tools' })).toBeVisible();
     expect(await version()).toEqual(before);
   } finally {
     await remove(page, [...ids.values()]);
@@ -440,6 +441,7 @@ test('a prefab’s copies lead to their screens, and a switch goes to On in Play
       },
       `#${String(off)}`,
     );
+    await ask(page, 'Link to a screen');
     const section = page.locator('section[aria-label="Link"]');
     await section
       .getByRole('button', { name: /: None$/ })
