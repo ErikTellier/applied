@@ -5,15 +5,13 @@
 import {
   SHAPE_CARD,
   SHAPE_FRAME,
-  SHAPE_NOTE,
   SHAPE_TEXT,
   textSizeCode,
   SHAPE_GRID,
 } from '@applied/contracts/brick';
 import type { BrickFields } from '@applied/contracts/change';
 import { parseStyle } from '@applied/contracts/style-more';
-import { NOTE_CLICK_SIDE } from './creation.js';
-import { CLICK_SIZES } from './inspector-edits.js';
+import { CLICK_SIZES } from './click-sizes.js';
 import { fitBox, fitFreeText, textHeight, type Measure } from './text-layout.js';
 
 /**
@@ -68,7 +66,7 @@ export function refitted(
     parseStyle(before.styleMore),
   );
   // As tall as its text needed: it may shrink with it, not below a new box's height
-  const made = shape === SHAPE_NOTE ? NOTE_CLICK_SIDE : (CLICK_SIZES[shape]?.height ?? height);
+  const made = CLICK_SIZES[shape]?.height ?? height;
   const least = height === needed ? Math.min(height, made) : height;
   const box = fitBox(text, code, width, least, measure, shape, rich, look, font, line, style);
 

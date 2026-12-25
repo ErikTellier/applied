@@ -97,6 +97,7 @@ export class BoardDatabase {
   private baked = 0;
   private following = false;
   private marksTimer: ReturnType<typeof setTimeout> | undefined;
+  private left = false;
   private slipsFor:
     | { marks: readonly PageMark[]; model: DatabaseModel; by: ReadonlyMap<string, Slips> }
     | undefined;
@@ -246,6 +247,12 @@ export class BoardDatabase {
   // The marks after an edit, once it is saved: the server alone works them out
   private marksSoon(): void {
     clearTimeout(this.marksTimer);
+
+    // An edit still on its way as the board goes is answered after it
+    if (this.left) {
+      return;
+    }
+
     const { page } = this;
     this.marksTimer = setTimeout(() => {
       void this.host
@@ -494,6 +501,7 @@ export class BoardDatabase {
   }
 
   destroy(): void {
+    this.left = true;
     clearTimeout(this.marksTimer);
     this.reading?.abort();
     this.listeners.clear();

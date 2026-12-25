@@ -2,8 +2,8 @@
 // The dock (docs/specs/one-simple-app.md, items 2 and 3) and the tool's bar (whiteboard-shell.md, §4): six
 // buttons by their names and keys, the one in use pressed; the card of everything else; the bar of the tool in use, its
 // choices sent as settings.
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { STROKE_HIGHLIGHTER, STROKE_PEN } from '@applied/contracts/stroke';
 import { DEFAULT_TOOL_SETTINGS } from '../../src/board/tool-settings.js';
 import { Dock, type DockProps } from '../../src/ui/shell/dock.js';
@@ -13,6 +13,11 @@ import { ToolBar } from '../../src/ui/shell/tool-bar.js';
 import type { Tool } from '../../src/board/shell-store.js';
 import { boardPaints } from '../../src/board/palette-glsl.js';
 import { PageDesignContext } from '../../src/ui/page-design.js';
+
+// Its list comes on first use: loaded before the tests, not within the second a `findBy` waits
+beforeAll(async () => {
+  await import('../../src/ui/shell/everything.js');
+}, 60_000);
 
 afterEach(() => {
   cleanup();
@@ -184,8 +189,6 @@ describe('ToolBar', () => {
     const BRAND_ID = 40;
 
     const bar = async (tool: Tool, settings = DEFAULT_TOOL_SETTINGS) => {
-      // The colours' code read before, then shown: it comes with a tool that has colours
-      await import('../../src/ui/colour-picker.js');
       const onSetting = vi.fn();
       boardPaints.setOwn([[BRAND_ID, BRAND]]);
       render(
@@ -203,7 +206,9 @@ describe('ToolBar', () => {
           <ToolBar tool={tool} settings={settings} onSetting={onSetting} />
         </PageDesignContext>,
       );
-      await screen.findAllByText('Checkout flow');
+      // The colours' code comes with a tool that has colours: waited for itself, not for so many seconds
+      await act(() => import('../../src/ui/colour-picker.js'));
+      expect(screen.getAllByText('Checkout flow').length).toBeGreaterThan(0);
       return onSetting;
     };
 

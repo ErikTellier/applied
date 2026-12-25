@@ -18,7 +18,7 @@ import {
   readClipboard,
   toClipboard,
 } from '../../src/board/clipboard.js';
-import { CLICK_HEIGHT, CLICK_WIDTH } from '../../src/board/creation.js';
+import { CLICK_HEIGHT, CLICK_WIDTH } from '../../src/board/click-sizes.js';
 import type { Measure } from '../../src/board/text-layout.js';
 
 const brick = (changes: Partial<BrickFields> = {}): BrickFields => ({

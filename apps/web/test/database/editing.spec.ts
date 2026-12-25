@@ -249,10 +249,6 @@ describe('the drags', () => {
 });
 
 describe('DatabaseDesk', () => {
-  afterEach(() => {
-    vi.unstubAllGlobals();
-  });
-
   it('makes a table and its columns by the keyboard, a step for each', async () => {
     const { shell, key, write, history, table, desk, undo } = await opened();
     shell.set({ tool: 'table' });

@@ -321,6 +321,17 @@ beforeAll(async () => {
     import('../../src/ui/shell/inspector-panel.js'),
     import('../../src/ui/inspector/page-settings.js'),
     import('../../src/ui/shell/command-palette.js'),
+    import('../../src/ui/shell/command-list.js'),
+    import('../../src/ui/shell/tool-bar.js'),
+    import('../../src/ui/shell/everything.js'),
+    import('../../src/ui/shell/tree-search.js'),
+    import('../../src/ui/shell/layers.js'),
+    import('../../src/ui/shell/shortcuts-list.js'),
+    import('../../src/ui/object-bar/object-bar.js'),
+    import('../../src/ui/inspector/colours-section.js'),
+    import('../../src/ui/colour-picker.js'),
+    import('../../src/ui/zoom-menu-card.js'),
+    import('../../src/ui/new-project.js'),
     import('../../src/ui/shell/context-menu.js'),
     import('../../src/ui/shell/project-menu-list.js'),
   ]);
@@ -334,6 +345,10 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   window.localStorage.clear();
+});
+
+afterAll(() => {
+  vi.unstubAllGlobals();
 });
 
 describe('BoardPage (criterion 9)', () => {
