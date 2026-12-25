@@ -98,6 +98,7 @@ import { LineInspector, type LineInspectorProps } from './line-inspector.js';
 import { literalList, listInput, pastedColumn } from './list-column.js';
 import { ListEditor, ListValue, Spark } from './list-view.js';
 import { InspectorButton } from '../shell/panel-buttons.js';
+import { LineBar } from './line-bar.js';
 import { MoveToIcon, PlaceIcon, SectionPrefabs } from './section-prefabs.js';
 import './variables-page.css';
 
@@ -1822,6 +1823,51 @@ export function VariablesPage({
           )}
         </div>
       </div>
+      {!panel.shown && current && !editing && !menu && (
+        <LineBar
+          grid={grid}
+          onSettings={panel.onHide}
+          items={[
+            {
+              label: 'Change it (Enter)',
+              face: <PenIcon />,
+              press: () => {
+                startEdit(rows.indexOf(current), columns[1] ?? 'value');
+              },
+            },
+            ...(cases.length === 0
+              ? [
+                  {
+                    label: 'Compare cases',
+                    face: <CasesIcon />,
+                    press: () => {
+                      const step = addCase(page.id, cases);
+
+                      if (step) {
+                        void save(step);
+                      }
+                    },
+                  },
+                ]
+              : []),
+            {
+              label: 'Put on the whiteboard',
+              face: <PlaceIcon />,
+              press: () => {
+                hand.takeLines(movable(selected), false);
+              },
+            },
+            {
+              label: 'Delete (Del)',
+              face: <BinIcon />,
+              danger: true,
+              press: () => {
+                remove(selected);
+              },
+            },
+          ]}
+        />
+      )}
       {panel.shown && (
         <div className="vp-inspector">
           <InspectorButton className="insp-icon-button vp-hide" shown press={panel.onHide} />

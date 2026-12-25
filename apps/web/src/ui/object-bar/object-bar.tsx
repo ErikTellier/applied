@@ -35,7 +35,7 @@ import { Swatches } from '../inspector/swatches.js';
 import { TryColourContext } from '../inspector/try-colour.js';
 import { loadedOnce } from '../loaded.js';
 import { PATHS, PathIcon } from '../shell/dock-icons.js';
-import { Bar, type BarItem } from './bar.js';
+import { Bar, Dot, type BarItem } from './bar.js';
 import { boxAround, placeBar, type Box } from './place.js';
 
 const databaseBar = loadedOnce(() =>
@@ -152,12 +152,6 @@ function* boxesOf({ selection, editor }: BarEngine): Generator<Box & { angle?: n
   }
 }
 
-const Dot = ({ row, paint }: { row: number; paint: Common<number> }): ReactElement =>
-  paint === 'mixed' ? (
-    <span className="object-bar-dot mixed" />
-  ) : (
-    <span className="object-bar-dot" style={{ background: cssOf(boardPaints.rgba(row, paint)) }} />
-  );
 const Ring = ({ paint }: { paint: Common<number> }): ReactElement => (
   <span
     className="object-bar-dot ring"

@@ -128,11 +128,7 @@ function richFill({ opacity, looks, picture }: InspectorState): boolean {
 
   const [first] = fills;
   return (
-    fills.length > 1 ||
-    first === undefined ||
-    first.kind !== 'colour' ||
-    first.hidden === true ||
-    first.opacity !== 100
+    fills.length > 1 || first?.kind !== 'colour' || first.hidden === true || first.opacity !== 100
   );
 }
 

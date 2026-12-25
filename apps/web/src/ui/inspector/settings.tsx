@@ -150,7 +150,7 @@ export function WithSettings<C>({
         (one) => (one.getAttribute('aria-label') ?? one.textContent).startsWith(wanted.control),
       );
       control?.focus();
-      control?.scrollIntoView?.({ block: 'nearest' });
+      control?.scrollIntoView({ block: 'nearest' });
     }
   }, [wanted]);
 
@@ -207,7 +207,7 @@ function AddSetting<C>({
   };
 
   useEffect(() => {
-    list.current?.children[at]?.scrollIntoView?.({ block: 'nearest' });
+    list.current?.children[at]?.scrollIntoView({ block: 'nearest' });
   }, [at]);
 
   return (

@@ -3,6 +3,9 @@
 // holds is said by who draws it (object-bar.tsx, database-bar.tsx, line-bar.tsx). It is placed by left and top
 // and not by a transform, in which the cards, fixed in the window, would be caught.
 import { useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react';
+import type { Common } from '../../board/inspector-state.js';
+import { boardPaints } from '../../board/palette-glsl.js';
+import { cssOf } from '../colour-picker.js';
 import { keepKeyboard, Popover } from '../inspector/controls.js';
 import { Quiet } from '../inspector/settings.js';
 import './object-bar.css';
@@ -21,6 +24,14 @@ export interface BarItem {
   danger?: boolean;
   card?: ReactNode;
 }
+
+/** A colour, as the dot of its setting's button; row: the palette's its paint is of. */
+export const Dot = ({ row, paint }: { row: number; paint: Common<number> }): ReactElement =>
+  paint === 'mixed' ? (
+    <span className="object-bar-dot mixed" />
+  ) : (
+    <span className="object-bar-dot" style={{ background: cssOf(boardPaints.rgba(row, paint)) }} />
+  );
 
 const DOTS = (
   <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16">
@@ -115,6 +126,7 @@ export function Bar({
           anchor={open.anchor}
           label={open.label}
           className="insp-popover object-bar-card"
+          side="left"
           onClose={() => {
             setOpen(undefined);
           }}

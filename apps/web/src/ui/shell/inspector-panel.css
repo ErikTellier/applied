@@ -417,7 +417,7 @@
   color: #4b5563;
 }
 
-.shell-inspector .insp-icon-button {
+:is(.shell-inspector, .object-bar-card) .insp-icon-button {
   color: #4b5563;
 }
 
@@ -425,12 +425,12 @@
   background: #f3f4f6;
 }
 
-.shell-inspector .insp-icon-button[aria-pressed='true'] {
+:is(.shell-inspector, .object-bar-card) .insp-icon-button[aria-pressed='true'] {
   background: #e8f0fe;
   color: #2563eb;
 }
 
-.shell-inspector .insp-danger:hover {
+:is(.shell-inspector, .object-bar-card) .insp-danger:hover {
   color: var(--color-danger, #b32525);
 }
 
@@ -458,11 +458,11 @@
   background: none;
 }
 
-.shell-inspector .insp-seg button {
+:is(.shell-inspector, .object-bar-card) .insp-seg button {
   color: #4b5563;
 }
 
-.shell-inspector .insp-seg button[aria-pressed='true'] {
+:is(.shell-inspector, .object-bar-card) .insp-seg button[aria-pressed='true'] {
   background: #fff;
   box-shadow: 0 1px 2px rgb(0 0 0 / 10%);
   color: var(--color-text);
@@ -501,7 +501,7 @@
   white-space: nowrap;
 }
 
-.shell-inspector .insp-opacity {
+:is(.shell-inspector, .object-bar-card) .insp-opacity {
   flex: none;
   width: 40px;
   color: #6b7280;
@@ -574,7 +574,7 @@
   transition: left 0.12s;
 }
 
-.shell-inspector .insp-switch[aria-checked='true'] {
+:is(.shell-inspector, .object-bar-card) .insp-switch[aria-checked='true'] {
   background: #2563eb;
 }
 

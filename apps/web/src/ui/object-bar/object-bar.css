@@ -38,6 +38,11 @@
   cursor: pointer;
 }
 
+.object-bar-button svg {
+  width: 18px;
+  height: 18px;
+}
+
 .object-bar-button:hover,
 .object-bar-button[aria-expanded='true'] {
   background: var(--color-field);

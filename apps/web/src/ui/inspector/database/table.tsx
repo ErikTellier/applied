@@ -4,7 +4,7 @@
 // its rules; the order of its key when several columns are of it; and what docs/specs/database-behaviour.md adds,
 // its triggers, who may touch it and which rows each may see. A condition and a rule are kept as they are written:
 // nothing reads them.
-import { useState, type ReactElement } from 'react';
+import { useContext, useState, type ReactElement } from 'react';
 import type { IndexDef, TableDef, TypeDef } from '@applied/contracts/database';
 import { typeLabel } from '@applied/contracts/database-layout';
 import type { DatabaseDesk } from '../../../database/editing/desk.js';
@@ -14,6 +14,7 @@ import { keyOf, moveKey, setIndex, setRule } from '../../../database/table-edits
 import { IconButton, IconChoices, MinusIcon, PlusIcon, Section, Switch } from '../controls.js';
 import { colourOf } from '../shared.js';
 import { Swatches } from '../swatches.js';
+import { TryColourContext } from '../try-colour.js';
 import { AccessSection } from './access.js';
 import { Part } from '../settings.js';
 import { useOpenLine } from './open-line.js';
@@ -47,11 +48,15 @@ export function BlockColour({
   desk: DatabaseDesk;
   block: { key: string; color: number };
 }): ReactElement {
+  const tryColour = useContext(TryColourContext);
+
   return (
     <Swatches
       {...colourOf(block.color, () => undefined)}
-      tries={undefined}
+      tries="block"
       set={(color) => {
+        // The one tried given back first: the page writes what differs from what it has
+        tryColour?.('block');
         desk.setColour(block.key, color);
       }}
     />

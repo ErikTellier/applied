@@ -4,6 +4,7 @@
 import { useSyncExternalStore, type ReactElement, type ReactNode } from 'react';
 import type { ColumnDef, State } from '@applied/contracts/database';
 import type { ShownInspector } from '../../board/inspector-state.js';
+import { COLOR_ROW } from '../../board/palette-glsl.js';
 import type { DatabaseDesk } from '../../database/editing/desk.js';
 import { changeColumn } from '../../database/table-edits.js';
 import { LockIcon } from '../action-icons.js';
@@ -15,7 +16,7 @@ import { BlockColour } from '../inspector/database/table.js';
 import { AlignSection } from '../inspector/arrange-section.js';
 import type { InspectorActions } from '../inspector/shared.js';
 import { PATHS, PathIcon } from '../shell/dock-icons.js';
-import { Bar, type BarItem } from './bar.js';
+import { Bar, Dot, type BarItem } from './bar.js';
 
 const Path = ({ d }: { d: string }): ReactElement => <PathIcon d={d} size={18} />;
 const card = (title: string, children: ReactNode): ReactElement => (
@@ -106,7 +107,7 @@ function itemsOf(desk: DatabaseDesk, actions: InspectorActions): BarItem[] {
       ? [
           {
             label: 'Colour',
-            face: <Path d={PATHS.free} />,
+            face: <Dot row={COLOR_ROW} paint={group.color} />,
             card: card('Colour', <BlockColour desk={desk} block={group} />),
           },
           stateOf(group.def.state, (state) => {
@@ -183,7 +184,7 @@ function itemsOf(desk: DatabaseDesk, actions: InspectorActions): BarItem[] {
     },
     {
       label: 'Colour',
-      face: <Glyph name="table" size={18} />,
+      face: <Dot row={COLOR_ROW} paint={block.color} />,
       card: card('Colour', <BlockColour desk={desk} block={block} />),
     },
     named,

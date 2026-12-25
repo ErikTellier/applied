@@ -172,8 +172,9 @@ export function IconButton({
  *   - anchor:  the control it opens from
  *   - label:   its name
  *   - role:    'group' for controls, 'menu' for a list of entries
+ *   - side:    the anchor's side it is level with
  *   - onClose: called on a press outside it and its anchor, or on Escape (the anchor then takes
- *              the keyboard back)
+ *              the keyboard back from it)
  *
  * Returns: a panel under its anchor (over it when the window's bottom would cut it), drawn over
  *          the board, fixed, so the panel's scrolling does not cut it
@@ -183,6 +184,7 @@ export function Popover({
   label,
   role = 'group',
   className = 'insp-popover',
+  side = 'right',
   onClose,
   children,
 }: {
@@ -190,6 +192,7 @@ export function Popover({
   label: string;
   role?: 'group' | 'menu';
   className?: string;
+  side?: 'left' | 'right';
   onClose: () => void;
   children: ReactNode;
 }): ReactElement {
@@ -206,7 +209,10 @@ export function Popover({
         const below = box.bottom + 4;
         const room = below + height <= window.innerHeight - 8;
         setPlace({
-          left: Math.max(8, Math.min(box.right - width, window.innerWidth - width - 8)),
+          left: Math.max(
+            8,
+            Math.min(side === 'left' ? box.left : box.right - width, window.innerWidth - width - 8),
+          ),
           top: room ? below : Math.max(8, box.top - 4 - height),
         });
       }
@@ -225,7 +231,7 @@ export function Popover({
     return () => {
       watch.disconnect();
     };
-  }, [anchor]);
+  }, [anchor, side]);
 
   useEffect(() => {
     const onPress = (event: globalThis.PointerEvent): void => {
@@ -246,8 +252,13 @@ export function Popover({
       if (event.key === 'Escape' && !isPicking()) {
         event.preventDefault();
         event.stopPropagation();
+        const inside = panel.current?.contains(document.activeElement) ?? false;
         onClose();
-        anchor?.focus();
+
+        // The keyboard still on the board stays there, for its own keys
+        if (inside) {
+          anchor?.focus();
+        }
       }
     };
 

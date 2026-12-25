@@ -5,10 +5,32 @@ import type { BrickFields } from '@applied/contracts/change';
 import type { PageArrow } from './arrows.js';
 import { isArrowEdit, type EditChange } from './board-editor.js';
 
-/** The properties whose colours are tried. */
-export type TriedColour = 'fill' | 'color' | 'strokeColor' | 'textColor';
+/** The properties whose colours are tried; `block`, a database's table or group. */
+export type TriedColour = 'fill' | 'color' | 'strokeColor' | 'textColor' | 'block';
+
+// The themes' colours, which a group's grounds have too, in the same order (database/draft.ts)
+const THEME_COLORS = 8;
 
 type Fields = Partial<Record<string, unknown>>;
+
+/**
+ * blockColourEdits
+ *
+ * Args:    picked: a database's objects; paint: a colour
+ * Returns: what gives it to its tables' and its groups', a group's ground being of the same tint, as the page
+ *          writes it (database/draft.ts)
+ */
+export const blockColourEdits = (
+  picked: readonly { key: string; fields: BrickFields }[],
+  paint: number,
+): EditChange[] =>
+  picked.map(({ key, fields }) => ({
+    op: 'update',
+    id: key,
+    fields: fields.definition?.includes('"kind":"group"')
+      ? { color: paint, fill: paint < THEME_COLORS ? paint : 0 }
+      : { color: paint },
+  }));
 
 /** What the preview asks of the board: an object's fields now, by its key, and fields drawn otherwise. */
 export interface PreviewHost {

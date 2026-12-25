@@ -158,7 +158,7 @@ import { type Restyle, styleEdits } from './style-edits.js';
 import { isPinProperty, pinEdits } from './pin-edits.js';
 import { BoardPlay } from './board-play.js';
 import { lookStateOf } from './look-state.js';
-import { ColourPreview, type TriedColour } from './colour-preview.js';
+import { blockColourEdits, ColourPreview, type TriedColour } from './colour-preview.js';
 import { newPageTarget } from '../ui/shell/page-tree-rows.js';
 import { setPipetteBoard } from '../ui/pipette-board.js';
 import { arrowKeyOf, arrowTarget, isArrowKey } from './arrows.js';
@@ -2673,10 +2673,14 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       return;
     }
 
-    preview.show([
-      ...inspectorEdits(picked(), property, paint, renderer.measure),
-      ...arrowInspectorEdits(pickedArrows(), property, paint),
-    ]);
+    preview.show(
+      property === 'block'
+        ? blockColourEdits(picked(), paint)
+        : [
+            ...inspectorEdits(picked(), property, paint, renderer.measure),
+            ...arrowInspectorEdits(pickedArrows(), property, paint),
+          ],
+    );
   };
 
   // A text style's values copied into the texts selected, in one step

@@ -168,7 +168,7 @@ function BoundRows({
               value={child[property]}
               min={0}
               max={MAX_BRICK_SIDE}
-              auto={{ label: 'None', from: sides[side] === 'mixed' ? 0 : (sides[side] ?? 0) }}
+              auto={{ label: 'None', from: sides[side] === 'mixed' ? 0 : sides[side] }}
               set={(value) => {
                 edit(property, value);
               }}

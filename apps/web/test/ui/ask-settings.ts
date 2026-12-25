@@ -2,6 +2,9 @@
 // (docs/specs/one-simple-app.md, item 6).
 import { fireEvent, screen, within } from '@testing-library/react';
 
+// jsdom has no layout, nothing to scroll
+Element.prototype.scrollIntoView = () => undefined;
+
 const labels = (): string[] =>
   [...document.querySelectorAll('button, input, textarea, select')].map(
     (one) => one.getAttribute('aria-label') ?? one.textContent,
