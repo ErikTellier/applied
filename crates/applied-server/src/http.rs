@@ -421,6 +421,8 @@ fn api_routes() -> Router<Arc<App>> {
         .merge(crate::variable_routes::routes())
         // Play's links and starts (docs/specs/variables-and-prefabs.md, step 5)
         .merge(crate::play::play_routes())
+        // The remarks (docs/specs/one-simple-app.md, items 27 to 29)
+        .merge(crate::remarks::routes())
         // The recordings of a session (docs/specs/session-recorder.md)
         .merge(session_routes())
         // The project's versions (docs/specs/variables-and-prefabs.md, step 6), and one of them

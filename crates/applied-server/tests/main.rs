@@ -53,6 +53,7 @@ mod prefab_links;
 mod prefabs;
 mod project;
 mod quick_writes;
+mod remarks;
 mod rich_text;
 mod schema;
 mod sessions;

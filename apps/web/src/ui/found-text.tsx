@@ -22,6 +22,8 @@ export interface Pick {
   column?: number;
   /** Of a database page, what has no place on the board: its line is to be open in the page's panel. */
   line?: PageLine;
+  /** The remark whose thread is to be open there. */
+  remark?: number;
 }
 
 /** What a database page holds that is no block, by its number; the extensions together have none, 0. */

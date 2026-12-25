@@ -24,6 +24,7 @@ export type Tool =
   | 'arrow'
   | 'line'
   | 'pencil'
+  | 'remark'
   | 'table'
   | 'relation'
   | 'enum'

@@ -40,6 +40,7 @@ describe('the shell commands', () => {
       'line',
       'frame',
       'pencil',
+      'remark',
     ]);
     expect(TOOLS.every((command) => command.tab === 'Home')).toBe(true);
   });

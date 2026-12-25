@@ -1471,7 +1471,14 @@ export class DatabaseDesk {
 }
 
 // The tools of a whiteboard a database page keeps
-const KEPT_TOOLS: ReadonlySet<Tool> = new Set<Tool>(['select', 'hand', 'pencil', 'note', 'text']);
+const KEPT_TOOLS: ReadonlySet<Tool> = new Set<Tool>([
+  'select',
+  'hand',
+  'pencil',
+  'note',
+  'text',
+  'remark',
+]);
 
 const beyond = (from: Point, to: Point): boolean =>
   Math.hypot(to.x - from.x, to.y - from.y) >= DRAG_THRESHOLD_PX;

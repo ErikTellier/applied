@@ -29,6 +29,7 @@ import {
 import { fetchAgents, type AgentsState } from '../api/agents.js';
 import type { InspectorActions } from '../ui/inspector/index.js';
 import { selectionTab } from '../ui/inspector/selection-tab.js';
+import { RemarkSlot } from '../ui/remarks/remark-slot.js';
 import { PageTree, treeSearch } from '../ui/shell/page-tree.js';
 import { pagePath } from '../ui/shell/page-tree-rows.js';
 import { TopBar } from '../ui/shell/top-bar.js';
@@ -1227,6 +1228,9 @@ function Shell({
             {/* The bars above the screens (docs/specs/one-simple-app.md, C) */}
             {engine && !hidden && !variablesPage && (
               <screenBars.Slot board={engine.screens} play={engine.play} />
+            )}
+            {engine && !hidden && !variablesPage && (
+              <RemarkSlot board={engine.screens} play={engine.play} />
             )}
             {/* The blocks that calculate (docs/specs/formulas.md, step 3): none over a
                 variables page, whose engine sleeps, so that no loop follows the board's view there */}

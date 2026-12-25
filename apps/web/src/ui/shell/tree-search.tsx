@@ -17,6 +17,8 @@ import {
   SEARCH_WAIT_MS,
   type Pick,
 } from '../found-text.js';
+import { remarkAsks } from '../../board/remark-asks.js';
+import { findRemarks, type RemarkGroup } from '../remarks/remark-rows.js';
 import { askPicked } from '../inspector/database/open-line.js';
 import './tree-search.css';
 
@@ -53,6 +55,8 @@ interface Group {
   name: string;
   rows: Row[];
   more: boolean;
+  /** Not said how many they are. */
+  uncounted?: boolean;
 }
 
 const titled = (title: string | undefined): string =>
@@ -134,10 +138,17 @@ export function TreeSearch({
 }: TreeSearchProps): ReactElement {
   const onPick = (pick: Pick): void => {
     askPicked(pick);
+
+    if (pick.remark !== undefined) {
+      remarkAsks.ask({ open: pick.remark });
+    }
+
     picked(pick);
   };
   const [words, setWords] = useState('');
-  const [answer, setAnswer] = useState<{ words: string; found: TreeFound } | undefined>(undefined);
+  const [answer, setAnswer] = useState<
+    { words: string; found: TreeFound; remarks: RemarkGroup[] } | undefined
+  >(undefined);
   const [current, setCurrent] = useState(0);
   const input = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
@@ -158,9 +169,11 @@ export function TreeSearch({
 
     const aborted = new AbortController();
     const timer = window.setTimeout(() => {
-      search(typed, page, aborted.signal).then(
-        (found) => {
-          setAnswer({ words: typed, found });
+      Promise.all([search(typed, page, aborted.signal), findRemarks(typed)]).then(
+        ([found, remarks]) => {
+          if (!aborted.signal.aborted) {
+            setAnswer({ words: typed, found, remarks });
+          }
         },
         () => undefined,
       );
@@ -174,7 +187,10 @@ export function TreeSearch({
 
   // The answer before stays listed until the next one comes
   const groups = useMemo(
-    () => (answer && typed !== '' ? searchGroups(answer.found, answer.words, notebook) : []),
+    () =>
+      answer && typed !== ''
+        ? [...answer.remarks, ...searchGroups(answer.found, answer.words, notebook)]
+        : [],
     [answer, typed, notebook],
   );
   const rows = useMemo(() => groups.flatMap((group) => group.rows), [groups]);
@@ -270,10 +286,12 @@ export function TreeSearch({
             <div key={group.name} role="group" aria-label={group.name}>
               <div className="tree-search-head" aria-hidden="true">
                 <span>{group.name}</span>
-                <span className="tree-search-count">
-                  {group.rows.length}
-                  {group.more ? '+' : ''}
-                </span>
+                {!group.uncounted && (
+                  <span className="tree-search-count">
+                    {group.rows.length}
+                    {group.more ? '+' : ''}
+                  </span>
+                )}
               </div>
               {group.rows.map((row, i) => {
                 const mine = (starts[n] ?? 0) + i;

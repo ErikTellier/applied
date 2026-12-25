@@ -29,6 +29,7 @@ import {
   NoteIcon,
   OpenProjectIcon,
   PencilIcon,
+  RemarkIcon,
   RectangleIcon,
   SaveCopyIcon,
   SelectIcon,
@@ -246,6 +247,7 @@ export const TOOLS: readonly RibbonCommand[] = [
   tool('Links', 'line', 'Line (L)', LineIcon),
   tool('Links', 'frame', 'Frame (F)', FrameIcon),
   tool('Draw', 'pencil', 'Pencil (P)', PencilIcon),
+  tool('Draw', 'remark', 'Remark (C)', RemarkIcon),
 ];
 
 /** Every fixed tab's buttons, in the order they show. */

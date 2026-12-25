@@ -160,7 +160,8 @@ import { childEdits, isChildProperty, isLayoutProperty, layoutEdits } from './la
 import { type Restyle, styleEdits } from './style-edits.js';
 import { isPinProperty, pinEdits } from './pin-edits.js';
 import { BoardPlay } from './board-play.js';
-import type { ScreensHost } from './screen-list.js';
+import { remarkAsks } from './remark-asks.js';
+import type { RemarksHost } from './remark-pins.js';
 import { lookStateOf } from './look-state.js';
 import { mode } from '../ui/shell/mode.js';
 import { newPageTarget } from '../ui/shell/page-tree-rows.js';
@@ -303,6 +304,7 @@ const TOOL_KEYS: Record<string, Tool> = {
   a: 'arrow',
   l: 'line',
   p: 'pencil',
+  c: 'remark',
 };
 
 // Those of a database page, whose shapes give way to its tables (docs/specs/database-diagram.md, item 4)
@@ -317,6 +319,7 @@ const DATABASE_KEYS: Record<string, Tool> = {
   e: 'enum',
   y: 'type',
   g: 'group',
+  c: 'remark',
 };
 
 // Whether a tool draws a brick (a rectangle, an ellipse, a diamond, a note, a free text or a
@@ -529,7 +532,7 @@ export interface BoardEngine {
   /** Play and the links (docs/specs/variables-and-prefabs.md, step 5). */
   readonly play: BoardPlay;
   /** What the bars above the screens ask of the board (docs/specs/one-simple-app.md, C). */
-  readonly screens: ScreensHost;
+  readonly screens: RemarksHost;
   focus: () => void;
   stop: () => void;
 }
@@ -2171,6 +2174,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     const description = renderer.description;
     // The page's copies' links, read again when the prefabs moved (docs/specs/variables-and-prefabs.md)
     prefabs.sync(description.prefabRev ?? 0);
+    remarkAsks.described(description.remarkRev ?? 0);
     // The board's own colours, numbered by this page or another (docs/specs/free-values.md)
     boardPaints.setOwn(description.colours ?? []);
 
@@ -2270,6 +2274,11 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     selection.connectable = tool === 'select';
     selection.leave();
     shell.set({ tool });
+
+    if (tool === 'remark') {
+      remarkAsks.ready();
+    }
+
     renderer.canvas.style.cursor = cursorOf(tool, selection.cursor);
     refreshInspector();
   };
@@ -4626,12 +4635,16 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   showLooks();
 
   // Play and the links (docs/specs/variables-and-prefabs.md, step 5)
-  let barsDrawn: (() => void) | undefined;
-  const screensHost: ScreensHost = {
+  const followers = new Set<() => void>();
+  const screensHost: RemarksHost = {
     host,
     follow: (drawn) => {
-      barsDrawn = drawn;
+      followers.add(drawn);
       renderer.requestFrame();
+
+      return () => {
+        followers.delete(drawn);
+      };
     },
     clips: renderer.clips,
     hitSource: renderer.hitSource,
@@ -4690,11 +4703,17 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     anyPrefab: () => editor.prefabs.any,
     focusBoard,
     onObjects,
+    isDeleted: (key) => editor.isDeleted(key),
+    saved: () => editor.seq,
+    go: goTo,
   };
   const play = new BoardPlay(screensHost);
   renderer.onDrawn = () => {
     play.drawn();
-    barsDrawn?.();
+
+    for (const follower of followers) {
+      follower();
+    }
   };
   // An address that names an object opens on it (its copied link)
   const linked = Number(new URLSearchParams(window.location.search).get('object'));
@@ -4808,6 +4827,10 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     zoom: zoomed,
     leftPans: () => shell.get().tool === 'hand',
     press: (point, shift, ink, ctrl = false) => {
+      if (shell.get().tool === 'remark') {
+        return;
+      }
+
       if (desk?.press(input(point, shift, false, ctrl))) {
         return;
       }
@@ -4857,6 +4880,14 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       }
     },
     release: (point, shift, alt, ctrl = false) => {
+      // A remark goes where the press ends, on the object there (docs/specs/one-simple-app.md, item 27)
+      if (shell.get().tool === 'remark') {
+        const at = input(point, shift).board;
+        setTool('select');
+        remarkAsks.ask({ place: { ...at, key: brickAt(renderer.hitSource, at.x, at.y)?.key } });
+        return;
+      }
+
       if (desk?.release(input(point, shift, alt, ctrl))) {
         return;
       }
