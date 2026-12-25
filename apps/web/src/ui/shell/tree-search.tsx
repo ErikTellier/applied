@@ -137,6 +137,7 @@ export function TreeSearch({
   search = searchTree,
 }: TreeSearchProps): ReactElement {
   const onPick = (pick: Pick): void => {
+    setReads((n) => n + 1);
     askPicked(pick);
     picked(pick);
   };
@@ -146,6 +147,8 @@ export function TreeSearch({
   const input = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const [checks, setChecks] = useState<{ words: string; groups: Group[] } | undefined>(undefined);
+  // What is to check is read again each time one comes back to the field, or goes to one of them
+  const [reads, setReads] = useState(0);
   const typed = words.trim();
 
   // Asked for, the first time or again: the keyboard in the field, its words selected
@@ -208,7 +211,7 @@ export function TreeSearch({
       window.clearTimeout(timer);
       aborted.abort();
     };
-  }, [typed, page, notebook]);
+  }, [typed, page, notebook, reads]);
 
   // The answer before stays listed until the next one comes
   const groups = useMemo(
@@ -262,6 +265,9 @@ export function TreeSearch({
             autoComplete="off"
             spellCheck={false}
             value={words}
+            onFocus={() => {
+              setReads((n) => n + 1);
+            }}
             onChange={(event) => {
               setWords(event.target.value);
               setCurrent(0);

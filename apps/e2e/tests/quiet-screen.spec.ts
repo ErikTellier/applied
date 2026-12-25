@@ -111,9 +111,10 @@ test('opens the panel by its key, adds a setting by a word, and keeps the panel'
 
     // Set, it is shown from then on; the panel is open again after a reload
     await savedChanges(page);
-    await viewAt(page, made.x + 88, made.y + 36);
+    const again = await viewAt(page, made.x + 88, made.y + 36);
+    const there = onScreen(again, made.x + 88, made.y + 36);
     await expect(panel).toBeVisible();
-    await page.mouse.click(centre.x, centre.y);
+    await page.mouse.click(there.x, there.y);
     await expect(angle).toHaveValue(/15/u);
     await page.keyboard.press('Control+i');
     await expect(panel).toHaveCount(0);

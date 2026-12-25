@@ -81,7 +81,7 @@ test('wraps a row, spaces it by side, aligns one apart and turns it into a grid'
     // The gap between the lines, then more room on the left: two a line
     await typeInto(page, 'Line gap', '20');
     expect((await places())[3]).toEqual([16, 66]);
-    await (await shown(page, button(page, 'Padding by side'), 'Padding by side')).click();
+    await ask(page, 'Padding by side');
     await typeInto(page, 'Padding left', '100');
     await expect(card.getByRole('textbox', { name: 'Padding (mixed)', exact: true })).toBeVisible();
     expect(await places()).toEqual([16, 66, 116].flatMap((y) => [100, 198].map((x) => [x, y])));

@@ -164,7 +164,11 @@ test('takes the sides of a stroke off, and the stroke with the last', async ({ p
 
     await clickAt(page, screen, { x: corner.x + 100, y: corner.y + 50 });
     await sides.getByRole('button', { name: 'Bottom side', exact: true }).click();
-    await expect(button(page, 'Add a stroke')).toBeVisible();
+    // No stroke, no section of it; asked for, it is back
+    const stroke = inspector(page).getByRole('region', { name: 'Stroke', exact: true });
+    await expect(stroke).toHaveCount(0);
+    await ask(page, 'Stroke');
+    await expect(stroke).toBeVisible();
   } finally {
     await remove(page, [id]);
   }
