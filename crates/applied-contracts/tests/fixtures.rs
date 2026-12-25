@@ -25,7 +25,10 @@ use applied_contracts::layout_more::{
 };
 use applied_contracts::look::{LookBox, LookPoint, anchor_on, look_distance, outline};
 use applied_contracts::numbers::json_number;
-use applied_contracts::rich_text::{RichLine, parse_lines, rich_plain, write_lines};
+use applied_contracts::rich_text::{
+    LinkKind, RichLine, RunPart, TextLink, link_words, parse_lines, rich_plain, split_runs,
+    without_runs, write_lines, write_link,
+};
 use applied_contracts::stroke::to_base64;
 use applied_contracts::style_more::{format_style, is_style_more, parse_style};
 use applied_contracts::title::parse_title;
@@ -1179,5 +1182,37 @@ fn folds_each_text_as_recorded() {
             case["folded"].as_str().expect("folded"),
             "{text}"
         );
+    }
+}
+
+#[test]
+fn reads_each_link_of_a_text_as_recorded_and_writes_it_back() {
+    for case in read("text-links") {
+        let name = &case["name"];
+        let said = |key: &str| case[key].as_str().unwrap();
+        let link = TextLink {
+            kind: match case["link"]["kind"].as_str().unwrap() {
+                "page" => LinkKind::Page,
+                "object" => LinkKind::Object,
+                "value" => LinkKind::Value,
+                _ => LinkKind::Web,
+            },
+            id: case["link"]["id"].as_i64().unwrap(),
+            url: case["link"]["url"].as_str().unwrap_or(""),
+            gone: case["link"]["gone"] == json!(true),
+            text: said("text"),
+        };
+        assert_eq!(write_link(&link), said("written"), "{name}");
+        assert_eq!(
+            split_runs(&format!("a {} b", said("written"))),
+            [
+                RunPart::Words("a "),
+                RunPart::Link(link.clone()),
+                RunPart::Words(" b")
+            ],
+            "{name}"
+        );
+        assert_eq!(link_words(&link), said("shown"), "{name}");
+        assert_eq!(without_runs(said("written")), said("text"), "{name}");
     }
 }

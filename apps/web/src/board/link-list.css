@@ -1,0 +1,56 @@
+/* The list "@" opens over a text being written (link-list.ts) */
+.link-list {
+  position: absolute;
+  z-index: 30;
+  width: 280px;
+  max-height: 264px;
+  margin: 0;
+  padding: 4px;
+  overflow-y: auto;
+  border-radius: 10px;
+  background: #ffffff;
+  box-shadow:
+    0 0 0 1px rgb(15 23 42 / 8%),
+    0 8px 24px rgb(15 23 42 / 14%);
+  color: #1f2937;
+  font:
+    13px / 18px Inter,
+    sans-serif;
+  list-style: none;
+}
+
+.link-list-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.link-list-row[aria-selected='true'] {
+  background: #eff4ff;
+}
+
+.link-list-row > svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: #6b7280;
+}
+
+.link-list-name {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.link-list-where {
+  flex: none;
+  max-width: 45%;
+  overflow: hidden;
+  color: #9ca3af;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

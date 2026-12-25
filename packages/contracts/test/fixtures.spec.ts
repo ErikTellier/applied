@@ -73,7 +73,17 @@ import {
   type Outline,
 } from '../src/board.look.js';
 import { foldText } from '../src/board.fold.js';
-import { parseLines, type RichLine, richPlain, writeLines } from '../src/board.rich-text.js';
+import {
+  linkWords,
+  parseLines,
+  type RichLine,
+  richPlain,
+  splitRuns,
+  type TextLink,
+  withoutRuns,
+  writeLines,
+  writeLink,
+} from '../src/board.rich-text.js';
 import { formatStyle, isStyleMore, parseStyle } from '../src/board.style-more.js';
 import { parseTitle } from '../src/board.title.js';
 
@@ -589,6 +599,26 @@ describe('the shared fixtures', () => {
       for (const { side, at, point } of anchors) {
         expect(anchorOn(box, look, side, at), name).toEqual(point);
       }
+    }
+  });
+
+  it('reads each link of a text as recorded, and writes it back', () => {
+    const cases = read<{
+      name: string;
+      link: TextLink & { id: number };
+      text: string;
+      written: string;
+      shown: string;
+    }>('text-links');
+
+    for (const { name, link, text, written, shown } of cases) {
+      const { id, ...to } = link;
+      expect(writeLink(to, id, text), name).toBe(written);
+      const [before, run, after] = splitRuns(`a ${written} b`);
+      expect([before, after], name).toEqual(['a ', ' b']);
+      expect(run, name).toMatchObject({ id, text, link: to });
+      expect(typeof run === 'object' && linkWords(run), name).toBe(shown);
+      expect(withoutRuns(written), name).toBe(text);
     }
   });
 

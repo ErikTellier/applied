@@ -85,6 +85,20 @@ const LINE_STYLES: readonly (IconChoice<InspectorProperty> & { style: LineStyle 
     icon: <ICONS.bullets />,
     keys: 'Ctrl+Shift+8',
   },
+  {
+    label: 'Checkboxes',
+    style: 'check',
+    value: 'lineCheck',
+    icon: <ICONS.checks />,
+    keys: 'Ctrl+Shift+9',
+  },
+  {
+    label: 'Numbers',
+    style: 'number',
+    value: 'lineNumber',
+    icon: <ICONS.numbers />,
+    keys: 'Ctrl+Shift+7',
+  },
 ];
 
 // Simplified's: the underline and the strike are Advanced's (docs/specs/inspector-looks.md)

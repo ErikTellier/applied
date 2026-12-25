@@ -22,6 +22,7 @@ import { kindOfObject } from './layers-row.js';
 import {
   ConstantIcon,
   CopyLookIcon,
+  LinkIcon,
   CopyMenuIcon,
   CutMenuIcon,
   DeleteMenuIcon,
@@ -66,6 +67,7 @@ export type ContextMenuEngine = Pick<
   | 'selectLayer'
   | 'fitAll'
   | 'copyLook'
+  | 'objectLink'
   | 'pasteLook'
   | 'lookHeld'
   | 'toggleRulers'
@@ -225,6 +227,7 @@ function selectionEntries(
   const hidden = state !== undefined && 'hidden' in state && state.hidden === true;
   const orderable = engine.stackable();
   const constants = constantsIn(engine.blocks);
+  const link = engine.objectLink();
   const order = (command: StackCommand, icon: ReactElement): MenuEntry => {
     const entry = ORDER_ENTRIES.find((one) => one.command === command);
 
@@ -248,6 +251,14 @@ function selectionEntries(
     }),
     paste,
     item('Duplicate', <DuplicateMenuIcon />, 'Ctrl+D', engine.duplicate),
+    // Pasted in a text of the project it is a link (docs/specs/one-simple-app.md, item 26)
+    ...(link === undefined
+      ? []
+      : [
+          item('Copy the link', <LinkIcon />, '', () => {
+            toClipboard(link);
+          }),
+        ]),
     { kind: 'separator' },
     order('front', <FrontIcon />),
     order('back', <SendBackIcon />),

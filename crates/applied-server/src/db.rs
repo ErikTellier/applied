@@ -256,6 +256,10 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
         "20270301000000_database_behaviour.sql",
         include_str!("../migrations/20270301000000_database_behaviour.sql"),
     ),
+    (
+        "20270304000000_text_checkboxes.sql",
+        include_str!("../migrations/20270304000000_text_checkboxes.sql"),
+    ),
 ];
 
 // How long a statement waits for another connection's lock, in ms: a seed of a million bricks
@@ -408,7 +412,8 @@ pub fn settle_log(connection: &Connection) -> Result<bool, DbError> {
 /// applied ones do not match the files
 pub fn migrate(connection: &mut Connection) -> Result<(), DbError> {
     migrate_with(connection, MIGRATIONS)?;
-    crate::database::fit_old_pages(connection)
+    crate::database::fit_old_pages(connection)?;
+    crate::text_links::keep_old_brackets(connection)
 }
 
 /// migrate_with

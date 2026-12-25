@@ -52,6 +52,8 @@ import type { DatabaseDesk } from '../database/editing/desk.js';
 import type { BoardEditor, EditChange } from './board-editor.js';
 import { iconBrick } from './icon-set.js';
 import { keyOf } from './live-layer.js';
+import { type LinkTarget, objectAddress } from '../api/links.js';
+import { TextParts } from './text-parts.js';
 import { BlockDesk, lineOfBrick } from './blocks.js';
 import { boardArrows, boardCases, boardSections, lineActions, type LineActions } from './lines.js';
 import { boardVariables, variableActions, type VariableActions } from './variables.js';
@@ -421,6 +423,9 @@ export interface BoardEngine {
    * Ctrl+Alt+V: that look put on every brick selected, one step; whether a look is held
    * (docs/specs/variables-and-prefabs.md, item 7). */
   copyLook: () => boolean;
+  /** The address of the object selected alone, undefined for none, several or an arrow
+   * (docs/specs/one-simple-app.md, item 26). */
+  objectLink: () => string | undefined;
   pasteLook: () => void;
   lookHeld: () => boolean;
   /** Ctrl+Alt+R: the rulers and the page's guides shown or hidden (the same spec, item 8). */
@@ -1375,7 +1380,20 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     shell.set({ canBack: depth > 0, canForward: depth < top });
     const asked = notebook.pages.find((candidate) => candidate.id === Number(params.get('page')));
     leaving = false;
-    showPage(asked ?? notebook.pages[0] ?? page, { back: true });
+    const next = asked ?? notebook.pages[0] ?? page;
+
+    // Within a page, between the places a link led from and to (goTo)
+    if (next.id === page.id) {
+      const { from, to } = (event.state ?? {}) as { from?: View; to?: LinkTarget };
+
+      if (from) {
+        setView(from);
+      } else if (to) {
+        showTarget(to);
+      }
+    }
+
+    showPage(next, { back: true });
   };
   window.addEventListener('popstate', onPop);
 
@@ -1654,6 +1672,27 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   // (docs/specs/page-tree-nesting.md)
   const childPlace = (): { section: number; parent?: number } =>
     page.id > 0 ? { section: page.section, parent: page.id } : { section: page.section };
+
+  // Where a link of a text leads (docs/specs/one-simple-app.md, item 24): Back comes back, on the same page too, whose
+  // address does not change: the place left is kept in the entry left
+  const showTarget = ({ page: on, box, object }: LinkTarget): void => {
+    notebookActions.find(
+      on,
+      box && { x: box[0], y: box[1], width: box[2], height: box[3] },
+      object === undefined ? undefined : keyOf(object),
+    );
+  };
+  const goTo = (to: LinkTarget): void => {
+    if (to.page === page.id && to.box) {
+      window.history.replaceState({ page: page.id, depth, from: view }, '');
+      depth += 1;
+      top = depth;
+      window.history.pushState({ page: page.id, depth, to }, '');
+      shell.set({ canBack: true, canForward: false });
+    }
+
+    showTarget(to);
+  };
 
   const notebookActions: NotebookActions = {
     openPage,
@@ -3178,7 +3217,8 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     }
 
     const keys = carried();
-    const only = selection.selected.size === 1 ? [...selection.selected][0] : undefined;
+    const only =
+      selection.selected.size === 1 ? selection.selected.values().next().value : undefined;
     const single = only === undefined ? undefined : editor.fieldsOf(only);
     const framing =
       only !== undefined && single?.shape === SHAPE_FRAME && (single.inside ?? 0) === 0
@@ -4731,6 +4771,35 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     return true;
   };
 
+  // The checkboxes and the links of the texts (docs/specs/one-simple-app.md, items 23 to 25)
+  const textParts = new TextParts({
+    canvas: renderer.canvas,
+    view: () => view,
+    viewport: () => renderer.viewport,
+    hitSource: renderer.hitSource,
+    chooses: () => shell.get().tool === 'select' && selection.editing === undefined,
+    // One chosen is not hovered
+    hovered: () => selection.hovered ?? [...selection.selected][0],
+    fieldsOf: (key) => editor.fieldsOf(key),
+    isLocked: (key) => selection.isLocked(key),
+    measure: () => renderer.measure,
+    write: (key, text) => {
+      history.apply([{ op: 'update', id: editor.idOf(key) ?? key, fields: { text } }]);
+    },
+    go: goTo,
+    notice: (text) => {
+      renderer.uploads.notice(text);
+    },
+  });
+
+  if (renderer.textField) {
+    renderer.textField.links.pages = {
+      page: () => page.id,
+      pages: () => notebook.pages,
+      written: () => (selection.editing === undefined ? undefined : editor.idOf(selection.editing)),
+    };
+  }
+
   const detach = attachControls(renderer.canvas, {
     pan: (dx, dy) => {
       setView(pan(view, dx, dy));
@@ -4849,7 +4918,8 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       }
     },
     key,
-    cursor: () => desk?.cursor ?? cursorOf(shell.get().tool, selection.cursor),
+    cursor: () =>
+      desk?.cursor ?? textParts.cursor() ?? cursorOf(shell.get().tool, selection.cursor),
     copy,
     cut,
     paste,
@@ -4872,6 +4942,8 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     },
   });
 
+  // After the controls: an object pressed is chosen first
+  textParts.listen();
   const lines = lineActions({
     record: (step) => {
       history.record(step);
@@ -5337,6 +5409,11 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     edit,
     editEach,
     copyLook: copyLookOf,
+    objectLink: () => {
+      const [key, ...others] = [...selection.selected];
+      const id = key === undefined || isArrowKey(key) ? undefined : editor.idOf(key);
+      return others.length > 0 || id === undefined ? undefined : objectAddress(addressOf(), id);
+    },
     pasteLook,
     lookHeld: () => copiedLook !== undefined,
     toggleRulers,
@@ -5409,6 +5486,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       window.removeEventListener('popstate', onPop);
       host.removeEventListener('pointerdown', onPress, { capture: true });
       detach();
+      textParts.destroy();
       tools.detach();
       rulersOn = false;
       rulerLayer?.destroy();

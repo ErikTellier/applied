@@ -141,6 +141,10 @@ export function writtenBrick(
   if (held) {
     made.text = withTitle({ text: held.value }, held.title);
     made.rich = true;
+  } else if (text.startsWith('[] ')) {
+    // The checkbox it would be in any text (docs/specs/one-simple-app.md, item 23)
+    made.text = `- [ ] ${text.slice(3)}`;
+    made.rich = true;
   } else {
     made.text = text;
   }

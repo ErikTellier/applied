@@ -1,0 +1,66 @@
+[
+  {
+    "name": "a page",
+    "link": {
+      "kind": "page",
+      "id": 12
+    },
+    "text": "The plan",
+    "written": "pThe plan",
+    "shown": "The plan"
+  },
+  {
+    "name": "an object whose id takes two digits",
+    "link": {
+      "kind": "object",
+      "id": 5000
+    },
+    "text": "Judge",
+    "written": "oJudge",
+    "shown": "Judge"
+  },
+  {
+    "name": "a value deleted",
+    "link": {
+      "kind": "value",
+      "id": 7,
+      "gone": true
+    },
+    "text": "Mass = 3.31 kg",
+    "written": "v-Mass = 3.31 kg",
+    "shown": "Mass = 3.31 kg"
+  },
+  {
+    "name": "an address over words",
+    "link": {
+      "kind": "web",
+      "id": 0,
+      "url": "https://example.com/a"
+    },
+    "text": "the shop",
+    "written": "whttps://example.com/athe shop",
+    "shown": "the shop"
+  },
+  {
+    "name": "an address alone, its scheme not shown",
+    "link": {
+      "kind": "web",
+      "id": 0,
+      "url": "https://www.example.com/"
+    },
+    "text": "https://www.example.com/",
+    "written": "whttps://www.example.com/https://www.example.com/",
+    "shown": "example.com"
+  },
+  {
+    "name": "a long address, cut",
+    "link": {
+      "kind": "web",
+      "id": 0,
+      "url": "https://example.com/a/very/long/path/that/goes/on/and/on/until/it/is/cut"
+    },
+    "text": "https://example.com/a/very/long/path/that/goes/on/and/on/until/it/is/cut",
+    "written": "whttps://example.com/a/very/long/path/that/goes/on/and/on/until/it/is/cuthttps://example.com/a/very/long/path/that/goes/on/and/on/until/it/is/cut",
+    "shown": "example.com/a/very/long/path/that/goes/on/and/o…"
+  }
+]

@@ -198,3 +198,28 @@ Approved by the user on 2026-12-24.
 - The bar stands for the frame's title and hides it. Under 24 px wide a screen has no bar.
 - The page that plays does not carry the scrolls, the variants nor the links to a page: the menu says it of the first two.
 - The desktop app saves through the system's own dialog, with no permission added.
+
+### Text that links (E, items 23 to 26)
+
+- A checkbox is a kind of line of the rich text, stored `- [ ] ` or `- [x] `. A rich text written before that held these
+  characters keeps its look: the migration `20270304000000` writes a second space in it, which is not drawn.
+- A numbered line is a plain line that starts with its number: only the editor knows of it (Enter, the order, the button of
+  the bar). It has no hanging indent, so that a text of before that starts with `1. ` is drawn as it was.
+- Checkboxes and numbers have a button beside the bullets', and Ctrl+Shift+9 and Ctrl+Shift+7. In the field, a checkbox
+  being written shows as its dimmed marker, as a bullet does.
+- A link is one run of the text, as a formula among the words is (`docs/specs/formulas-for-people.md`, item 35): the id of
+  what it leads to, with the words it was last drawn with. The id is the link; the server writes the words again
+  (`text_links.rs`) on each text that cites what was renamed, recalculated, deleted or brought back. They are kept because
+  every drawer needs them, and because one deleted shows its last name.
+- A value shows its name and what it is worth: `Mass = 3 kg`. An object is called by its name, else by its first line.
+- `@` is offered in the texts of boxes, notes and free texts, not in a frame's title, a card's name nor an arrow's label,
+  which hold no run today. Before a letter the list shows the pages alone. Its rows have an icon, the link in the text none.
+- Back after a link within a page comes back to the place left, whose address is the same.
+- An address becomes a link when it is typed or pasted; one already in a text stays as it is until it is written again.
+- An object's link is its page's address with `&object=<id>`, the form a screen's link has too. Opening the page on that
+  object is built with the screens.
+- In the desktop app an address of http or https opens in the system's browser; any other is refused as before.
+- Agents write and read `- [ ] `, `@[page 12: The plan]`, `@[object 34: Judge]`, `@[value 5: Mass]` and
+  `[the shop](https://...)`; a link to what is not there is refused.
+- The server's pictures draw Inter about a third of its size too high in its line, since before this step (`centring` in
+  `lettering.rs` reads the foot of the "H" for its top). It is left so; squares and grounds are centred on the letters.
