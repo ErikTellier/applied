@@ -228,6 +228,21 @@ export class GridDesk {
     this.root.hidden = true;
   }
 
+  /** The board gone: what is written kept, and what is laid over it taken away. */
+  destroy(): void {
+    this.end();
+    this.root.remove();
+  }
+
+  /** The cells chosen, by a key, 'writing' while one is; undefined for none. */
+  get chosen(): string | undefined {
+    const { active } = this;
+    return active?.writing
+      ? 'writing'
+      : active &&
+          `${String(active.at.row)} ${String(active.at.column)} ${String(active.to.row)} ${String(active.to.column)}`;
+  }
+
   /** What the inspector shows of the cells; undefined unless a table is chosen alone. */
   look(): CellsState | undefined {
     const { held } = this;

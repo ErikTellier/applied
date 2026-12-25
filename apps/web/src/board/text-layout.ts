@@ -249,8 +249,9 @@ export interface TextLayout {
   rows?: TextRow[] | undefined;
   /** The space kept between its shape's text box and the text (negative for a line wider). */
   padding?: number | undefined;
-  /** A small table's fills, then its lines, drawn under its words (grid-layout.ts), from its brick's centre. */
-  rects?: readonly GridRect[] | undefined;
+  /** A small table's fills, then its lines, drawn under its words (grid-layout.ts), from its brick's centre and within its
+   * border, whose width it is given in board units. */
+  rects?: ((border: number) => readonly GridRect[]) | undefined;
   /** The rows' height together, in board units: a rich text's block. */
   blockHeight?: number | undefined;
 }

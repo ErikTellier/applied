@@ -949,6 +949,28 @@
     "X",
     "Y"
   ],
+  "table": [
+    "Align center",
+    "Align left",
+    "Align right",
+    "Cell fill: more colours",
+    "Height",
+    "Lines colour: more colours",
+    "Text colour: more colours",
+    "Text size",
+    "Width",
+    "X",
+    "Y"
+  ],
+  "tables": [
+    "Height",
+    "Lines colour: more colours",
+    "Text colour: more colours",
+    "Text size",
+    "Width",
+    "X",
+    "Y"
+  ],
   "page": [
     "Add a colour",
     "Add a text style",

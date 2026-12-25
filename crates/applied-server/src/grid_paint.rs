@@ -19,6 +19,9 @@ const HEAD_WEIGHT: u8 = 2;
 const LINES_FADE: f64 = 0.4;
 const CORNER: f64 = 8.0;
 
+/// How far the fills go under the border's inner edge, so that nothing shows between them.
+const UNDER_BORDER: f64 = 0.5;
+
 /// GridPlaces
 ///
 /// Usage:  where a grid's cells lie in its brick, in board units: its columns' edges and its rows', the height
@@ -107,11 +110,13 @@ pub fn grid_height(text: &str, size: u8, font: TextFont, width: f64) -> Option<f
 
 /// GridInks
 ///
-/// Usage:  the colours a grid is painted in: its words', its lines', and a paint's as a fill.
+/// Usage:  what a grid is painted in: its words' colour, its lines', and a paint's as a fill; and its border's width
+///         in board units, over which nothing of it goes.
 pub struct GridInks<F: Fn(u8) -> [u8; 4]> {
     pub text: [u8; 4],
     pub line: [u8; 4],
     pub fill: F,
+    pub border: f64,
 }
 
 /// paint_grid
@@ -134,15 +139,16 @@ pub fn paint_grid<F: Fn(u8) -> [u8; 4]>(
     let Some(places) = place_grid(&grid, size, font, width / scale, height / scale) else {
         return false;
     };
+    // Under the border, as grid-layout.ts keeps it
+    let edge = ((inks.border - UNDER_BORDER).max(1.0) * scale).max(1.0);
     let radius = CORNER * scale;
-    // Within the brick's round corners
+    // Within the round corners of the border's inside
     let within = |column: i64, row: i64| {
         let (px, py) = (column as f64 + 0.5 - x, row as f64 + 0.5 - y);
         let dx = (radius - px).max(px - (width - radius)).max(0.0);
         let dy = (radius - py).max(py - (height - radius)).max(0.0);
-        dx.hypot(dy) <= radius
+        (dx == 0.0 && dy == 0.0) || dx.hypot(dy) <= radius - edge
     };
-    let edge = scale.max(1.0);
     let mut rect = |left: f64, top: f64, right: f64, bottom: f64, ink: [u8; 4], share: f64| {
         let (left, right) = (left.max(x + edge), right.min(x + width - edge));
         let (top, bottom) = (top.max(y + edge), bottom.min(y + height - edge));
@@ -243,6 +249,7 @@ mod tests {
             text: [0, 0, 0, 255],
             line: [90, 90, 90, 255],
             fill: |paint| [paint, 0, 0, 255],
+            border: 1.5,
         };
         let mut seen = std::collections::HashMap::new();
         let painted = paint_grid(
@@ -266,5 +273,30 @@ mod tests {
         // The numbers at the right of their column, nothing at its left
         assert!((400..419).any(|x| seen.contains_key(&(x, 52))));
         assert!(!(325..370).any(|x| seen.contains_key(&(x, 52))));
+    }
+
+    #[test]
+    fn paints_nothing_over_a_thick_border() {
+        let inks = GridInks {
+            text: [0, 0, 0, 255],
+            line: [90, 90, 90, 255],
+            fill: |paint| [paint, 0, 0, 255],
+            border: 12.0,
+        };
+        let mut seen = std::collections::HashSet::new();
+        paint_grid(
+            COSTS,
+            (1, TextFont::default()),
+            (0.0, 0.0, 431.0, 175.0),
+            1.0,
+            false,
+            &inks,
+            &mut |x, y, _, _| {
+                seen.insert((x, y));
+            },
+        );
+
+        assert!(seen.contains(&(20, 14)));
+        assert!((seen.iter()).all(|(x, y)| (11..420).contains(x) && (11..164).contains(y)));
     }
 }

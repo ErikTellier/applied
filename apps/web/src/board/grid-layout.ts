@@ -25,8 +25,9 @@ export const HEAD_FILL = 1;
 /** The head's weight, an index in FONT_WEIGHTS: 600. */
 const HEAD_WEIGHT = 2;
 
-// A line's thickness, and how far the fills stay from the brick's edge, under its border
+// A line's thickness; and how far the fills go under the border's inner edge, so that nothing shows between them
 const LINE = 1;
+const UNDER_BORDER = 0.5;
 // The corners of the brick's box (board-bricks.ts, RADIUS): what is filled there follows them
 const CORNER = 8;
 
@@ -129,10 +130,11 @@ export function placeGrid(
 /**
  * GridDrawn
  *
- * Usage:  a grid ready to draw: its fills then its lines, and its words, the head's and the others'.
+ * Usage:  a grid ready to draw: its fills then its lines, within its brick's border, as wide as it is told in
+ *         board units; and its words, the head's and the others'.
  */
 export interface GridDrawn {
-  rects: GridRect[];
+  rects: (border: number) => GridRect[];
   head: GridMark[];
   body: GridMark[];
 }
@@ -154,7 +156,7 @@ export function drawGrid(
   font: number,
 ): GridDrawn {
   const grid = readGrid(text);
-  const drawn: GridDrawn = { rects: [], head: [], body: [] };
+  const drawn: GridDrawn = { rects: () => [], head: [], body: [] };
 
   if (!grid) {
     return drawn;
@@ -164,19 +166,16 @@ export function drawGrid(
   const fontSize = textUnits(size);
   const lineHeight = fontSize * ratio;
   const aligns = grid.columns.map((_, column) => columnAlign(grid, column));
+  drawn.rects = (border) => rectsOf(grid, xs, ys, border);
   const faces = [gridFace(font, true), gridFace(font, false)];
 
   grid.rows.forEach((row, r) => {
     const top = ys[r] ?? 0;
     const bottom = ys[r + 1] ?? 0;
 
-    row.forEach(({ fill = r === 0 ? HEAD_FILL : undefined }, c) => {
+    row.forEach((_, c) => {
       const left = xs[c] ?? 0;
       const right = xs[c + 1] ?? 0;
-
-      if (fill !== undefined) {
-        fillCell(drawn.rects, { left, top, right, bottom }, width, height, fill);
-      }
 
       const words = lines[r]?.[c] ?? [];
       const face = faces[Math.min(r, 1)] ?? 0;
@@ -196,22 +195,46 @@ export function drawGrid(
     });
   });
 
+  return drawn;
+}
+
+// The fills of a grid's cells, then its lines, within a border so wide
+function rectsOf(
+  grid: Grid,
+  xs: readonly number[],
+  ys: readonly number[],
+  border: number,
+): GridRect[] {
+  const rects: GridRect[] = [];
+  const [width = 0, height = 0] = [xs[xs.length - 1], ys[ys.length - 1]];
+  const edge = Math.max(LINE, border - UNDER_BORDER);
+
+  grid.rows.forEach((row, r) => {
+    row.forEach(({ fill = r === 0 ? HEAD_FILL : undefined }, c) => {
+      if (fill !== undefined) {
+        const [left = 0, right = 0] = [xs[c], xs[c + 1]];
+        const [top = 0, bottom = 0] = [ys[r], ys[r + 1]];
+        fillCell(rects, { left, top, right, bottom }, width, height, fill, edge);
+      }
+    });
+  });
+
   const line = { paint: 0, line: true };
 
   for (const x of xs.slice(1, -1)) {
-    drawn.rects.push({ x: x - LINE / 2, y: LINE, width: LINE, height: height - 2 * LINE, ...line });
+    rects.push({ x: x - LINE / 2, y: edge, width: LINE, height: height - 2 * edge, ...line });
   }
 
   for (const y of ys.slice(1, -1)) {
-    drawn.rects.push({ x: LINE, y: y - LINE / 2, width: width - 2 * LINE, height: LINE, ...line });
+    rects.push({ x: edge, y: y - LINE / 2, width: width - 2 * edge, height: LINE, ...line });
   }
 
-  for (const rect of drawn.rects) {
+  for (const rect of rects) {
     rect.x -= width / 2;
     rect.y -= height / 2;
   }
 
-  return drawn;
+  return rects;
 }
 
 // A cell's fill within the brick's border, a unit high at a time where the brick's corner is round
@@ -221,19 +244,24 @@ function fillCell(
   width: number,
   height: number,
   paint: number,
+  edge: number,
 ): void {
-  const left = Math.max(cell.left, LINE);
-  const right = Math.min(cell.right, width - LINE);
-  const top = Math.max(cell.top, LINE);
-  const bottom = Math.min(cell.bottom, height - LINE);
-  const round = CORNER - LINE;
+  const left = Math.max(cell.left, edge);
+  const right = Math.min(cell.right, width - edge);
+  const top = Math.max(cell.top, edge);
+  const bottom = Math.min(cell.bottom, height - edge);
+  const round = Math.max(CORNER - edge, 0);
   const outer = { left: cell.left <= 0, right: cell.right >= width - 0.01 };
   const above = cell.top <= 0 && (outer.left || outer.right) ? round : 0;
   const below = cell.bottom >= height - 0.01 && (outer.left || outer.right) ? round : 0;
   const slice = (y: number, tall: number, inset: number): void => {
     const from = left + (outer.left ? inset : 0);
     const to = right - (outer.right ? inset : 0);
-    rects.push({ x: from, y, width: to - from, height: tall, paint, line: false });
+
+    // Nothing is seen of a cell its border covers
+    if (to > from && tall > 0) {
+      rects.push({ x: from, y, width: to - from, height: tall, paint, line: false });
+    }
   };
 
   for (let step = 0; step < above; step += 1) {

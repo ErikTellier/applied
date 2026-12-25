@@ -8,6 +8,8 @@ use crate::database::ok;
 
 use std::sync::Arc;
 
+use applied_contracts::brick::SHAPE_GRID;
+use applied_contracts::grid::GRID_MARK;
 use applied_contracts::rich_text::{LinkKind, RunPart, TextLink, split_runs, write_link};
 use applied_server::db::{MIGRATIONS, migrate, migrate_with};
 use applied_server::http::App;
@@ -245,4 +247,56 @@ fn a_text_written_before_the_checkboxes_keeps_its_look() {
             .expect("texts");
         assert_eq!(texts, ["-  [ ] a\n- b [ ] c\n-  [x] d", "- [ ] plain"]);
     }
+}
+
+#[test]
+fn a_renaming_leaves_a_small_table_as_it_is() {
+    let board = TempBoard::new();
+
+    serve(&board, async |app| {
+        let made = send_json(
+            &app,
+            "POST",
+            "/v1/pages",
+            &json!({ "section": 1, "title": "Plan" }),
+        )
+        .await;
+        let page = made.json()["id"].as_i64().expect("a page");
+        let version = describe(&app).await["version"].to_string();
+        let held = |cell: &str| {
+            let mut brick = plain(0, 0);
+            brick["shape"] = json!(SHAPE_GRID);
+            brick["text"] = json!(format!("{GRID_MARK}100 100\n{cell}\t@Plan"));
+            json!({ "changes": [{ "op": "create", "ref": "a", "brick": brick }] })
+        };
+
+        // No link is held in a cell, whatever is sent
+        let path = format!("/v1/board/{version}/changes");
+        let refused = send_json(&app, "POST", &path, &held(&link(LinkKind::Page, page))).await;
+        assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+
+        let id = change(&app, held("Plan")).await["ids"]["a"]
+            .as_i64()
+            .expect("an id");
+        let to_page = text(&app, 1, &format!("see {}", link(LinkKind::Page, page))).await;
+        let read_table = || -> (String, bool) {
+            board
+                .connect()
+                .query_row("SELECT text, rich FROM brick WHERE id = ?1", [id], |row| {
+                    Ok((row.get(0)?, row.get(1)?))
+                })
+                .expect("the table")
+        };
+        let before = read_table();
+        send_json(
+            &app,
+            "PATCH",
+            &format!("/v1/pages/{page}"),
+            &json!({ "title": "The plan" }),
+        )
+        .await;
+        assert_eq!(read(&board, to_page).1, "The plan");
+        assert_eq!(read_table(), before);
+        assert!(!before.1);
+    });
 }

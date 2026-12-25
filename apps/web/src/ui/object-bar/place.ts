@@ -67,6 +67,29 @@ export function clearOf(
 }
 
 /**
+ * apartFrom
+ *
+ * Args:    at, size: where a bar would go, and its size; kept: the boxes it must leave seen, the cells chosen of a
+ *          small table and the grips of its rows and columns
+ * Returns: its top, at the board's own when it would cover one; undefined when it would there too: no bar then
+ */
+export function apartFrom(
+  { left, top }: { left: number; top: number },
+  size: { width: number; height: number },
+  kept: readonly Box[],
+): number | undefined {
+  return [top, EDGE_PX].find((from) =>
+    kept.every(
+      ({ x, y, width, height }) =>
+        x >= left + size.width ||
+        x + width <= left ||
+        y >= from + size.height ||
+        y + height <= from,
+    ),
+  );
+}
+
+/**
  * placeBar
  *
  * Args:    box: what is chosen, in board units; view, viewport: the board's; size: the bar's, in pixels; over:

@@ -21,6 +21,7 @@ import {
   SHAPE_CARD,
   SHAPE_FRAME,
   SHAPE_ICON,
+  borderHalves,
   insideAt,
   textBand,
   textSizeCode,
@@ -52,6 +53,7 @@ import {
   chunkKey,
   INSTANCE_BYTES,
   letteringAt,
+  borderHalvesAt,
   lineColorAt,
   lineColorOf,
   lookAt,
@@ -615,6 +617,7 @@ export class BoardTexts {
           : undefined,
         chunk.frames?.[i] ?? 0,
         lineColorAt(bytes, i),
+        borderHalvesAt(bytes, i) / 2,
       );
 
       // Laid out without one of its faces: left out, and again once it is loaded
@@ -699,7 +702,8 @@ export class BoardTexts {
 
       // Its own size, or its preset's; its layer is its band's (docs/specs/free-values.md)
       const code = textSizeCode(fields.textSize, fields.textPx);
-      const key = `${String(fields.color)}|${String(lineColorOf(fields))}|${String(code)}|${String(fields.align)}|${String(fields.shape)}|${String(fields.look ?? 0)}|${String(fields.width)}|${String(fields.height)}|${fields.rich === true ? 'r' : ''}|${String(fields.font ?? 0)}|${String(fields.lineHeight ?? 0)}|${fields.styleMore ?? ''}|${fields.text}`;
+      const border = borderHalves(fields.border, fields.borderWidth) / 2;
+      const key = `${String(fields.color)}|${String(lineColorOf(fields))}|${String(border)}|${String(code)}|${String(fields.align)}|${String(fields.shape)}|${String(fields.look ?? 0)}|${String(fields.width)}|${String(fields.height)}|${fields.rich === true ? 'r' : ''}|${String(fields.font ?? 0)}|${String(fields.lineHeight ?? 0)}|${fields.styleMore ?? ''}|${fields.text}`;
       let glyphs = kept.get(key) ?? this.liveGlyphs.get(key);
 
       // Written before one of its pages was emptied: again
@@ -726,7 +730,7 @@ export class BoardTexts {
         );
         font.pages.met = 0;
         const lines = lineColorOf(fields);
-        writeGlyphs(out, layout, 0, 0, 0, font, fields.color, 0, undefined, 0, lines);
+        writeGlyphs(out, layout, 0, 0, 0, font, fields.color, 0, undefined, 0, lines, border);
 
         // Laid out without one of its faces: left out, not kept, and again once it is loaded
         if (font.faces.missing !== 0) {

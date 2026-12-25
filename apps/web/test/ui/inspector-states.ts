@@ -4,6 +4,7 @@
 import {
   BORDER_THIN,
   SHAPE_FRAME,
+  SHAPE_GRID,
   SHAPE_ICON,
   SHAPE_IMAGE,
   SHAPE_NOTE,
@@ -184,6 +185,15 @@ export const STATES: Readonly<Record<string, InspectorState | ArrowInspectorStat
     lineStyles: undefined,
     lettering: undefined,
   },
+  // A small table alone, its cells of two fills; several of them
+  table: {
+    ...BOX,
+    ...plain,
+    tables: true,
+    cells: { fill: 'mixed', align: 1 },
+    shape: SHAPE_GRID,
+  },
+  tables: { ...BOX, ...plain, tables: true, count: 2, name: undefined, shape: SHAPE_GRID },
   stroke: { ...BOX, ...plain, strokes: true, shape: SHAPE_STROKE },
   arrow: ARROW,
   several: { ...BOX, ...plain, count: 3, name: undefined, shape: 'mixed', form: 'mixed' },

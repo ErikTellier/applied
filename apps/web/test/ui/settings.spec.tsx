@@ -90,6 +90,23 @@ const page = (
   </WithSettings>
 );
 
+describe('a small table', () => {
+  it('offers its own settings and its layout, nothing of a box', () => {
+    const of = { state: STATES['table'] as InspectorState, actions: {} as never };
+    const names = SELECTION_SETTINGS.filter((one) => one.applies(of)).map(({ name }) => name);
+    expect(names).toEqual([
+      'Cell fill',
+      'Column alignment',
+      'Text size',
+      'Text colour',
+      'Lines colour',
+      'Position',
+      'Names of the colours',
+    ]);
+    expect(settingsFound({ of, desk: undefined }, 'table align')).toEqual(['Column alignment']);
+  });
+});
+
 describe('every setting of the Advanced mode', () => {
   it.each(Object.entries(STATES))('is reached for: %s', (name, state) => {
     render(panel(state));

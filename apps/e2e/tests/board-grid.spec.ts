@@ -5,7 +5,8 @@
 // - the cells of a spreadsheet pasted on the board make a table, pasted in a cell they fill from there; copied, they
 //   are the same cells; the table copied whole, and locked;
 // - in a screen played, and in its picture downloaded, it is drawn as on the board;
-// - its fills and alignments set in the inspector, and all of it kept on a reload.
+// - its fills and alignments set in its bar, which leaves its cells and grips seen, and all of it kept on a reload;
+// - in a frame and in a group, it moves and is copied with them; "@" and an address stay plain words in a cell.
 import { readFile } from 'node:fs/promises';
 import type { Page } from '@playwright/test';
 import { BRICK_FILLS, SHAPE_FRAME } from '@applied/contracts/brick';
@@ -82,8 +83,8 @@ async function tables(
 const cell = (page: Page) => page.getByRole('textbox', { name: 'Cell', exact: true });
 
 async function add(page: Page): Promise<void> {
-  await page.getByRole('button', { name: 'Insert', exact: true }).click();
-  await page.getByRole('menuitem', { name: 'Table' }).click();
+  await page.getByRole('button', { name: 'Everything else (/)' }).click();
+  await page.getByRole('button', { name: 'Table', exact: true }).click();
   await expect(cell(page)).toBeFocused();
 }
 
@@ -188,14 +189,11 @@ test('its columns and rows are changed by an edge and a menu, its cells by the i
   expect(wider?.head).not.toBe(before?.head);
   expect((wider?.width ?? 0) - (before?.width ?? 0)).toBeGreaterThan(20);
 
-  // The cell chosen filled, its column centred
-  await page.getByRole('button', { name: /^Cell fill/ }).click();
-  await page
-    .getByRole('button', { name: /yellow/i })
-    .first()
-    .click();
-  await page.keyboard.press('Escape');
-  await page.getByLabel('Align center').click();
+  // The cell chosen filled, its column centred, in the bar: apart from the table, hidden while a cell is written
+  const bar = page.locator('.object-bar').first();
+  await bar.getByRole('button', { name: 'Cells', exact: true }).click();
+  await page.getByRole('button', { name: 'Cell fill yellow', exact: true }).click();
+  await page.getByRole('button', { name: 'Align center' }).click();
   expect((await tables(page, last))[0]?.head).toMatch(/^\d+c 140 140;1\.0=\d+$/);
 
   // Kept, and opened by a double click where it was pressed
@@ -235,8 +233,8 @@ test('cells go from a spreadsheet to the board and back', async ({ page }) => {
   await page.keyboard.press('Escape');
   await page.keyboard.press('Escape');
   await page.keyboard.press('/');
-  await expect(page.getByRole('menuitem', { name: 'Table' })).toBeVisible();
-
+  const others = page.getByRole('dialog', { name: 'Everything else' });
+  await expect(others.getByRole('button', { name: 'Table', exact: true })).toBeVisible();
   await page.keyboard.press('Escape');
 
   // The whole table copied, as any object; locked, its cells stay shut
@@ -308,5 +306,124 @@ test('it is drawn in a screen played and in its picture', async ({ page }) => {
     await page.screenshot({ path: test.info().outputPath('played.png') });
   } finally {
     await remove(page, [...ids.values()]);
+  }
+});
+
+test('it goes with its frame and its group, moved and copied', async ({ page }) => {
+  const { x, y } = await emptyCorner();
+  const text = `${GRID_MARK}100 100;1.1=3\nPart\tPrice\nCamera\t410`;
+  const ids = await create(page, [
+    { ...brick(x, y, 300, 200, 'Holds a table', SHAPE_FRAME), clip: true, parent: null },
+    { ...brick(x + 50, y + 60, 200, 70, text, SHAPE_GRID), parent: 'test-0' },
+    brick(x + 50, y + 300, 200, 70, text.replace('Part', 'Grouped'), SHAPE_GRID),
+    brick(x + 300, y + 300, 80, 70, 'Beside it'),
+  ]);
+  const last = await lastBrick();
+  const id = (name: string): number => ids.get(name) ?? 0;
+  const at = async (of: number): Promise<Row & { parent: number | null }> => {
+    const [row] = await query<Row & { parent: number | null }>(
+      'SELECT id, text, shape, x, y, width, height, parent FROM brick WHERE id = ?1',
+      [of],
+    );
+    expect(row).toBeDefined();
+    return row as Row & { parent: number | null };
+  };
+
+  try {
+    const screen = await viewAt(page, x + 200, y + 200);
+    const point = (px: number, py: number) => onScreen(screen, x + px, y + py);
+    const drag = async (from: { x: number; y: number }): Promise<void> => {
+      await page.mouse.move(from.x, from.y);
+      await page.mouse.down();
+      await page.mouse.move(from.x + 20, from.y + 30, { steps: 3 });
+      await page.mouse.move(from.x + 40, from.y + 60, { steps: 3 });
+      await page.mouse.up();
+      await savedChanges(page);
+    };
+
+    // The frame by its title, the table in it
+    const inside = id(text);
+    const before = await at(inside);
+    const frame = await at(id('Holds a table'));
+    await drag(point(30, -8));
+    const moved = { frame: await at(frame.id), table: await at(inside) };
+    expect(moved.frame.x).not.toBe(frame.x);
+    expect(moved.table.x - before.x).toBe(moved.frame.x - frame.x);
+    expect(moved.table.y - before.y).toBe(moved.frame.y - frame.y);
+
+    // Copied with it, in the copy
+    await page.keyboard.press('Control+d');
+    await savedChanges(page);
+    const copies = await query<Row & { parent: number | null }>(
+      'SELECT id, text, shape, parent FROM brick WHERE id > ?1 ORDER BY id',
+      [last],
+    );
+    const copy = copies.find(({ shape }) => shape === SHAPE_GRID);
+    expect(copies).toHaveLength(2);
+    expect(copy?.text).toBe(before.text);
+    expect(copy?.parent).toBe(copies.find(({ shape }) => shape === SHAPE_FRAME)?.id);
+    await page.keyboard.press('Delete');
+    await savedChanges(page);
+
+    // Grouped with the box beside it: dragged by the box, it follows; copied, both are
+    const grouped = id(text.replace('Part', 'Grouped'));
+    const beside = point(340, 335);
+    const first = point(150, 335);
+    await page.mouse.click(first.x, first.y);
+    await page.keyboard.down('Shift');
+    await page.mouse.click(beside.x, beside.y);
+    await page.keyboard.up('Shift');
+    await page.keyboard.press('Control+g');
+    await savedChanges(page);
+    await page.keyboard.press('Escape');
+    const was = await at(grouped);
+    const box = await at(id('Beside it'));
+    await drag(beside);
+    const now = await at(grouped);
+    expect(now.x).not.toBe(was.x);
+    expect(now.x - was.x).toBe((await at(box.id)).x - box.x);
+    await page.keyboard.press('Control+d');
+    await savedChanges(page);
+    const both = await query<Row>('SELECT id, text, shape FROM brick WHERE id > ?1', [last]);
+    expect(both.map(({ text: held }) => held).sort()).toEqual(['Beside it', now.text].sort());
+  } finally {
+    const made = await query<{ id: number }>('SELECT id FROM brick WHERE id > ?1', [last]);
+    await remove(page, [...ids.values(), ...made.map((one) => one.id)]);
+  }
+});
+
+test('its bar leaves the cells seen, and what is a link in a text is plain in a cell', async ({
+  page,
+}) => {
+  await openPage(page);
+  const last = await lastBrick();
+  await add(page);
+  const bar = page.locator('.object-bar').first();
+  await expect(bar).toBeInViewport();
+  await page.keyboard.type('@Welcome');
+  await expect(bar).not.toBeInViewport();
+  await expect(page.getByRole('listbox')).toHaveCount(0);
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('https://example.com/a');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('[] done');
+  await page.keyboard.press('Escape');
+  const [made] = await tables(page, last);
+  expect(made?.cells).toEqual(['@Welcome||', 'https://example.com/a||', '[] done||']);
+
+  // Back once the cell is, off the cells chosen and the grips
+  await expect(bar).toBeInViewport();
+  const over = await bar.boundingBox();
+
+  for (const part of ['.grid-ring', '.grid-head-column', '.grid-head-row']) {
+    const box = await page.locator(part).boundingBox();
+    const apart =
+      !over ||
+      !box ||
+      over.y >= box.y + box.height ||
+      over.y + over.height <= box.y ||
+      over.x >= box.x + box.width ||
+      over.x + over.width <= box.x;
+    expect(apart, part).toBe(true);
   }
 });

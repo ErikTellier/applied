@@ -38,8 +38,8 @@ use applied_contracts::arrow::{
 use applied_contracts::brick::{
     ALIGN_CENTER, BORDER_WIDTHS, Brick, Bricks, INSIDE_ORIGIN, INSIDE_PAD, INSIDE_SIDE, NO_SHADOW,
     Paints, SHAPE_DIAMOND, SHAPE_ELLIPSE, SHAPE_FRAME, SHAPE_GRID, SHAPE_ICON, SHAPE_IMAGE,
-    SHAPE_STROKE, SHAPE_TEXT, angle_of, angle_step, inside_at, inside_origin, text_size_code,
-    text_units, turned_box, unpack_shadow,
+    SHAPE_STROKE, SHAPE_TEXT, angle_of, angle_step, border_halves, inside_at, inside_origin,
+    text_size_code, text_units, turned_box, unpack_shadow,
 };
 use applied_contracts::chunk::{CHUNK_SIZE, cell_of};
 use applied_contracts::look::{LookBox, anchor_on, drawn_look, opacity_of};
@@ -2161,6 +2161,7 @@ impl Canvas {
                 text: rgba_of(paints.text(bricks.color[i]) >> 8),
                 line: rgba_of(paints.color_rgb(bricks.stroke_color[i].unwrap_or(bricks.color[i]))),
                 fill: |paint| rgba_of(paints.fill_rgb(paint)),
+                border: f64::from(border_halves(bricks.border[i], bricks.border_width[i])) / 2.0,
             };
             let font = TextFont::of(bricks.font[i], bricks.line_height[i], "");
             let (columns, rows) = (self.width as i64, self.height as i64);

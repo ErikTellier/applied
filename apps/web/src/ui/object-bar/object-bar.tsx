@@ -33,23 +33,26 @@ import {
 import { Section } from '../inspector/controls.js';
 import { StrokePanel } from '../inspector/stroke.js';
 import { Swatches } from '../inspector/swatches.js';
+import { TableCells, TableLines, TableText } from '../inspector/table.js';
 import { TryColourContext } from '../inspector/try-colour.js';
 import { loadedOnce } from '../loaded.js';
 import { PATHS, PathIcon } from '../shell/dock-icons.js';
 import { Bar, Dot, type BarItem } from './bar.js';
-import { boxAround, clearOf, placeBar, type Box } from './place.js';
+import { apartFrom, boxAround, clearOf, placeBar, type Box } from './place.js';
 
 const databaseBar = loadedOnce(() =>
   import('./database-bar.js').then((module) => module.DatabaseBar),
 );
 const ignore = (): void => undefined;
+// The cells chosen of a small table, and its grips (grid-desk.ts)
+const CELLS = '.grid-desk.active .grid-ring, .grid-desk.active .grid-head';
 // A frame or two after what moved last, the screens' bars are at their place too
 const SETTLING_FRAMES = 3;
 
-// The screens' bars, in the board
-function screenBars(bar: HTMLElement): Box[] {
+// Where what a selector finds is, in the board
+function boxesFound(bar: HTMLElement, selector: string): Box[] {
   const board = bar.offsetParent?.getBoundingClientRect();
-  return [...document.querySelectorAll('.screen-bar')].map((one) => {
+  return [...document.querySelectorAll(selector)].map((one) => {
     const { x, y, width, height } = one.getBoundingClientRect();
     return { x: x - (board?.x ?? 0), y: y - (board?.y ?? 0), width, height };
   });
@@ -58,7 +61,15 @@ function screenBars(bar: HTMLElement): Box[] {
 /** What the bar uses of the engine (the engine itself fits). */
 type BarEngine = Pick<
   BoardEngine,
-  'inspector' | 'selection' | 'editor' | 'view' | 'viewport' | 'play' | 'blocks' | 'tryColour'
+  | 'inspector'
+  | 'selection'
+  | 'editor'
+  | 'view'
+  | 'viewport'
+  | 'play'
+  | 'blocks'
+  | 'tryColour'
+  | 'cells'
 >;
 
 /**
@@ -93,13 +104,15 @@ export function ObjectBar({
   const place = useCallback(
     (bar: HTMLElement): void => {
       const size = { width: bar.offsetWidth, height: bar.offsetHeight };
+      const { cells } = engine;
       const at =
         box &&
         engine.selection.editing === undefined &&
+        cells !== 'writing' &&
         !document.activeElement?.closest('.writing-line')
           ? placeBar(box, engine.view, engine.viewport, size, over)
           : undefined;
-      const wanted = at ? `${String(at.left)} ${String(at.top)}` : '';
+      const wanted = at ? `${String(at.left)} ${String(at.top)} ${cells ?? ''}` : '';
       const last = placed.current;
       placed.current = { wanted, frames: wanted === last.wanted ? last.frames + 1 : 0 };
 
@@ -108,8 +121,14 @@ export function ObjectBar({
         return;
       }
 
-      bar.style.left = at ? `${String(at.left)}px` : '-999px';
-      bar.style.top = at ? `${String(clearOf(at, size, screenBars(bar)))}px` : '0';
+      const clear = at && {
+        left: at.left,
+        top: clearOf(at, size, boxesFound(bar, '.screen-bar')),
+      };
+      const top =
+        clear && cells !== undefined ? apartFrom(clear, size, boxesFound(bar, CELLS)) : clear?.top;
+      bar.style.left = at && top !== undefined ? `${String(at.left)}px` : '-999px';
+      bar.style.top = `${String(top ?? 0)}px`;
     },
     [box, engine, over],
   );
@@ -257,6 +276,28 @@ export function itemsOf(state: ShownInspector, actions: InspectorActions): BarIt
           },
         ]
       : [];
+
+  if (state.tables) {
+    const { cells } = state;
+    return [
+      ...align,
+      ...(cells
+        ? [
+            {
+              label: 'Cells',
+              face: <Dot row={FILL_ROW} paint={cells.fill} />,
+              card: <TableCells cells={cells} edit={edit} />,
+            },
+          ]
+        : []),
+      { ...text, card: <TableText state={state} edit={edit} /> },
+      {
+        label: 'Lines',
+        face: <Ring paint={state.strokeColor} />,
+        card: <TableLines state={state} edit={edit} />,
+      },
+    ];
+  }
 
   if (state.images) {
     return [

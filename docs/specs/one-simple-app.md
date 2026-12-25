@@ -219,12 +219,16 @@ Approved by the user on 2026-12-24.
   column widths, alignments and cell fills, then a line a row, its cells parted by tabs. 50 columns, 500 rows, 1,000
   characters a cell and 100,000 in all. A migration widens the two limits of the board's file; no brick is written again.
 - Its height is always its rows', so it is resized by its width alone. It does not turn.
-- "Table" is in the dock's Insert and in Ctrl+K. `/` opens the Insert menu, on the board or in an empty line.
+- "Table" is behind the dock's plus and in Ctrl+K. `/` opens the plus, on the board or in a line nothing is written in yet.
+- Its bar has the fill of the cells chosen with their columns' alignment, the size and colour of its text, and the colour
+  of its lines. It hides while a cell is written, and never covers the cells chosen nor the grips. "Add a setting" and
+  Ctrl+K find the same settings.
 - The cell chosen stays open to the keyboard: typing replaces its text, Enter or a double click opens it, the arrows move
   between cells. A grip above the column and one beside the row open their menus.
 - Cells hold plain words on one line, wrapped to their column: a line break pasted in one becomes a space.
 - Agents add one with `kind: "table"` and its `rows`, `columns` and `cells`, and read it back under the same names.
-- An outline wider than the thin one a table is made with is partly covered by the head's ground and the cells' fills.
+- `@`, checkboxes and web addresses stay plain words in a cell, which refuses the characters that mark a link. A renaming
+  never rewrites a table.
 
 ### Text that links (E, items 23 to 26)
 

@@ -128,7 +128,8 @@ describe('a small table drawn', () => {
   });
 
   it('puts its words in their cells, numbers at the right of theirs', () => {
-    const { rows = [], rects = [] } = laid(COSTS, 300, 105);
+    const { rows = [], rects: within } = laid(COSTS, 300, 105);
+    const rects = within?.(1.5) ?? [];
     const [head, body] = rows;
     expect(head?.marks?.map(({ text, x }) => [text, x])).toEqual([
       ['Part', 12],
@@ -154,6 +155,21 @@ describe('a small table drawn', () => {
     expect(fills[0]?.x).toBeGreaterThan(-146);
   });
 
+  it('keeps its fills and its lines within a thick border, a table narrower than it bare', () => {
+    const { rects } = laid(COSTS, 300, 105);
+    const [left, top] = [-150 + 11.5, -52.5 + 11.5];
+
+    for (const { x, y, width, height } of rects?.(12) ?? []) {
+      expect(x).toBeGreaterThanOrEqual(left);
+      expect(y).toBeGreaterThanOrEqual(top);
+      expect(x + width).toBeLessThanOrEqual(-left);
+      expect(y + height).toBeLessThanOrEqual(-top);
+    }
+
+    const narrow = laid(COSTS, 20, 105).rects?.(12) ?? [];
+    expect(narrow.filter(({ line }) => !line)).toEqual([]);
+  });
+
   it('writes its fills and its lines before its words, each in its colour', () => {
     const quad = { x: 0, y: 0, width: 1, height: 1, u0: 0, v0: 0, u1: 0.5, v1: 1 };
     const font: GlyphFont = {
@@ -162,7 +178,8 @@ describe('a small table drawn', () => {
       solid: quad,
     };
     const layout = laid(COSTS, 300, 105);
-    const count = layout.rects?.length ?? 0;
+    const rects = layout.rects?.(0) ?? [];
+    const count = rects.length;
     const out: number[] = [];
     expect(writeGlyphs(out, layout, 0, 0, 0, font, 0, 0, undefined, 0, 7)).toBeGreaterThan(count);
     // The colour is what u0 carries over its first unit
@@ -171,9 +188,7 @@ describe('a small table drawn', () => {
     );
     expect(
       inks.every(
-        (ink, i) =>
-          ink ===
-          (layout.rects?.[i]?.line ? LINES_INK + 7 : FILLS_INK + (layout.rects?.[i]?.paint ?? 0)),
+        (ink, i) => ink === (rects[i]?.line ? LINES_INK + 7 : FILLS_INK + (rects[i]?.paint ?? 0)),
       ),
     ).toBe(true);
   });

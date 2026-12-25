@@ -144,6 +144,7 @@ export function titleTurn(title: TitleAnchor): number {
  *   - title:    a frame's title: its glyphs carry its anchor, grown by the shader
  *   - clip:     the slot of the frame the brick is drawn within (clips.ts), 0 for none
  *   - lines:    the colour of a small table's lines, its text's when left out
+ *   - border:   the width of its border, in board units
  *
  * Returns: the glyphs written
  */
@@ -159,6 +160,7 @@ export function writeGlyphs(
   title?: TitleAnchor,
   clip = 0,
   lines = color,
+  border = 0,
 ): number {
   if (layout.rows) {
     return writeRows(
@@ -174,6 +176,7 @@ export function writeGlyphs(
       title,
       clip,
       lines,
+      border,
     );
   }
 
@@ -257,6 +260,7 @@ function writeRows(
   title: TitleAnchor | undefined,
   clip: number,
   lines: number,
+  border: number,
 ): number {
   const last = rows[rows.length - 1];
   // The block's height: the layout's, or its last row's bottom
@@ -283,7 +287,7 @@ function writeRows(
   };
 
   // A small table's fills and lines, under its words (grid-layout.ts)
-  for (const rect of font.solid ? (layout.rects ?? []) : []) {
+  for (const rect of font.solid ? (layout.rects?.(border) ?? []) : []) {
     ink = rect.line ? LINES_INK + lines : FILLS_INK + rect.paint;
     /* v8 ignore next */
     quad(centreX + rect.x, centreY + rect.y, rect.width, rect.height, font.solid ?? NONE);

@@ -511,6 +511,8 @@ export interface BoardEngine {
    * selected; closed.
    */
   openLibrary: (mode: 'add' | 'replace') => void;
+  /** The cells chosen of the small table worked on, 'writing' while one is; undefined for none. */
+  readonly cells: string | undefined;
   /** A small table added at the view's centre, its first cell opened. */
   addTable: () => void;
   closeLibrary: () => void;
@@ -1166,6 +1168,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   let writing: WritingLine | undefined;
   // The small table worked on (docs/specs/one-simple-app.md, item 21), once its code is there
   let grids: GridDesk | undefined;
+  let stopped = false;
 
   // The view set, kept within its level, the zoom and the path shown
   const setView = (next: View): void => {
@@ -5337,6 +5340,11 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     });
   });
   void untilLoaded(() => import('./grid-desk.js')).then((code) => {
+    // The board gone meanwhile
+    if (stopped) {
+      return;
+    }
+
     grids = new code.GridDesk({
       element: host,
       canvas: renderer.canvas,
@@ -5555,6 +5563,9 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     redo: () => {
       revert('redo');
     },
+    get cells() {
+      return grids?.chosen;
+    },
     addTable: () => {
       setTool('select');
       grids?.add({ x: view.centerX, y: view.centerY });
@@ -5585,7 +5596,8 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     focus: focusBoard,
     stop: () => {
       writing?.end();
-      grids?.end();
+      stopped = true;
+      grids?.destroy();
       play.dispose();
       desk?.destroy();
       keepPageView();

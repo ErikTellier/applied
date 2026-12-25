@@ -90,7 +90,7 @@
           "title": "A small table",
           "column": 0,
           "columns": 2,
-          "cell": [480, 190],
+          "cell": [480, 264],
           "samples": [
             {
               "name": "One object",
@@ -110,7 +110,7 @@
             },
             {
               "name": "Its cells and columns",
-              "try": "Press a cell, then change its fill and its column's alignment in the inspector. Drag a column's edge.",
+              "try": "Press a cell, then change its fill and its column's alignment in the bar beside the table. Drag a column's edge.",
               "see": "One cell filled, one column aligned, one column wider.",
               "draw": {
                 "kind": "table",

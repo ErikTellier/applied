@@ -15,6 +15,7 @@
 // in black over its box in white, so overlapping covers cut as their union. A rich text
 // (docs/specs/rich-text.md) is its rows, each an element in its face and size, a divider a rule.
 import {
+  borderHalves,
   NO_IMAGE,
   SHAPE_CARD,
   SHAPE_FRAME,
@@ -35,6 +36,7 @@ import {
   FILL_OFFSET,
   INSTANCE_BYTES,
   letteringAt,
+  borderHalvesAt,
   lineColorAt,
   lineColorOf,
   lookAt,
@@ -459,10 +461,11 @@ export class HtmlTexts {
     const rich = richOfBrick(brick);
     const color = colorOfBrick(brick);
     const lines = brick.shape === SHAPE_GRID ? linesOfBrick(brick) : 0;
+    const border = brick.shape === SHAPE_GRID ? borderOfBrick(brick) : 0;
     const look = lookOfBrick(brick);
     const { font, lineHeight } = fontOfBrick(brick);
     const style = styleOfBrick(brick);
-    const content = `${rich ? 'r' : ''}${String(textSize)}|${String(align)}|${String(brick.shape)}|${String(look)}|${String(color)}|${String(lines)}|${String(brick.width)}|${String(brick.height)}|${String(font)}|${String(lineHeight)}|${style}|${text}`;
+    const content = `${rich ? 'r' : ''}${String(textSize)}|${String(align)}|${String(brick.shape)}|${String(look)}|${String(color)}|${String(lines)}|${String(border)}|${String(brick.width)}|${String(brick.height)}|${String(font)}|${String(lineHeight)}|${style}|${text}`;
     // The box the text lies in: its brick's, or a frame's title line above it
     const box = textRectOf(brick);
     // Turned about the box's centre, the element's transform origin (docs/specs/rotation.md)
@@ -535,7 +538,7 @@ export class HtmlTexts {
       element.style.color = boardPaints.css(TEXT_ROW, color);
       const rows = layout.rows;
       element.replaceChildren(
-        ...(layout.rects ? [rectsLayer(layout.rects, box, lines)] : []),
+        ...(layout.rects ? [rectsLayer(layout.rects(border), box, lines)] : []),
         ...(rows
           ? rows.map(richRow)
           : layout.lines.map((line) => {
@@ -883,6 +886,15 @@ function linesOfBrick(brick: Met): number {
   return brick.fields
     ? lineColorOf(brick.fields)
     : lineColorAt(new Uint8Array(brick.chunk?.instances ?? new ArrayBuffer(0)), brick.index);
+}
+
+// The width of a brick's border, in board units
+function borderOfBrick({ fields, chunk, index }: Met): number {
+  return (
+    (fields
+      ? borderHalves(fields.border, fields.borderWidth)
+      : borderHalvesAt(new Uint8Array(chunk?.instances ?? new ArrayBuffer(0)), index)) / 2
+  );
 }
 
 // The rectangle that holds what is seen of a brick, turned (docs/specs/rotation.md); an empty one,
