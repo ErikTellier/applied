@@ -127,6 +127,20 @@ const ROUTES: Record<string, Record<string, string>> = {
     'POST /v1/variables/trial': 'trial_post',
     'GET /v1/variables/{id}/bricks': 'variable_bricks',
   },
+  'crates/applied-server/src/remarks.rs': {
+    'GET /v1/remarks': 'remarks_get',
+    'POST /v1/remarks': 'remark_post',
+    'GET /v1/remarks/news': 'news_get',
+    'PUT /v1/remarks/{id}': 'remark_put',
+    'POST /v1/remarks/{id}/texts': 'answer_post',
+    'PUT /v1/remark-texts/{id}': 'text_put',
+    'DELETE /v1/remark-texts/{id}': 'text_delete',
+  },
+  'crates/applied-server/src/replace.rs': {
+    'GET /v1/replace': 'replace_get',
+    'POST /v1/replace': 'replace_post',
+    'POST /v1/replace/undo': 'undo_post',
+  },
 };
 
 const ANSWERS = new Map(

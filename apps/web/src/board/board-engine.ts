@@ -2110,7 +2110,13 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
               // The server gives the tables their size at another level: once it has the edits made before
               .then(() => (to.level === undefined ? undefined : saved()))
               .then(() => updatePage(id, to))
-              .then(() => (to.level === undefined ? undefined : renderer.syncNow()));
+              // The page's styles are variables too, as the server makes them: applied before the next
+              // description, a text would get the values it had, and an undo not give back the others
+              .then(() =>
+                to.level === undefined && to.textStyles === undefined
+                  ? undefined
+                  : renderer.syncNow(),
+              );
             return settingsSent;
           });
         }
