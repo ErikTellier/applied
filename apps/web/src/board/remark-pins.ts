@@ -2,11 +2,14 @@
 // sight and where each stands, the thread open and the remark being written. A pin stands on the top right corner of its
 // object as the board has it now, so that it follows a drag, or at its place on the empty board. Looked at after a frame
 // of the board, which is drawn only when something changed, and only when the view, the board or the list did: a view
-// that moves only moves the elements given to attach(). Fetched with the first remark.
+// that moves only moves the elements given to attach(). A page without an open remark follows no frame at all. Fetched
+// with the first remark.
+import { SHAPE_FRAME } from '@applied/contracts/brick';
 import {
   answerRemark,
   deleteRemarkText,
   editRemarkText,
+  hearRemarks,
   pinRemark,
   readRemarks,
   settleRemark,
@@ -19,6 +22,7 @@ import { boardToScreen, type Point } from './camera.js';
 import { type RemarkAsk, remarkAsks, type RemarkPlace } from './remark-asks.js';
 import { type Box, turnPoint } from './rotation.js';
 import type { ScreensHost } from './screen-list.js';
+import { BAR_GAP, BAR_HEIGHT } from './screens.js';
 
 /** The number of the pin of the remark being written, which has none yet. */
 export const NEW_PIN = 0;
@@ -31,8 +35,6 @@ const THREAD_PX = 320;
 const GAP_PX = 12;
 // The least room left around a thread
 const EDGE_PX = 12;
-// While a thread is open, how often the remarks are read again: an answer is waited for there
-const WATCH_MS = 1_000;
 // How long an object just drawn is waited for to be saved, before a remark is pinned on it, and how often it is looked at
 const SAVED_MS = 15_000;
 const SAVED_EVERY_MS = 50;
@@ -90,6 +92,17 @@ export function pinCorner(box: Box): Point {
 }
 
 /**
+ * clearOfBar
+ *
+ * Args:    y: where a pin would stand on the screen; top: the top of the frame its object is, or is in
+ * Returns: where it stands: under the frame's top edge when it would cover the buttons of the bar above it
+ */
+export function clearOfBar(y: number, top: number): number {
+  const covers = y - PIN_PX + OVER_PX < top - BAR_GAP && y + OVER_PX > top - BAR_GAP - BAR_HEIGHT;
+  return covers ? top + PIN_PX - OVER_PX : y;
+}
+
+/**
  * RemarkPins
  *
  * Usage:  made with the pins' component; get (subscribe) says what to show, attach() and attachThread() give the elements
@@ -116,17 +129,15 @@ export class RemarkPins {
   private view = { centerX: NaN, centerY: NaN, scale: NaN, width: 0, height: 0 };
   private revision = -1;
   private page = -1;
-  private watch: ReturnType<typeof setInterval> | undefined;
   private readonly stops: (() => void)[];
+  // Stops following the frames and the server's news, undefined while the page has nothing to place
+  private stopFollowing: (() => void) | undefined;
 
   constructor(
     readonly board: RemarksHost,
     private readonly play: BoardPlay,
   ) {
     this.stops = [
-      board.follow(() => {
-        this.drawn();
-      }),
       play.subscribe(() => {
         this.changed();
       }),
@@ -237,9 +248,14 @@ export class RemarkPins {
     this.take(await deleteRemarkText(text));
   }
 
+  /** Another page is shown: one that had nothing to place followed no frame, which would have said it. */
+  turned(): void {
+    this.changed();
+  }
+
   /** The listeners taken away, with the pins. */
   dispose(): void {
-    clearInterval(this.watch);
+    this.stopFollowing?.();
     this.stops.forEach((stop) => {
       stop();
     });
@@ -280,7 +296,7 @@ export class RemarkPins {
     }
   }
 
-  // A failure is let go: the next description, or the next second of an open thread, asks again
+  // A failure is let go: the next description asks again
   private async read(): Promise<void> {
     const list = await readRemarks().catch(() => undefined);
 
@@ -290,13 +306,12 @@ export class RemarkPins {
   }
 
   private take({ rev, remarks }: RemarkList): void {
-    // An answer overtaken by a later one; 0 is a project that has none any more
-    if (rev !== 0 && rev < this.rev) {
-      return;
+    // Not an answer overtaken by a later one; 0 is a project that has none any more
+    if (rev === 0 || rev >= this.rev) {
+      this.rev = rev;
+      this.list = remarks;
     }
 
-    this.rev = rev;
-    this.list = remarks;
     this.changed();
   }
 
@@ -321,6 +336,24 @@ export class RemarkPins {
 
     // Its bricks are not loaded: seen from afar, or on their way
     return box && pinCorner(box);
+  }
+
+  // A place on the screen for the pin of an object, off the bar of the screen it is, or is in
+  private onScreen(corner: Point, key: string | undefined): Point {
+    const { board, view } = this;
+    const place = boardToScreen(view, view, corner);
+    const fields = key === undefined ? undefined : board.fieldsOf(key);
+
+    if (key === undefined || !fields) {
+      return place;
+    }
+
+    const around = fields.shape === SHAPE_FRAME ? key : board.frameOf(key);
+    const frame = around === undefined ? undefined : board.fieldsOf(around);
+
+    return frame
+      ? { x: place.x, y: clearOfBar(place.y, boardToScreen(view, view, frame).y) }
+      : place;
   }
 
   private drawn(): void {
@@ -372,10 +405,9 @@ export class RemarkPins {
     const writing = playing ? undefined : this.writing;
 
     if (writing) {
-      const { key } = writing;
-      const fields = key === undefined ? undefined : board.fieldsOf(board.keyNow(key));
-      const corner = fields ? pinCorner(fields) : writing;
-      this.places.set(NEW_PIN, boardToScreen(view, viewport, corner));
+      const key = writing.key === undefined ? undefined : board.keyNow(writing.key);
+      const fields = key === undefined ? undefined : board.fieldsOf(key);
+      this.places.set(NEW_PIN, this.onScreen(fields ? pinCorner(fields) : writing, key));
     }
 
     if (!playing) {
@@ -393,7 +425,10 @@ export class RemarkPins {
           continue;
         }
 
-        const place = boardToScreen(view, viewport, corner);
+        const place = this.onScreen(
+          corner,
+          remark.brick === undefined ? undefined : `#${String(remark.brick)}`,
+        );
 
         if (
           place.x > -PIN_PX &&
@@ -408,8 +443,36 @@ export class RemarkPins {
       }
     }
 
+    this.follow(
+      this.writing !== undefined ||
+        this.list.some((one) => one.page === page && (!one.settled || one.id === this.openId)),
+    );
     this.put();
     this.tell({ pins, open, writing });
+  }
+
+  // The frames of the board and the server's news followed only while the page has something to place: a page without
+  // costs nothing
+  private follow(on: boolean): void {
+    if (on === (this.stopFollowing !== undefined)) {
+      return;
+    }
+
+    if (on) {
+      const stopFrames = this.board.follow(() => {
+        this.drawn();
+      });
+      const stopNews = hearRemarks(() => {
+        void this.heard();
+      });
+      this.stopFollowing = () => {
+        stopFrames();
+        stopNews();
+      };
+    } else {
+      this.stopFollowing?.();
+      this.stopFollowing = undefined;
+    }
   }
 
   // The pins and the thread put where they stand, on whole pixels, where they are sharp
@@ -458,22 +521,13 @@ export class RemarkPins {
 
     this.shown = next;
 
-    if ((next.open === undefined) !== (this.watch === undefined)) {
-      clearInterval(this.watch);
-      this.watch =
-        next.open &&
-        setInterval(() => {
-          void this.watched();
-        }, WATCH_MS);
-    }
-
     this.listeners.forEach((listener) => {
       listener();
     });
   }
 
   // The list as it is now, taken only when it changed: what is typed is not drawn again for nothing
-  private async watched(): Promise<void> {
+  private async heard(): Promise<void> {
     const list = await readRemarks().catch(() => undefined);
 
     if (list && list.rev !== this.rev) {

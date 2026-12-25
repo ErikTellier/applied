@@ -249,9 +249,16 @@ Approved by the user on 2026-12-24.
   remark opens it again.
 - What the person writes in a remark is not a step of Ctrl+Z, which stays the board's: a text is edited or deleted from
   the thread. An object deleted keeps its remarks aside, and the one its undo makes again has them.
-- Open pages learn of a change as of any other, by a revision in the board's description, asked for every 2 s; a page with
-  a thread open asks for the remarks each second. Nothing is sent nor loaded for a project without remarks.
-- Ctrl+K has the tool too, "Remark (C)". The search takes "remarks" from its fourth letter, and lists the settled ones
+- Open pages learn of a change by a revision in the board's description, asked for every 2 s. A page with an open remark
+  also listens to the server (`/v1/remarks/news`, one connection, let go while the window is hidden): by the description
+  alone an answer took up to 2.08 s to show, and at most 0.05 s since. Nothing is sent nor loaded for a project without
+  remarks, and a page without an open one follows no frame of the board.
+- A pin whose last word is an agent's has the colour of the agent's name, and says who answered: an answer is seen with its
+  thread closed.
+- The pin of a screen, or of an object at its top, goes under the screen's top edge, off the buttons of its bar. The bar of
+  what is chosen goes beside a pin it would cover, and is not shown while a thread is open.
+- Remarks are on the tables of a database page as on any object.
+- Ctrl+K has the tool too, "Remark (C)", and so has the card behind the dock's plus. The search takes "remarks" from its fourth letter, and lists the settled ones
   after the open ones, neither counted.
 - Agents have `list_remarks`, `pin_remark`, `answer_remark` and `settle_remark`; they sign with the name they give, else
   "Your agent", and answer no settled remark. A remark an agent pinned and that was answered since is not undone.

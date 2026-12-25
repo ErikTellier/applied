@@ -92,6 +92,8 @@ pub struct App {
     pub versions: crate::versions::Opened,
     /// The recordings of what the page and the server do (docs/specs/session-recorder.md).
     pub sessions: Arc<Sessions>,
+    /// Tells the pages at once of a change of the remarks.
+    pub(crate) news: crate::remarks::News,
 }
 
 // The project's lines calculated
@@ -270,6 +272,7 @@ impl App {
             path: path.to_path_buf(),
             versions: crate::versions::Opened::default(),
             sessions,
+            news: crate::remarks::News::default(),
         }))
     }
 

@@ -26,6 +26,7 @@ import {
 import { runNodes } from '../../board/run-field.js';
 import { Icon } from '../icons.js';
 import { remarkTitle } from './remark-rows.js';
+import type { RemarksShown } from './remark-slot.js';
 import { RemarkField, type RemarkFieldHandle } from './remark-field.js';
 import './remark-layer.css';
 
@@ -38,13 +39,17 @@ const small = (path: string): ReactElement => (
 /**
  * RemarkLayer
  *
- * Args:    board: what the engine lends them; play: its Play, which hides them
+ * Args:    board: what the engine lends them; play: its Play, which hides them; page: the one shown
  * Returns: the pins in sight and the thread open
  */
-export function RemarkLayer(props: { board: RemarksHost; play: BoardPlay }): ReactElement | null {
-  const { board, play } = props;
+export function RemarkLayer(props: RemarksShown): ReactElement | null {
+  const { board, play, page } = props;
   const made = useMemo(() => pinsWhileShown(board, play), [board, play]);
   const pins = useSyncExternalStore(made.subscribe, made.get);
+
+  useEffect(() => {
+    pins?.turned();
+  }, [pins, page]);
 
   return pins ? <Layer pins={pins} /> : null;
 }
@@ -112,7 +117,9 @@ function Pin({ pin: { remark, open }, pins }: { pin: ShownPin; pins: RemarkPins 
     },
     [pins, remark.id],
   );
-  const label = `Remark: ${remarkTitle(remark)}`;
+  // An agent spoke last: its pin says so before it is opened
+  const agent = remark.texts.at(-1)?.author ?? '';
+  const label = `Remark: ${remarkTitle(remark)}${agent && ` (${agent} answered)`}`;
 
   return (
     <button
@@ -122,6 +129,7 @@ function Pin({ pin: { remark, open }, pins }: { pin: ShownPin; pins: RemarkPins 
       style={{ width: PIN_PX, height: PIN_PX }}
       aria-label={label}
       aria-expanded={open}
+      data-agent={agent ? true : undefined}
       title={label}
       onClick={() => {
         if (open) {

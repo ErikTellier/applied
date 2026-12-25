@@ -2,12 +2,17 @@
 // - C and a press pin one on an object, whose thread is written, edited, settled and found again by the search; its pin
 //   follows the object, is not on a copy, goes with it when it is deleted and comes back with an undo;
 // - one on an empty place stays there;
-// - an agent reads the open ones, answers one, which shows on the open board within 2 s, its link leading there; in read
-//   only it only lists; its answer is a step the person undoes.
+// - an agent reads the open ones, answers one, which shows on the open board within 2 s, its thread open or not, its link
+//   leading there; in read only it only lists; its answer is a step the person undoes;
+// - on a screen it leaves the buttons of the bar above, and the bar of what is chosen leaves it; none in a Play; C is a
+//   letter where something is written;
+// - on a table of a database page as on any object.
 // Each test works on bricks of its own, created left of the board, deleted at its end with their remarks.
+import type { Locator } from '@playwright/test';
 import { expect, test, type Page } from '../support/test.js';
-import { call } from '../support/agents.js';
-import { query, savedChanges, viewAt } from '../support/board-view.js';
+import { SHAPE_FRAME } from '@applied/contracts/brick';
+import { call, reset } from '../support/agents.js';
+import { boardFrame, query, savedChanges, viewAt } from '../support/board-view.js';
 import {
   brick,
   create,
@@ -19,6 +24,18 @@ import {
 import { E2E } from '../servers.js';
 
 test.setTimeout(60_000);
+
+type Box = Place & { width: number; height: number };
+
+async function boxOf(of: Locator): Promise<Box> {
+  const box = await of.boundingBox();
+
+  if (!box) {
+    throw new Error('It is not shown');
+  }
+
+  return box;
+}
 
 const pins = (page: Page) => page.getByRole('button', { name: /^Remark: / });
 const thread = (page: Page) => page.getByRole('dialog', { name: 'Remark', exact: true });
@@ -196,7 +213,95 @@ test('shows the answer of an agent within 2 s, with its name and its link', asyn
     const undone = await fetch(`${E2E.apiUrl}/v1/agents/undo`, { method: 'POST' });
     expect(undone.ok).toBe(true);
     await expect(thread(page)).not.toContainText('Claude', { timeout: 2_000 });
+
+    // Its thread closed, the pin says it
+    await page.keyboard.press('Escape');
+    await expect(thread(page)).toHaveCount(0);
+    expect((await call('answer_remark', answer)).error).toBe(false);
+    await expect(page.getByRole('button', { name: /\(Claude answered\)$/ })).toBeVisible({
+      timeout: 2_000,
+    });
   } finally {
     await remove(page, [id]);
+  }
+});
+
+const crosses = (a: Box, b: Box): boolean =>
+  a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+
+test('leaves the bars of a screen and of what is chosen, and a Play', async ({ page }) => {
+  const corner = await emptyCorner();
+  const phone = { ...brick(corner.x, corner.y, 390, 844, 'Remarked', SHAPE_FRAME), clip: true };
+  const top = { ...brick(corner.x, corner.y, 390, 90, 'Its header'), parent: 'test-0' };
+  const ids = [...(await create(page, [phone, top])).values()];
+
+  try {
+    const screen = await viewAt(page, corner.x + 195, corner.y + 200);
+    const header = onScreen(screen, corner.x + 195, corner.y + 70);
+    await pinOn(page, header, 'Too high?');
+    const bar = page.getByRole('toolbar', { name: 'Remarked', exact: true });
+    const play = await boxOf(bar.getByRole('button').first());
+    expect(crosses(await boxOf(pins(page)), play)).toBe(false);
+    await page.keyboard.press('Escape');
+
+    await page.mouse.click(header.x, header.y);
+    const pin = await boxOf(pins(page));
+
+    // The panel closed, what is chosen has its bar beside it
+    if ((await page.getByRole('toolbar', { name: 'This object' }).count()) === 0) {
+      await page.keyboard.press('Control+i');
+    }
+
+    const chosen = page.getByRole('toolbar', { name: 'This object' });
+    await expect(chosen).toBeVisible();
+    expect(crosses(await boxOf(chosen), pin)).toBe(false);
+
+    // A letter where something is written
+    await page.mouse.dblclick(header.x, header.y);
+    await page.keyboard.type(' c');
+    await expect(page.getByRole('dialog', { name: /remark/iu })).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await savedChanges(page);
+    const [written] = await query<{ text: string }>('SELECT text FROM brick WHERE id = ?1', [
+      ids[1],
+    ]);
+    expect(written?.text).toContain('c');
+
+    await bar.getByRole('button', { name: /^Play here/ }).click();
+    await expect(page.locator('canvas.play-layer')).toBeVisible();
+    await expect(pins(page)).toHaveCount(0);
+  } finally {
+    await remove(page, ids);
+  }
+});
+
+test('pins one on a table of a database page', async ({ page }) => {
+  await agents('write');
+
+  try {
+    const made = await call('create_page', { title: 'Remarked data', kind: 'database' });
+    const id = made.value['page'];
+    const drawn = await call('edit_database', {
+      page: id,
+      changes: [
+        { op: 'add_table', name: 'orders', columns: [{ name: 'id', type: 'uuid', key: true }] },
+      ],
+    });
+    expect(drawn.error, JSON.stringify(drawn.value)).toBe(false);
+    await page.goto(`/?stats&page=${String(id)}`);
+    await expect(page.getByRole('button', { name: 'Arrange', exact: true })).toBeVisible();
+    await page.locator('canvas').focus();
+    await page.keyboard.press('Shift+Digit1');
+    const frame = await boardFrame(page);
+    await pinOn(
+      page,
+      { x: frame.x + frame.width / 2, y: frame.y + frame.height / 2 },
+      'Which orders?',
+    );
+    const [row] = await query<{ brick: number | null }>('SELECT brick FROM remark_pin', []);
+    expect(row?.brick).not.toBeNull();
+  } finally {
+    await forget();
+    await reset();
   }
 });

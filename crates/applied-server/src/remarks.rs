@@ -4,8 +4,10 @@
 //
 // A pin is on an object by its id alone: it follows it, it is shown nowhere once the object is deleted, and it moves to
 // the one an undo makes again in its place. Every open page learns of a change by the revision the description holds
-// (`remarkRev`), then reads the list whole: a project has a few dozen of them.
+// (`remarkRev`), then reads the list whole: a project has a few dozen of them. One that shows an open remark is also
+// told at once (`News`): an agent's answer does not wait for the next description.
 
+use std::convert::Infallible;
 use std::sync::Arc;
 
 use applied_contracts::brick::MAX_TEXT_LENGTH;
@@ -14,9 +16,13 @@ use axum::Router;
 use axum::body::Bytes;
 use axum::extract::{Path as UrlPath, State};
 use axum::http::StatusCode;
+use axum::response::sse::{Event, Sse};
+use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
+use futures_util::stream::unfold;
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde_json::{Value, json};
+use tokio::sync::watch;
 
 use crate::blocks::page_of;
 use crate::changes::BatchError;
@@ -376,9 +382,44 @@ pub fn after_batch(
 pub fn routes() -> Router<Arc<App>> {
     Router::new()
         .route("/v1/remarks", get(remarks_get).post(remark_post))
+        .route("/v1/remarks/news", get(news_get))
         .route("/v1/remarks/{id}", put(remark_put))
         .route("/v1/remarks/{id}/texts", post(answer_post))
         .route("/v1/remark-texts/{id}", put(text_put).delete(text_delete))
+}
+
+/// News
+///
+/// Usage:  what tells the pages that show an open remark that the remarks may have changed: `changed` after a write of
+///         the person's or a call of an agent's, `end` as the server stops, whose last answers it would else wait for
+#[derive(Clone)]
+pub struct News(watch::Sender<bool>);
+
+impl Default for News {
+    fn default() -> Self {
+        Self(watch::Sender::new(true))
+    }
+}
+
+impl News {
+    pub(crate) fn changed(&self) {
+        self.0.send_modify(|_| ());
+    }
+
+    pub(crate) fn end(&self) {
+        self.0.send_replace(false);
+    }
+}
+
+// An event at each change from now on, until the page or the server closes it
+async fn news_get(State(app): State<Arc<App>>) -> Response {
+    let events = unfold(app.news.0.subscribe(), async |mut told| {
+        told.changed().await.ok()?;
+        let open = *told.borrow_and_update();
+        open.then(|| (Ok::<_, Infallible>(Event::default().data("changed")), told))
+    });
+
+    Sse::new(events).into_response()
 }
 
 fn ok(value: &Value) -> Answer {
@@ -408,6 +449,7 @@ async fn write(
         Ok(error) => HttpError::new(error.status, error.message),
         Err(error) => HttpError::from(error),
     })?;
+    app.news.changed();
 
     ok(&done)
 }

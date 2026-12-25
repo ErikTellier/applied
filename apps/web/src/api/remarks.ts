@@ -59,6 +59,34 @@ async function call(address: string, method = 'GET', body?: object): Promise<Rem
 /** Every remark of the project. */
 export const readRemarks = (): Promise<RemarkList> => call('/v1/remarks');
 
+/**
+ * hearRemarks
+ *
+ * Args:    changed: called when the server says that they may have changed
+ * Returns: what stops it
+ * Purpose: an agent's answer shown at once, not at the next description. One connection, let go while the window is
+ *          hidden: a browser opens six to a server, for all its windows
+ */
+export function hearRemarks(changed: () => void): () => void {
+  let news: EventSource | undefined;
+  const look = (): void => {
+    if (document.hidden) {
+      news?.close();
+      news = undefined;
+    } else if (!news) {
+      news = new EventSource('/v1/remarks/news');
+      news.onmessage = changed;
+    }
+  };
+  document.addEventListener('visibilitychange', look);
+  look();
+
+  return () => {
+    document.removeEventListener('visibilitychange', look);
+    news?.close();
+  };
+}
+
 /** A remark pinned on an object of a page, or on a place of it. */
 export const pinRemark = (
   page: number,

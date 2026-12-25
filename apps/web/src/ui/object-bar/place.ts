@@ -67,6 +67,37 @@ export function clearOf(
 }
 
 /**
+ * besidePins
+ *
+ * Args:    at, size: where a bar would go, and its size; pins: the boxes of the remarks' pins; wide: the board's width
+ * Returns: its left, at the left of the pins it would cover, else at their right
+ */
+export function besidePins(
+  at: { left: number; top: number },
+  size: { width: number; height: number },
+  pins: readonly Box[],
+  wide: number,
+): number {
+  const met = pins.filter(({ y, height }) => y < at.top + size.height && y + height > at.top);
+  const covered = (left: number): Box | undefined =>
+    met.find(({ x, width }) => x < left + size.width && x + width > left);
+  // From one pin to the next on each side, until none is covered
+  const slid = (next: (pin: Box) => number): number => {
+    let { left } = at;
+
+    for (let pin = covered(left); pin; pin = covered(left)) {
+      left = next(pin);
+    }
+
+    return Math.round(left);
+  };
+  const before = slid(({ x }) => x - GAP_PX - size.width);
+  const after = slid(({ x, width }) => x + width + GAP_PX);
+
+  return before >= EDGE_PX ? before : after + size.width <= wide - EDGE_PX ? after : at.left;
+}
+
+/**
  * placeBar
  *
  * Args:    box: what is chosen, in board units; view, viewport: the board's; size: the bar's, in pixels; over:

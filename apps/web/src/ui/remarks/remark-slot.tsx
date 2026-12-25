@@ -8,13 +8,20 @@ import { loadedOnce } from '../loaded.js';
 
 const layer = loadedOnce(() => import('./remark-layer.js').then((module) => module.RemarkLayer));
 
+/** What the remarks are drawn from. */
+export interface RemarksShown {
+  board: RemarksHost;
+  play: BoardPlay;
+  page: number | undefined;
+}
+
 /**
  * RemarkSlot
  *
- * Args:    board: what the engine lends them; play: its Play, which hides them
+ * Args:    board: what the engine lends them; play: its Play, which hides them; page: the one shown
  * Returns: the pins in sight and the thread open
  */
-export function RemarkSlot(props: { board: RemarksHost; play: BoardPlay }): ReactElement | null {
+export function RemarkSlot(props: RemarksShown): ReactElement | null {
   const { rev, used } = useSyncExternalStore(remarkAsks.subscribe, remarkAsks.get);
   return rev > 0 || used ? <layer.Slot {...props} /> : null;
 }

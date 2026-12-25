@@ -92,6 +92,7 @@ pub async fn mcp_post(State(app): State<Arc<App>>, headers: HeaderMap, body: Byt
     .await
     .ok()
     .flatten();
+    app.news.changed();
 
     match answer {
         Some(answer) => json_response(
@@ -172,6 +173,8 @@ pub async fn agents_undo(State(app): State<Arc<App>>) -> Answer {
 
     match undone {
         Ok(undone) => {
+            app.news.changed();
+
             if undone.board {
                 app.baker.changed();
                 // A page's style may be what was undone, which its thumbnail shows

@@ -309,3 +309,55 @@ fn agents_list_answer_settle_and_pin_each_a_step_to_undo() {
         );
     });
 }
+
+#[test]
+fn a_page_is_told_at_once_of_an_agent_s_answer_and_let_go_as_the_server_stops() {
+    use applied_server::site::{ServerOptions, start};
+    use std::time::Duration;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let board = TempBoard::new();
+    let path = board.path.clone();
+
+    serve(&TempBoard::new(), async move |_| {
+        let server = start(ServerOptions {
+            db: path,
+            port: 0,
+            front: None,
+            token: None,
+            desktop: None,
+        })
+        .await
+        .expect("a server");
+        let ask = async |request: String| {
+            let mut socket = tokio::net::TcpStream::connect(server.address)
+                .await
+                .expect("a connection");
+            socket.write_all(request.as_bytes()).await.expect("sent");
+            socket
+        };
+        let mut news = ask("GET /v1/remarks/news HTTP/1.1\r\nHost: a\r\n\r\n".into()).await;
+        let mut read = async || {
+            let mut bytes = [0u8; 1024];
+            let count = tokio::time::timeout(Duration::from_secs(5), news.read(&mut bytes))
+                .await
+                .expect("in time")
+                .expect("read");
+            String::from_utf8_lossy(&bytes[..count]).into_owned()
+        };
+        assert!(read().await.contains("text/event-stream"));
+
+        let body = r#"{"page":1,"x":1,"y":2,"text":"Who?"}"#;
+        let _pinned = ask(format!(
+            "POST /v1/remarks HTTP/1.1\r\nHost: a\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        ))
+        .await;
+        assert!(read().await.contains("data: changed"));
+
+        // The page still listens: the server stops all the same
+        tokio::time::timeout(Duration::from_secs(5), server.stop())
+            .await
+            .expect("stopped");
+    });
+}

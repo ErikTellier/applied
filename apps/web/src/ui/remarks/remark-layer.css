@@ -10,6 +10,11 @@
   color: var(--color-text);
 }
 
+/* What is chosen has no bar while a thread is open: it would cover it */
+.board-area:has(.remark-thread) .object-bar.over-board {
+  visibility: hidden;
+}
+
 /* A thread open lies over the dock and the zoom (3) */
 .remark-layer:has(.remark-thread) {
   z-index: 4;
@@ -36,6 +41,16 @@
 .remark-pin:hover,
 .remark-pin[aria-expanded='true'] {
   background: #1d4ed8;
+}
+
+/* An agent spoke last: the colour of its name in the thread */
+.remark-pin[data-agent] {
+  background: #5b3fc4;
+}
+
+.remark-pin[data-agent]:hover,
+.remark-pin[data-agent][aria-expanded='true'] {
+  background: #4c33a8;
 }
 
 .remark-pin:focus-visible,

@@ -1250,7 +1250,7 @@ function Shell({
               <screenBars.Slot board={engine.screens} play={engine.play} />
             )}
             {engine && !hidden && !variablesPage && (
-              <RemarkSlot board={engine.screens} play={engine.play} />
+              <RemarkSlot board={engine.screens} play={engine.play} page={shell?.page} />
             )}
             {/* The blocks that calculate (docs/specs/formulas.md, step 3): none over a
                 variables page, whose engine sleeps, so that no loop follows the board's view there */}

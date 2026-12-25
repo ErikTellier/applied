@@ -101,6 +101,16 @@ describe('Dock', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
+  it('has the remark on every kind of page', async () => {
+    const { onTool } = dock({ database: true });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Everything else (/)' }));
+    const remark = await screen.findByRole('button', { name: 'Remark' });
+    expect(remark.title).toBe('Remark (C)');
+    fireEvent.click(remark);
+    expect(onTool).toHaveBeenCalledWith('remark');
+  });
+
   it('runs Icon, says how a page card is made, closes on Escape', async () => {
     const { onIcons, onDone } = dock();
 
