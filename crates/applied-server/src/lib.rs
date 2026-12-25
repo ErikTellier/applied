@@ -64,3 +64,4 @@ pub mod trace;
 pub mod variable_routes;
 pub mod variables;
 pub mod versions;
+pub mod writes;

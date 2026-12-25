@@ -48,6 +48,19 @@ describe('Saver', () => {
     expect(alone?.body).toEqual(first?.body);
   });
 
+  it('gives the same name to the same changes tried again, another to the next', async () => {
+    vi.mocked(fetch).mockRejectedValueOnce(new Error('cut'));
+    const saver = new Saver(() => 3);
+    const changes = [{ op: 'delete' as const, id: 1 }];
+    await expect(saver.send(changes)).rejects.toThrow('cut');
+    void saver.send(changes);
+    void saver.send([{ op: 'delete', id: 1 }]);
+
+    const [first, again, next] = calls().map(({ body }) => body['batch']);
+    expect(again).toBe(first);
+    expect(next).not.toBe(first);
+  });
+
   it('leaves out a batch that was answered', async () => {
     vi.mocked(fetch).mockResolvedValueOnce(Response.json({ seq: 1, ids: {} }));
     const saver = new Saver(() => 3);

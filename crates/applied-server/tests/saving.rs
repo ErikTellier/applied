@@ -4,6 +4,7 @@
 use crate::common;
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use applied_server::http::App;
 use axum::http::StatusCode;
@@ -120,5 +121,37 @@ fn a_batch_with_no_name_is_written_each_time() {
         assert_eq!(bricks(&board).len(), 4);
         body["batch"] = json!(7);
         assert_eq!(post(&app, &body).await.status, StatusCode::BAD_REQUEST);
+    });
+}
+
+#[test]
+fn a_write_whose_page_is_gone_is_ended_and_waited_for() {
+    let board = TempBoard::new();
+
+    serve(&board, async |app| {
+        // The file's write lock, held as a busy disk holds a write
+        let holder = board.connect();
+        holder.execute_batch("BEGIN IMMEDIATE").expect("the lock");
+        assert!(app.writes.wait(0, Duration::ZERO), "nothing is written yet");
+        let begun = app.writes.begun();
+
+        // The page goes: its request is dropped, as with its connection
+        let body = last();
+        let gone = tokio::time::timeout(Duration::from_millis(300), post(&app, &body)).await;
+        assert!(gone.is_err(), "it was answered");
+        assert_eq!(app.writes.begun(), begun + 1);
+        let writes = app.writes.clone();
+        let waited = tokio::task::spawn_blocking(move || {
+            let late = writes.wait(begun + 1, Duration::from_millis(200));
+            (late, writes)
+        });
+        let (ended, writes) = waited.await.expect("the wait");
+        assert!(!ended, "it waited no longer than asked");
+
+        holder.execute_batch("ROLLBACK").expect("the lock let go");
+        let ended =
+            tokio::task::spawn_blocking(move || writes.wait(begun + 1, Duration::from_secs(20)));
+        assert!(ended.await.expect("the wait"), "it was never ended");
+        assert_eq!(bricks(&board), [("a".into(), 50.0), ("b".into(), 300.0)]);
     });
 }

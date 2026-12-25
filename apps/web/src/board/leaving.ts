@@ -35,13 +35,17 @@ export class Saver {
   ) {}
 
   readonly send: Send = async (changes: BoardChange[], parts, links, arrows) => {
-    const body: ChangesBody = {
-      batch: this.named(),
-      changes,
-      ...(parts && { parts }),
-      ...(links && { links }),
-      ...(arrows && { arrows }),
-    };
+    // The same changes tried again: the same batch, by the same name
+    const body: ChangesBody =
+      this.unanswered?.changes === changes
+        ? this.unanswered
+        : {
+            batch: this.named(),
+            changes,
+            ...(parts && { parts }),
+            ...(links && { links }),
+            ...(arrows && { arrows }),
+          };
     this.unanswered = body;
 
     try {
