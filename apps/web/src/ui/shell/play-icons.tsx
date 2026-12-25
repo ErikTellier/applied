@@ -27,40 +27,6 @@ export const PlayIcon = (): ReactElement => (
   </Glyph>
 );
 
-/** Start again: a turning arrow. */
-export const RestartIcon = (): ReactElement => (
-  <Glyph>
-    <path d="M4.5 10a5.5 5.5 0 1 0 1.6-3.9M4.5 4v3.5H8" />
-  </Glyph>
-);
-
-/** Back: an arrow to the left. */
-export const PlayBackIcon = (): ReactElement => (
-  <Glyph>
-    <path d="M11.5 5 6.5 10l5 5" />
-  </Glyph>
-);
-
-/** Fitted to the window, and at its own size. */
-export const FitIcon = (): ReactElement => (
-  <Glyph>
-    <path d="M4 8V4h4M16 8V4h-4M4 12v4h4M16 12v4h-4" />
-  </Glyph>
-);
-
-export const ActualIcon = (): ReactElement => (
-  <Glyph>
-    <rect x="5" y="5" width="10" height="10" rx="1.5" />
-  </Glyph>
-);
-
-/** Close: a cross. */
-export const CloseIcon = (): ReactElement => (
-  <Glyph>
-    <path d="m5.5 5.5 9 9M14.5 5.5l-9 9" />
-  </Glyph>
-);
-
 /** A link: two rings. */
 export const LinkIcon = (): ReactElement => (
   <Glyph>

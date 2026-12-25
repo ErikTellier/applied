@@ -431,6 +431,11 @@ export class BoardIcons {
     return this.icons.count;
   }
 
+  /** Whether an icon of the last frame is still to come: its set, or its cell. */
+  get busy(): boolean {
+    return this.asked.size > this.sets.size || this.atlas.busy;
+  }
+
   /** The atlas's cells held or being drawn. */
   get cells(): number {
     return this.atlas.cells;

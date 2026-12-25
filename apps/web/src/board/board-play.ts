@@ -1,12 +1,10 @@
-// Play and the links on the board (docs/specs/variables-and-prefabs.md, step 5): the same engine
-// with its view held on a frame. Play hides the interface, fits the screen in the window and lays a
-// canvas of its own over the board: dark around the screen, a hole where the board shows through,
-// what the screen before looked like while the next comes, the screen under a frame opened over it,
-// and for a moment where the links are when a press meets none. That canvas takes every press, wheel
-// and key, so nothing reaches the editor: a Play changes nothing of the board, and what it changes
-// (the screen shown, the frames opened, the scrolls) is kept here in memory and forgotten at Close. A
-// variant switched too: the server answers what the board would be with it (GET /v1/play/variants),
-// and the page draws those bricks over its own (BoardEditor.lay) until it closes or starts again.
+// Play and the links on the board (docs/specs/variables-and-prefabs.md, step 5, and
+// docs/specs/one-simple-app.md, C). A Play shows its screens where it was started, in that frame's own
+// box or on the whole display (play-stage.ts), and takes every press, wheel and key there, so nothing
+// reaches the editor: it changes nothing of the board, and what it changes (the screen shown, the
+// frames opened, the scrolls, the variants switched) is kept here in memory and forgotten as it stops.
+// The scrolls and the variants, which the server tells (GET /v1/play/variants), are laid over the
+// board only while a picture of a screen is drawn aside, so the rest of the board stays as it is.
 //
 // Outside Play, the object selected with a link shows a line to where it leads, and a handle at its
 // right edge, dragged onto a frame, makes its press lead there. Links are written through the API
@@ -28,19 +26,17 @@ import {
 import { mode, onMode } from '../ui/shell/mode.js';
 import './play.css';
 import { boardToScreen, screenToBoard, type View, type Viewport } from './camera.js';
-import { seenThrough, type ClipTable } from './clips.js';
+import { frameCorners, seenThrough, type ClipTable } from './clips.js';
 import type { Undoable } from './history.js';
 import { brickAt, frameInsideAt, type HitSource } from './hit-test.js';
 import {
   clampScroll,
-  fitScale,
+  DEFAULT_DURATION,
   isPlayable,
   laidOver,
   LinkIndex,
   linkAt,
-  momentOf,
   NO_PLAY,
-  overlayPlace,
   PlaySession,
   scrollRange,
   type Link,
@@ -49,21 +45,23 @@ import {
   type PlayLink,
   type Transition,
 } from './play.js';
-import { shapeAt } from './gpu-layout.js';
+import type { PlayStage, Shot } from './play-stage.js';
+import { topFrames } from './top-frames.js';
 import type { Rect } from './rect.js';
 
-// How long the links are shown after a press that meets none, in ms
-const FLASH_MS = 700;
 // How far a press moves before it scrolls rather than presses, in CSS pixels
 const DRAG_PX = 5;
 // The most frames below a screen read for those that scroll, and the deepest a link is looked for
 const MOST_FRAMES = 2_000;
 const MOST_DEPTH = 32;
-// Around the screen, and over the screen under a frame opened over it
-const SURROUND = '#16161a';
-const DIMMED = 'rgba(0, 0, 0, 0.45)';
-const FLASH = 'rgba(56, 132, 255, 0.28)';
-const FLASH_EDGE = 'rgba(56, 132, 255, 0.9)';
+// How long Escape is left alone once the display was given back: the key that gave it back is not to
+// stop the Play as well
+const LEFT_FULL_MS = 400;
+// Narrower on the screen, a frame is too small to be pressed: its bar has no Play either (screens.ts)
+const SMALLEST_PX = 90;
+// Room kept around a screen brought into sight to be played, in CSS pixels
+const SHOWN_MARGIN = 48;
+const NO_CORNERS: readonly number[] = [0, 0, 0, 0];
 // How far right of the object selected its link's handle sits, in screen pixels: past the east
 // side's resize handle, the rotation's reach and the quick connection's handle (24 px out, kept within
 // 40), which it would otherwise cover
@@ -82,16 +80,22 @@ export interface PlayHost {
   viewport: () => Viewport;
   view: () => View;
   setView: (view: View) => void;
-  requestFrame: () => void;
-  snapshot: (rect: Rect) => HTMLCanvasElement | undefined;
+  /** A part of the plane drawn aside, `width` pixels wide, `around` what lays a Play's own over it
+   * (BoardRenderer.picture). */
+  picture: (
+    box: Rect,
+    width: number,
+    around?: (draw: () => void) => void,
+  ) => { canvas: HTMLCanvasElement; settled: boolean } | undefined;
+  /** Numbers that change with what the board holds, and with the chunks loaded. */
+  revision: () => number;
+  chunks: () => number;
   fieldsOf: (key: string) => BrickFields | undefined;
   childrenOf: (frame: string) => string[];
   frameOf: (key: string) => string | undefined;
   idOf: (key: string) => number | undefined;
   selected: () => readonly string[];
   select: (keys: string[]) => void;
-  uiHidden: () => boolean;
-  setUiHidden: (hidden: boolean) => void;
   /** The page shown, its region, and the notebook's pages. */
   page: () => { id: number; region: number };
   pages: () => readonly { id: number; title: string; region: number }[];
@@ -111,13 +115,17 @@ export interface PlayHost {
 /**
  * PlayState
  *
- * Usage:  what the shell shows of Play: whether it runs, the screen's size, whether Back leads
- *         somewhere; the links of the object selected for the inspector (`links`, undefined when no
- *         one saved object is selected), and the page's screens it may lead to.
+ * Usage:  what the shell shows of Play: whether it runs, the frame it was started from, whether the
+ *         whole display shows it, whether something was pressed since it started, whether Back leads
+ *         somewhere; and the links of the object selected for the inspector (`selected`, undefined
+ *         when no one saved object is selected).
  */
 export interface PlayState {
   playing: boolean;
-  size: 'fit' | 'actual';
+  home?: string | undefined;
+  /** The element that covers the display, while one does: its buttons go in it. */
+  full?: HTMLElement | undefined;
+  moved: boolean;
   canBack: boolean;
   selected?: SelectedLinks | undefined;
 }
@@ -151,25 +159,13 @@ export interface SelectedLinks {
 const NO_CHOICES: readonly VariantChoice[] = [];
 const NO_BRICKS: ReadonlyMap<string, BrickFields | null> = new Map();
 
-// A frame of a screen that scrolls: its key, how and how far, and how deep it lies
+// A frame of a screen that scrolls: its key, its box as it is drawn, how and how far, how deep it lies
 interface Scroller {
   key: string;
+  box: Rect;
   axes: ScrollAxes;
   range: { x: number; y: number };
   depth: number;
-}
-
-// A screen coming: what was shown before it and where, how it comes, since when and for how long
-interface Coming {
-  from: HTMLCanvasElement | undefined;
-  rect: Rect;
-  transition: Transition;
-  start: number;
-  duration: number;
-  // Whether what was shown stays under (a frame opened over it): then it is not drawn moving
-  under: boolean;
-  // A frame closed: what was shown leaves toward the transition's side
-  leaving: boolean;
 }
 
 const NO_SCROLLERS: readonly Scroller[] = [];
@@ -177,11 +173,12 @@ const NO_SCROLLERS: readonly Scroller[] = [];
 /**
  * BoardPlay
  *
- * Usage:  made once by the engine; start() and stop() Play; the shell reads `state` (subscribe,
- *         get); setLink() and setFirst() from the inspector; dispose() with the engine.
+ * Usage:  made once by the engine; start(), restart(), setFull() and stop() Play; the shell reads
+ *         `state` (subscribe, get); setLink() and setFirst() from the inspector; drawn() at each frame
+ *         of the board; dispose() with the engine.
  */
 export class BoardPlay {
-  private state: PlayState = { playing: false, size: 'fit', canBack: false };
+  private state: PlayState = { playing: false, moved: false, canBack: false };
   private readonly listeners = new Set<() => void>();
   private links = new LinkIndex(NO_PLAY);
   // The links while variants are switched: those of the bricks shown
@@ -194,23 +191,25 @@ export class BoardPlay {
   private choices: { id: number; list: readonly VariantChoice[] } | undefined;
   private loaded: Promise<void> | undefined;
   private session: PlaySession | undefined;
-  private layer: HTMLCanvasElement | undefined;
-  private before: { view: View; uiHidden: boolean; selected: string[]; page: number } | undefined;
-  private coming: Coming | undefined;
-  // The screen under the frames opened over it, as it was drawn, and where
-  private under: { canvas: HTMLCanvasElement; rect: Rect } | undefined;
-  private flashUntil = 0;
-  private loop: number | undefined;
-  private scrollers = new Map<string, readonly Scroller[]>();
-  // The chunks loaded when `scrollers` was filled (chunksHeld)
-  private scrollersHeld = 0;
-  // The frames the person scrolled: the others stand where their scroll starts
-  private readonly scrolled = new Set<string>();
-  // The frame whose scrolls were set at their starts, and the chunks loaded then
-  private started: string | undefined;
-  private startedHeld = 0;
-  // Where each frame shown was, and its page: what Back needs when its page is no longer loaded
-  private readonly places = new Map<string, { box: Rect; page: number }>();
+  private stage: PlayStage | undefined;
+  // What draws it, fetched with the bars, outside the first script
+  private Stage: typeof PlayStage | undefined;
+  private before: { selected: string[]; page: number } | undefined;
+  // The variants switched, laid over the board while a screen is drawn; undefined for none
+  private laid: ReadonlyMap<string, BrickFields | null> | undefined;
+  // How far each frame shown is scrolled: where it starts, or where the person left it
+  private readonly scrolls = new Map<string, { x: number; y: number }>();
+  // The frames that scroll on each screen drawn, and where they are, the deepest first
+  private readonly scrollers = new Map<string, readonly Scroller[]>();
+  // The same as the board says them, kept until it changes: a frame of 10 000 objects scrolled is
+  // measured once, not at every turn of the wheel
+  private readonly measured = new Map<string, readonly Scroller[]>();
+  // What the board held when the screens were last drawn
+  private revision = -1;
+  // When the display was last given back
+  private leftFullAt = Number.NEGATIVE_INFINITY;
+  // The page's frames, and the chunks they were read from
+  private frames = { chunks: -1, keys: [] as readonly string[] };
   private pressed:
     { x: number; y: number; scroller?: Scroller | undefined; dragging: boolean } | undefined;
   private hovered: string | undefined;
@@ -260,6 +259,8 @@ export class BoardPlay {
     this.loaded ??= fetchPlay().then((data) => {
       this.links = new LinkIndex(data);
       this.selectionChanged();
+      // Which frames are screens may have changed with them
+      this.set({});
 
       // Read again while variants are switched: what they show with it
       if (this.shownLinks) {
@@ -301,18 +302,32 @@ export class BoardPlay {
   /**
    * start
    *
-   * Purpose: Play from the frame selected (the outermost holding the object selected), else from the
-   *          page's first screen, else from its first frame; nothing on a page without a frame
+   * Args:    screen: the frame to play; the one selected (the outermost holding the object selected)
+   *          when left out, else the page's first screen, else its first frame
+   * Purpose: it plays in its own box, brought into sight when it is not; nothing on a page without a
+   *          frame
    */
-  start(): void {
-    if (this.state.playing) {
+  start(screen = this.selectedScreen()): void {
+    if (!this.Stage) {
+      this.ready().then(
+        () => {
+          this.start(screen);
+        },
+        () => undefined,
+      );
       return;
     }
 
-    const selected = this.selectedScreen();
+    if (this.state.playing) {
+      if (screen === undefined || screen === this.state.home) {
+        return;
+      }
 
-    if (selected !== undefined) {
-      this.begin(selected);
+      this.stop();
+    }
+
+    if (screen !== undefined) {
+      this.begin(screen);
       void this.reload();
       return;
     }
@@ -330,115 +345,221 @@ export class BoardPlay {
     void this.reload().then(begin, begin);
   }
 
-  private begin(screen: string): void {
-    this.before = {
-      view: this.board.view(),
-      uiHidden: this.board.uiHidden(),
-      selected: [...this.board.selected()],
-      page: this.board.page().id,
-    };
+  /** What draws a Play fetched, so that the next start is at once. */
+  async ready(): Promise<void> {
+    this.Stage ??= (await import('./play-stage.js')).PlayStage;
+  }
+
+  private begin(home: string): void {
+    const box = this.boxOf(home);
+    const { Stage } = this;
+
+    if (!box || !Stage) {
+      return;
+    }
+
+    this.before = { selected: [...this.board.selected()], page: this.board.page().id };
     this.board.select([]);
-    this.board.setUiHidden(true);
-    this.session = new PlaySession(screen);
-    this.scrolled.clear();
-    this.started = undefined;
-    this.places.clear();
+    this.bring(box);
+    this.session = new PlaySession(home);
+    this.scrolls.clear();
     this.scrollers.clear();
-    this.coming = undefined;
-    this.under = undefined;
-    this.hovered = undefined;
-    this.layer = this.makeLayer();
-    this.board.host.append(this.layer);
+    this.revision = this.board.revision();
+    this.measured.clear();
+    this.stage = new Stage(
+      {
+        host: this.board.host,
+        view: this.board.view,
+        viewport: this.board.viewport,
+        shown: () => ({
+          screen: this.session?.screen ?? home,
+          overlays: this.session?.overlays ?? [],
+        }),
+        boxOf: (key) => this.boxOf(key),
+        cornersOf: (key) => {
+          const fields = this.board.fieldsOf(key);
+          return fields ? frameCorners(fields) : NO_CORNERS;
+        },
+        shoot: (key, width) => this.shoot(key, width),
+      },
+      home,
+    );
+    this.listen(this.stage.canvas);
+    window.addEventListener('pointerdown', this.pressedOutside, { capture: true });
+    document.addEventListener('fullscreenchange', this.displayChanged);
+    window.addEventListener('resize', this.resized);
     this.lines.replaceChildren();
     this.linesShown = '';
-    this.set({ playing: true, canBack: false, selected: undefined });
-    this.enter(screen);
-    this.layer.focus();
-    this.tick();
+    this.set({ playing: true, home, moved: false, canBack: false, selected: undefined });
+    this.stage.follow();
+    this.stage.canvas.focus({ preventScroll: true });
+  }
+
+  // A frame out of sight, or too small there to be pressed (its bar has no Play either, the key plays
+  // it), put in the view's middle, whole
+  private bring({ minX, minY, maxX, maxY }: Rect): void {
+    const viewport = this.board.viewport();
+    const view = this.board.view();
+    const a = boardToScreen(view, viewport, { x: minX, y: minY });
+    const b = boardToScreen(view, viewport, { x: maxX, y: maxY });
+
+    // One as large as the window is played where it is: it was zoomed in on
+    if (
+      a.x < viewport.width &&
+      a.y < viewport.height &&
+      b.x > 0 &&
+      b.y > 0 &&
+      b.x - a.x >= SMALLEST_PX
+    ) {
+      return;
+    }
+
+    this.board.setView({
+      centerX: (minX + maxX) / 2,
+      centerY: (minY + maxY) / 2,
+      scale: Math.min(
+        1,
+        (viewport.width - 2 * SHOWN_MARGIN) / (maxX - minX),
+        (viewport.height - 2 * SHOWN_MARGIN) / (maxY - minY),
+      ),
+    });
   }
 
   /**
    * stop
    *
-   * Purpose: Play closed: the scrolls forgotten, the view, the page, the interface and the selection
-   *          as they were before it
+   * Purpose: Play closed: its scrolls and its variants forgotten, the drawing seen again, the selection
+   *          as it was
    */
   stop(): void {
-    const before = this.before;
+    const { before, stage } = this;
 
     if (!this.state.playing || !before) {
       return;
     }
 
-    if (this.loop !== undefined) {
-      cancelAnimationFrame(this.loop);
-      this.loop = undefined;
-    }
-
-    this.layer?.remove();
-    this.layer = undefined;
+    window.removeEventListener('pointerdown', this.pressedOutside, { capture: true });
+    document.removeEventListener('fullscreenchange', this.displayChanged);
+    window.removeEventListener('resize', this.resized);
+    stage?.dispose();
+    this.stage = undefined;
     this.session = undefined;
-    this.coming = undefined;
-    this.under = undefined;
     this.forgetVariants();
-    this.board.clips.unscroll();
+    this.scrolls.clear();
+    this.set({ playing: false, home: undefined, full: undefined, moved: false, canBack: false });
 
-    if (this.board.page().id !== before.page) {
-      this.board.openPage(before.page);
+    if (this.board.page().id === before.page) {
+      this.board.select(before.selected);
     }
 
-    this.board.setUiHidden(before.uiHidden);
-    this.board.setView(before.view);
-    this.board.select(before.selected);
-    this.board.requestFrame();
-    this.set({ playing: false, canBack: false });
     this.selectionChanged();
     this.board.focusBoard();
   }
 
-  /** Start again: the first screen, nothing opened over it, its scrolls where they start. */
+  /** Start again: the screen as it is drawn, nothing opened over it, its scrolls where they start. */
   restart(): void {
-    const session = this.session;
+    const { session, stage } = this;
 
-    if (!session) {
+    if (!session || !stage) {
       return;
     }
 
     this.forgetVariants();
-    this.board.clips.unscroll();
-    this.scrolled.clear();
-    this.started = undefined;
-    this.under = undefined;
+    this.scrolls.clear();
     session.restart();
-    this.enter(session.screen);
-    this.set({ canBack: false });
+    stage.change('instant', 0);
+    stage.stale();
+    this.set({ canBack: false, moved: false });
   }
 
   /** Back: the frame opened last closed, else the screen before. */
   back(transition: Transition = 'instant', duration = 0): void {
     const session = this.session;
 
-    if (!session?.canBack) {
+    if (session?.canBack) {
+      this.stage?.change(transition, duration);
+      session.back();
+      this.set({ canBack: session.canBack });
+    }
+  }
+
+  /**
+   * setFull
+   *
+   * Args:    full: whether the whole display shows the Play, or its frame on the board
+   * Purpose: the Play goes on from where it is
+   */
+  setFull(full: boolean): void {
+    const { stage } = this;
+
+    if (!stage || full === (stage.full !== undefined)) {
       return;
     }
 
-    const closing = session.overlays.length > 0;
-    this.comeFrom(transition, duration, { leaving: closing });
-    session.back();
-
-    if (!closing || session.overlays.length === 0) {
-      this.under = undefined;
+    if (!full) {
+      this.leftFullAt = performance.now();
     }
 
-    this.enter(session.top);
-    this.set({ canBack: session.canBack });
+    stage.setFull(full);
+    this.set({ full: stage.full });
   }
 
-  /** The screen at its own size, or fitted to the window. */
-  setSize(size: 'fit' | 'actual'): void {
-    this.set({ size });
-    this.hold();
+  /** The keyboard given back to the screen, after a menu had it. */
+  focus(): void {
+    this.stage?.canvas.focus({ preventScroll: true });
   }
+
+  /**
+   * drawn
+   *
+   * Purpose: a frame of the board was drawn: the Play follows the view, and its screens are drawn again
+   *          when the board changed under them (an agent's edit, a chunk loaded)
+   */
+  drawn(): void {
+    const { stage } = this;
+
+    if (!stage) {
+      return;
+    }
+
+    const revision = this.board.revision();
+
+    if (revision !== this.revision) {
+      this.revision = revision;
+      this.measured.clear();
+      stage.stale();
+    }
+
+    stage.follow();
+  }
+
+  // The display given back by the browser itself (Escape, F11)
+  private readonly displayChanged = (): void => {
+    if (!document.fullscreenElement) {
+      this.setFull(false);
+    }
+
+    this.stage?.request();
+  };
+
+  private readonly resized = (): void => {
+    this.stage?.request();
+  };
+
+  // A press on the board, outside the screen: the drawing is back. The buttons and the panels are not
+  // the board
+  private readonly pressedOutside = (event: PointerEvent): void => {
+    const { target } = event;
+
+    if (
+      event.button === 0 &&
+      target instanceof Node &&
+      target !== this.stage?.canvas &&
+      this.board.host.contains(target)
+    ) {
+      this.stop();
+    }
+  };
 
   // The screen selected: the outermost frame holding the object selected
   private selectedScreen(): string | undefined {
@@ -471,443 +592,220 @@ export class BoardPlay {
     return this.pageFrames(page.region)[0]?.key ?? marked;
   }
 
-  // The frames of the page in no frame, from the top left, as the page holds them: their shapes read
-  // in the chunks' bytes, a frame's fields alone made
-  private pageFrames(region: number): { key: string; fields: BrickFields }[] {
-    const frames: { key: string; fields: BrickFields }[] = [];
-    const source = this.board.hitSource;
-    const seen = new Set<string>();
+  /**
+   * pageFrames
+   *
+   * Args:    region: a page's
+   * Returns: its frames in no frame that are not hidden, by key, from the top left
+   */
+  pageFrames(region = this.board.page().region): { key: string; fields: BrickFields }[] {
+    const chunks = this.board.chunks();
 
-    for (const chunk of source.loadedChunks) {
-      const inFrame = new Set<number>();
-      const { parents } = chunk;
+    if (chunks !== this.frames.chunks) {
+      this.frames = { chunks, keys: topFrames(this.board.hitSource.loadedChunks) };
+    }
 
-      for (let n = 0; n < (parents?.index.length ?? 0); n += 1) {
-        if ((parents?.id[n] ?? 0) !== 0) {
-          inFrame.add(parents?.index[n] ?? 0);
-        }
+    const found = new Map<string, BrickFields>();
+    const add = (key: string): void => {
+      const fields = this.board.fieldsOf(key);
+
+      if (
+        isFrame(fields) &&
+        fields.hidden !== true &&
+        (fields.parent ?? null) === null &&
+        insideAt(fields.x, fields.y) === region
+      ) {
+        const id = this.board.idOf(key);
+        found.set(id === undefined ? key : `#${String(id)}`, fields);
       }
+    };
+    this.frames.keys.forEach(add);
 
-      const bytes = new Uint8Array(chunk.instances);
-
-      for (let i = 0; i < chunk.ids.length; i += 1) {
-        if (shapeAt(bytes, i) !== SHAPE_FRAME || inFrame.has(i)) {
-          continue;
-        }
-
-        const key = `#${String(chunk.ids[i] ?? 0)}`;
-        const fields = this.board.fieldsOf(key);
-
-        if (fields && isFrame(fields) && !seen.has(key) && fields.hidden !== true) {
-          seen.add(key);
-          frames.push({ key, fields });
-        }
+    for (const brick of this.board.hitSource.all) {
+      if (brick.fields?.shape === SHAPE_FRAME) {
+        add(brick.key);
       }
     }
 
-    for (const brick of source.all) {
-      const fields = brick.fields;
-
-      if (fields && isFrame(fields) && !seen.has(brick.key) && (fields.parent ?? null) === null) {
-        seen.add(brick.key);
-        frames.push({ key: brick.key, fields });
-      }
-    }
-
-    return frames
-      .filter(
-        ({ fields }) => insideAt(fields.x, fields.y) === region && (fields.parent ?? null) === null,
-      )
+    return [...found]
+      .map(([key, fields]) => ({ key, fields }))
       .sort((a, b) => a.fields.y - b.fields.y || a.fields.x - b.fields.x);
   }
 
-  // A frame shown: its scrolls where they start unless the person moved them, the view held on it
-  private enter(frame: string): void {
-    this.startScrolls(frame);
-    this.hold();
+  /** The links as they were last read: another object once read again. */
+  get currentLinks(): LinkIndex {
+    return this.links;
   }
 
-  // The scrolls of a frame the person has not moved put where they start: when it is shown, and again
-  // as each chunk that holds it arrives, since a screen of another page is shown before its bricks
-  // are loaded, and how far it scrolls is known only with them
-  private startScrolls(frame: string): void {
-    const held = this.chunksHeld();
+  /** The links as the board has them, read once the first is asked for. */
+  get boardLinks(): LinkIndex {
+    void this.load();
+    return this.links;
+  }
 
-    if (frame === this.started && held === this.startedHeld) {
-      return;
+  /**
+   * screenOf
+   *
+   * Args:    key: an object's
+   * Returns: the outermost frame that holds it, by its id when it has one; undefined for none
+   */
+  screenOf(key: string): string | undefined {
+    let screen: string | undefined;
+
+    for (let at = this.board.frameOf(key), depth = 0; at && depth < MOST_DEPTH; depth += 1) {
+      screen = at;
+      at = this.board.frameOf(at);
     }
 
-    this.started = frame;
-    this.startedHeld = held;
+    const id = screen === undefined ? undefined : this.board.idOf(screen);
+    return id === undefined ? screen : `#${String(id)}`;
+  }
 
-    for (const scroller of this.scrollersOf(frame)) {
-      if (!this.scrolled.has(scroller.key)) {
-        this.startScroll(scroller);
+  /**
+   * boxOf
+   *
+   * Args:    key: a frame's
+   * Returns: its box: where the board holds it, else where a link says it is, its chunk not read yet
+   */
+  boxOf(key: string): Rect | undefined {
+    const fields = this.board.fieldsOf(key);
+
+    if (fields) {
+      return rectOf(fields);
+    }
+
+    const id = Number(key.slice(1));
+    const box = this.links.data.links.find((one) => one.target === id && one.box)?.box;
+
+    return box && { minX: box.x, minY: box.y, maxX: box.x + box.width, maxY: box.y + box.height };
+  }
+
+  /**
+   * drawing
+   *
+   * Args:    key: a frame's; scale: pixels a board unit
+   * Returns: it as the board draws it, whatever a Play shows, with its links where they are; undefined
+   *          before the board is shown, or for a frame nothing knows
+   */
+  drawing(key: string, scale: number): (Shot & { box: Rect }) | undefined {
+    const box = this.boxOf(key);
+    const picture = box && this.board.picture(box, Math.round((box.maxX - box.minX) * scale));
+
+    return (
+      picture && {
+        ...picture,
+        box,
+        settled: picture.settled && this.board.fieldsOf(key) !== undefined,
+        press: this.linkedOn(this.links, key, 'press'),
+        hover: this.linkedOn(this.links, key, 'hover'),
       }
-    }
+    );
   }
 
-  private startScroll(scroller: Scroller): void {
-    const more = parseMore(this.board.fieldsOf(scroller.key)?.layoutMore);
-    const start = clampScroll({ x: more.scrollX ?? 0, y: more.scrollY ?? 0 }, scroller.range);
-    const was = this.board.clips.scrollOf(scroller.key);
+  // A screen of the Play drawn aside, its scrolls and its variants laid over the board for that long
+  private shoot(key: string, width: number): Shot | undefined {
+    const box = this.boxOf(key);
 
-    if (start.x !== was.x || start.y !== was.y) {
-      this.board.clips.scroll(scroller.key, start.x, start.y);
-      this.board.requestFrame();
-    }
-  }
-
-  // The box of a frame: where the page holds it, else where its link said it was, else where it was
-  // last shown
-  private boxOf(key: string): Rect | undefined {
-    const fields = this.board.fieldsOf(key);
-
-    if (fields) {
-      return {
-        minX: fields.x,
-        minY: fields.y,
-        maxX: fields.x + fields.width,
-        maxY: fields.y + fields.height,
-      };
-    }
-
-    const id = Number(key.slice(1));
-    const link = this.links.data.links.find((one) => one.target === id && one.box);
-
-    return link?.box
-      ? {
-          minX: link.box.x,
-          minY: link.box.y,
-          maxX: link.box.x + link.box.width,
-          maxY: link.box.y + link.box.height,
-        }
-      : this.places.get(key)?.box;
-  }
-
-  // Where the screen and the frame on top are on the window, and the view that shows them, the
-  // screen that comes moved by `come` (shares of its sides)
-  private placed(
-    come = { x: 0, y: 0 },
-  ): { view: View; screen: Rect; top: Rect; scale: number } | undefined {
-    const session = this.session;
-    const box = session && this.boxOf(session.screen);
-
-    if (!session || !box) {
+    if (!box) {
       return undefined;
     }
 
-    const viewport = this.board.viewport();
-    const scale = fitScale(box, viewport, this.state.size);
-    const width = (box.maxX - box.minX) * scale;
-    const height = (box.maxY - box.minY) * scale;
-    const screen = {
-      minX: (viewport.width - width) / 2,
-      minY: (viewport.height - height) / 2,
-      maxX: (viewport.width + width) / 2,
-      maxY: (viewport.height + height) / 2,
-    };
-    const topKey = session.top;
-    const topBox = topKey === session.screen ? box : this.boxOf(topKey);
-
-    if (!topBox) {
-      return undefined;
+    if (this.board.revision() !== this.revision) {
+      this.measured.clear();
     }
 
-    const top =
-      topKey === session.screen
-        ? screen
-        : overlayPlace(screen, {
-            minX: 0,
-            minY: 0,
-            maxX: (topBox.maxX - topBox.minX) * scale,
-            maxY: (topBox.maxY - topBox.minY) * scale,
-          });
-    const dx = come.x * (top.maxX - top.minX);
-    const dy = come.y * (top.maxY - top.minY);
-    const shown = {
-      minX: top.minX + dx,
-      minY: top.minY + dy,
-      maxX: top.maxX + dx,
-      maxY: top.maxY + dy,
-    };
-    const view = {
-      centerX: topBox.minX - (shown.minX - viewport.width / 2) / scale,
-      centerY: topBox.minY - (shown.minY - viewport.height / 2) / scale,
-      scale,
-    };
+    const { clips } = this.board;
+    let press: readonly Linked[] = [];
+    let hover: readonly Linked[] = [];
+    const picture = this.board.picture(box, width, (draw) => {
+      if (this.laid) {
+        this.board.lay(this.laid);
+      }
 
-    return { view, screen, top: shown, scale };
-  }
+      try {
+        const scrollers = this.measured.get(key) ?? this.scrollersOf(key);
+        this.measured.set(key, scrollers);
 
-  // The view held on the frame on top, the page it is on opened first
-  private hold(): void {
-    const session = this.session;
-
-    if (!session) {
-      return;
-    }
-
-    const page = this.pageOf(session.top);
-
-    if (page !== undefined && page !== this.board.page().id) {
-      this.board.openPage(page);
-      // A page opened gives the board the keyboard: Play takes it back, for its own keys to work and
-      // the board's to do nothing under it
-      this.layer?.focus({ preventScroll: true });
-    }
-
-    const box = this.boxOf(session.top);
-
-    if (box) {
-      this.places.set(session.top, { box, page: page ?? this.board.page().id });
-    }
-
-    this.draw();
-  }
-
-  // The page a frame is on: where it lies when its bricks are loaded, whichever page is shown, else
-  // what its link says, else where it was when it was last shown
-  private pageOf(key: string): number | undefined {
-    const fields = this.board.fieldsOf(key);
-
-    if (fields) {
-      const region = insideAt(fields.x, fields.y);
-      return this.board.pages().find((page) => page.region === region)?.id;
-    }
-
-    return this.linkTo(key)?.targetPage ?? this.places.get(key)?.page;
-  }
-
-  private linkTo(key: string): PlayLink | undefined {
-    const id = Number(key.slice(1));
-    return this.links.data.links.find((one) => one.target === id && one.box);
-  }
-
-  // At each animation frame while Play runs: the view held, the layer drawn
-  private tick(): void {
-    this.loop = requestAnimationFrame(() => {
-      this.loop = undefined;
-
-      if (this.state.playing) {
-        if (this.session) {
-          this.startScrolls(this.session.top);
+        for (const { key: frame, range } of scrollers) {
+          const more = parseMore(this.board.fieldsOf(frame)?.layoutMore);
+          const wanted = this.scrolls.get(frame) ?? { x: more.scrollX ?? 0, y: more.scrollY ?? 0 };
+          const { x, y } = clampScroll(wanted, range);
+          clips.scroll(frame, x, y);
         }
 
-        this.draw();
-        this.tick();
+        // Where each is drawn, once every scroll is set: one within another moves with it
+        this.scrollers.set(
+          key,
+          scrollers.map((scroller) => ({ ...scroller, box: this.drawnBox(scroller.key) })),
+        );
+        draw();
+        press = this.linkedOn(this.index, key, 'press');
+        hover = this.linkedOn(this.index, key, 'hover');
+      } finally {
+        clips.unscroll();
+
+        if (this.laid) {
+          this.board.lay(NO_BRICKS);
+        }
       }
     });
+    // What was laid and taken away is no change of the board
+    this.revision = this.board.revision();
+
+    return picture && { ...picture, press, hover };
   }
 
-  private draw(): void {
-    const layer = this.layer;
-    const coming = this.coming;
-    const now = performance.now();
-    const t = coming ? (coming.duration > 0 ? (now - coming.start) / coming.duration : 1) : 1;
-    const moment = coming ? momentOf(coming.transition, t) : momentOf('instant', 1);
+  // Where a brick is drawn: its box, moved by the frames that scroll
+  private drawnBox(key: string): Rect {
+    const fields = this.board.fieldsOf(key);
 
-    if (coming && t >= 1) {
-      this.coming = undefined;
+    if (!fields) {
+      return { minX: 0, minY: 0, maxX: 0, maxY: 0 };
     }
 
-    const still = coming?.under === true || coming?.leaving === true ? { x: 0, y: 0 } : undefined;
-    const placed = this.placed(still ?? { x: moment.comeX, y: moment.comeY });
+    const { clips } = this.board;
+    const shift = clips.shiftOf(clips.slotFor(key, fields));
+    const box = rectOf(fields);
 
-    if (!layer || !placed) {
-      return;
-    }
-
-    const view = this.board.view();
-
-    if (
-      view.centerX !== placed.view.centerX ||
-      view.centerY !== placed.view.centerY ||
-      view.scale !== placed.view.scale
-    ) {
-      this.board.setView(placed.view);
-    }
-
-    const viewport = this.board.viewport();
-    const ratio = window.devicePixelRatio || 1;
-    const width = Math.round(viewport.width * ratio);
-    const height = Math.round(viewport.height * ratio);
-
-    if (layer.width !== width || layer.height !== height) {
-      layer.width = width;
-      layer.height = height;
-    }
-
-    const context = layer.getContext('2d');
-
-    if (!context) {
-      return;
-    }
-
-    context.setTransform(ratio, 0, 0, ratio, 0, 0);
-    context.globalAlpha = 1;
-    context.fillStyle = SURROUND;
-    context.fillRect(0, 0, viewport.width, viewport.height);
-
-    // The screen under a frame opened over it, dimmed
-    if (this.under && this.session && this.session.overlays.length > 0) {
-      const { canvas, rect } = this.under;
-      context.drawImage(canvas, rect.minX, rect.minY, rect.maxX - rect.minX, rect.maxY - rect.minY);
-      context.fillStyle = DIMMED;
-      context.fillRect(rect.minX, rect.minY, rect.maxX - rect.minX, rect.maxY - rect.minY);
-    }
-
-    const { top } = placed;
-    context.clearRect(top.minX, top.minY, top.maxX - top.minX, top.maxY - top.minY);
-
-    // What was shown before, going
-    if (coming?.from && this.coming) {
-      const { rect } = coming;
-      const w = rect.maxX - rect.minX;
-      const h = rect.maxY - rect.minY;
-      const leaving = coming.leaving ? momentOf(coming.transition, t) : moment;
-      const goX = coming.leaving ? -leaving.goX : leaving.goX;
-      const goY = coming.leaving ? -leaving.goY : leaving.goY;
-      const alpha = coming.transition === 'fade' ? leaving.goAlpha : coming.under ? 0 : 1;
-
-      if (alpha > 0) {
-        context.globalAlpha = alpha;
-        context.drawImage(coming.from, rect.minX + goX * w, rect.minY + goY * h, w, h);
-        context.globalAlpha = 1;
-      }
-    }
-
-    // Where the links are, for a moment after a press that met none
-    if (now < this.flashUntil) {
-      context.fillStyle = FLASH;
-      context.strokeStyle = FLASH_EDGE;
-      context.lineWidth = 1.5;
-
-      for (const one of this.linkedOn(this.session?.top, 'press')) {
-        const a = boardToScreen(placed.view, viewport, { x: one.box.minX, y: one.box.minY });
-        const b = boardToScreen(placed.view, viewport, { x: one.box.maxX, y: one.box.maxY });
-        context.fillRect(a.x, a.y, b.x - a.x, b.y - a.y);
-        context.strokeRect(a.x, a.y, b.x - a.x, b.y - a.y);
-      }
-    }
-  }
-
-  // What is shown in the screen's place now, kept while the next comes
-  private captureShown(): { canvas: HTMLCanvasElement | undefined; rect: Rect } | undefined {
-    const placed = this.placed();
-
-    if (!placed) {
-      return undefined;
-    }
-
-    const { screen, top } = placed;
-    const live = this.board.snapshot(top);
-
-    if (!this.under || top === screen) {
-      return { canvas: live, rect: top };
-    }
-
-    // The screen under, dimmed, and the frame over it, in one picture of the screen
-    const ratio = window.devicePixelRatio || 1;
-    const canvas = document.createElement('canvas');
-    canvas.width = Math.round((screen.maxX - screen.minX) * ratio);
-    canvas.height = Math.round((screen.maxY - screen.minY) * ratio);
-    const context = canvas.getContext('2d');
-
-    if (context) {
-      context.drawImage(this.under.canvas, 0, 0, canvas.width, canvas.height);
-      context.fillStyle = DIMMED;
-      context.fillRect(0, 0, canvas.width, canvas.height);
-
-      if (live) {
-        context.drawImage(
-          live,
-          (top.minX - screen.minX) * ratio,
-          (top.minY - screen.minY) * ratio,
-          (top.maxX - top.minX) * ratio,
-          (top.maxY - top.minY) * ratio,
-        );
-      }
-    }
-
-    return { canvas, rect: screen };
-  }
-
-  private comeFrom(
-    transition: Transition,
-    duration: number,
-    how: { under?: boolean; leaving?: boolean } = {},
-  ): void {
-    if (transition === 'instant' || duration <= 0) {
-      this.coming = undefined;
-      return;
-    }
-
-    const shown = how.leaving === true ? this.topShown() : this.captureShown();
-
-    this.coming = shown && {
-      from: shown.canvas,
-      rect: shown.rect,
-      transition,
-      start: performance.now(),
-      duration,
-      under: how.under === true,
-      leaving: how.leaving === true,
+    return {
+      minX: box.minX + shift.x,
+      minY: box.minY + shift.y,
+      maxX: box.maxX + shift.x,
+      maxY: box.maxY + shift.y,
     };
-  }
-
-  // The frame on top alone, as it is drawn now
-  private topShown(): { canvas: HTMLCanvasElement | undefined; rect: Rect } | undefined {
-    const placed = this.placed();
-    return placed && { canvas: this.board.snapshot(placed.top), rect: placed.top };
   }
 
   // ---- Links taken -----------------------------------------------------------------------------
 
   // A link taken
   private take(link: PlayLink): void {
-    const session = this.session;
+    const { session, stage } = this;
 
-    if (!session || !isPlayable(link)) {
+    if (!session || !stage || !isPlayable(link)) {
       return;
     }
 
     const transition = link.transition ?? 'instant';
-    const duration = link.duration ?? 200;
+    const duration = link.duration ?? DEFAULT_DURATION;
     const target = link.target === undefined ? undefined : `#${String(link.target)}`;
 
     switch (link.action) {
       case 'screen':
-        if (target !== undefined && target !== session.screen) {
-          this.comeFrom(transition, duration);
-          this.under = undefined;
+        if (target !== undefined && (target !== session.screen || session.overlays.length > 0)) {
+          stage.change(transition, duration);
           session.go(target);
-          this.enter(target);
         }
         break;
       case 'overlay':
         if (target !== undefined && target !== session.top) {
-          const shown = this.captureShown();
-          this.comeFrom(transition, duration, { under: true });
-
-          if (session.overlays.length === 0 && shown?.canvas) {
-            this.under = { canvas: shown.canvas, rect: shown.rect };
-          }
-
+          stage.change(transition, duration);
           session.open(target);
-          this.enter(target);
         }
         break;
       case 'close':
         if (session.overlays.length > 0) {
-          this.comeFrom(transition, duration, { leaving: true });
+          stage.change(transition, duration);
           session.close();
-
-          if (session.overlays.length === 0) {
-            this.under = undefined;
-          }
-
-          this.enter(session.top);
         }
         break;
       case 'back':
@@ -919,6 +817,7 @@ export class BoardPlay {
           const page = link.target;
           this.stop();
           this.board.openPage(page);
+          return;
         }
         break;
       case 'variant':
@@ -931,7 +830,7 @@ export class BoardPlay {
         break;
     }
 
-    this.set({ canBack: session.canBack });
+    this.set({ canBack: session.canBack, moved: true });
   }
 
   // The links as they are shown: those of the variants switched, else the board's
@@ -939,7 +838,7 @@ export class BoardPlay {
     return this.shownLinks ?? this.links;
   }
 
-  // The variants switched drawn over the page, once the server says what they show; what is shown
+  // The variants switched shown on the screens, once the server says what they are; what is shown
   // stays as it is when it cannot
   private showVariants(): void {
     const session = this.session;
@@ -961,50 +860,26 @@ export class BoardPlay {
         { links: shown.links, starts: this.links.data.starts },
         names,
       );
-      this.board.lay(bricks);
-      this.measureAgain(session.top);
+      this.laid = bricks;
+      this.measured.clear();
+      this.stage?.stale();
     });
   }
 
   // The variants as the board has them again
   private forgetVariants(): void {
     this.asked += 1;
-
-    if (this.shownLinks) {
-      this.shownLinks = undefined;
-      this.scrollers.clear();
-      this.board.lay(NO_BRICKS);
-    }
+    this.shownLinks = undefined;
+    this.laid = undefined;
   }
 
-  // What scrolls on a frame whose contents changed found again: each where it was, within its new
-  // range, and a frame that was not there where its scroll starts
-  private measureAgain(frame: string): void {
-    const known = new Set([...this.scrollers.values()].flat().map(({ key }) => key));
-    this.scrollers.clear();
-
-    for (const scroller of this.scrollersOf(frame)) {
-      if (known.has(scroller.key)) {
-        this.scrollBy(scroller, 0, 0);
-      } else {
-        this.startScroll(scroller);
-      }
-    }
-  }
-
-  // The objects with a link of an event on a frame, where they are drawn
-  private linkedOn(frame: string | undefined, event: PlayEvent): Linked[] {
-    if (frame === undefined) {
-      return [];
-    }
-
+  // The objects of a frame with a link of an event, where they are drawn, the topmost last
+  private linkedOn(index: LinkIndex, frame: string, event: PlayEvent): Linked[] {
     const linked: Linked[] = [];
     const clips = this.board.clips;
 
-    for (const key of this.index.keys) {
-      const link = this.index.at(key)?.[event];
-
-      if (!isPlayable(link)) {
+    for (const key of index.keys) {
+      if (!isPlayable(index.at(key)?.[event])) {
         continue;
       }
 
@@ -1014,31 +889,25 @@ export class BoardPlay {
         continue;
       }
 
-      const slot = clips.slotFor(key, fields);
-      const shift = clips.shiftOf(slot);
-      const cut = clips.clipsOf(slot);
+      const cut = [...clips.clipsOf(clips.slotFor(key, fields))];
       linked.push({
         key,
-        box: {
-          minX: fields.x + shift.x,
-          minY: fields.y + shift.y,
-          maxX: fields.x + shift.x + fields.width,
-          maxY: fields.y + shift.y + fields.height,
-        },
+        box: this.drawnBox(key),
         seen: (x, y) => seenThrough(cut, x, y),
         rank: fields.order,
       });
     }
 
-    return linked;
+    return linked.sort((a, b) => a.rank - b.rank);
   }
 
   // Whether a frame holds an object, at any depth, or is it
   private holds(frame: string, key: string): boolean {
+    const id = this.board.idOf(frame);
     let at: string | undefined = key;
 
     for (let depth = 0; at !== undefined && depth < MOST_DEPTH; depth += 1) {
-      if (at === frame) {
+      if (at === frame || (id !== undefined && this.board.idOf(at) === id)) {
         return true;
       }
 
@@ -1050,20 +919,6 @@ export class BoardPlay {
 
   // The frames of a frame that scroll, itself included, the deepest first
   private scrollersOf(frame: string): readonly Scroller[] {
-    const held = this.chunksHeld();
-
-    // What a frame holds may still be loading when Play shows it: told again with each chunk
-    if (held !== this.scrollersHeld) {
-      this.scrollers.clear();
-      this.scrollersHeld = held;
-    }
-
-    const known = this.scrollers.get(frame);
-
-    if (known) {
-      return known;
-    }
-
     const found: Scroller[] = [];
     const queue: { key: string; depth: number }[] = [{ key: frame, depth: 0 }];
 
@@ -1079,10 +934,12 @@ export class BoardPlay {
       const axes = parseMore(fields.layoutMore).scroll;
 
       if (axes !== undefined && fields.clip === true) {
+        const box = rectOf(fields);
         found.push({
           key,
+          box,
           axes,
-          range: scrollRange(axes, rectOf(fields), this.contentsOf(children)),
+          range: scrollRange(axes, box, this.contentsOf(children)),
           depth,
         });
       }
@@ -1094,22 +951,37 @@ export class BoardPlay {
       }
     }
 
-    found.sort((a, b) => b.depth - a.depth);
-    const scrollers = found.length === 0 ? NO_SCROLLERS : found;
-    this.scrollers.set(frame, scrollers);
-
-    return scrollers;
+    return found.length === 0 ? NO_SCROLLERS : found.sort((a, b) => b.depth - a.depth);
   }
 
-  // A number that changes with the chunks loaded
-  private chunksHeld(): number {
-    let held = 0;
+  /**
+   * nameOf
+   *
+   * Args:    key: a frame's
+   * Returns: the name it is called by: its own, else its title's first line
+   */
+  nameOf(key: string): string {
+    const fields = this.board.fieldsOf(key);
+    return fields?.name ?? (firstLine(fields?.text ?? '') || 'Screen');
+  }
 
-    for (const { cx, cy } of this.board.hitSource.loadedChunks) {
-      held = (held + Math.imul(cx + 1, 73_856_093) + Math.imul(cy + 1, 19_349_663)) | 0;
-    }
-
-    return held;
+  /**
+   * lost
+   *
+   * Args:    key: a screen's
+   * Returns: what it uses that a downloaded page does not carry: a frame that scrolls, an object that
+   *          changes a variant
+   */
+  lost(key: string): { scroll: boolean; variant: boolean } {
+    return {
+      scroll: this.scrollersOf(key).some(({ range }) => range.x > 0 || range.y > 0),
+      variant: [...this.links.keys].some(
+        (one) =>
+          (this.links.at(one)?.press?.action === 'variant' ||
+            this.links.at(one)?.hover?.action === 'variant') &&
+          this.holds(key, one),
+      ),
+    };
   }
 
   // The box of a frame's children, those that stay in place left out
@@ -1139,88 +1011,76 @@ export class BoardPlay {
 
   // The frame that scrolls under a board point along an axis, the deepest; undefined for none
   private scrollerAt(x: number, y: number, along: 'x' | 'y' | 'any'): Scroller | undefined {
-    const session = this.session;
+    const top = this.session?.top;
 
-    if (!session) {
-      return undefined;
-    }
-
-    const clips = this.board.clips;
-
-    return this.scrollersOf(session.top).find((scroller) => {
-      if ((along === 'x' && scroller.range.x === 0) || (along === 'y' && scroller.range.y === 0)) {
-        return false;
-      }
-
-      if (along === 'any' && scroller.range.x === 0 && scroller.range.y === 0) {
-        return false;
-      }
-
-      const fields = this.board.fieldsOf(scroller.key);
-
-      if (!fields) {
-        return false;
-      }
-
-      const shift = clips.shiftOf(clips.slotFor(scroller.key, fields));
-      const minX = fields.x + shift.x;
-      const minY = fields.y + shift.y;
-
-      return x >= minX && x <= minX + fields.width && y >= minY && y <= minY + fields.height;
-    });
+    return (top === undefined ? NO_SCROLLERS : (this.scrollers.get(top) ?? NO_SCROLLERS)).find(
+      ({ box, range }) =>
+        (along === 'x' ? range.x > 0 : along === 'y' ? range.y > 0 : range.x > 0 || range.y > 0) &&
+        inside(box, { x, y }),
+    );
   }
 
-  private scrollBy(scroller: Scroller, dx: number, dy: number): void {
-    const clips = this.board.clips;
-    const was = clips.scrollOf(scroller.key);
-    const next = clampScroll({ x: was.x + dx, y: was.y + dy }, scroller.range);
+  private scrollBy({ key, range }: Scroller, dx: number, dy: number): void {
+    const more = parseMore(this.board.fieldsOf(key)?.layoutMore);
+    const was = clampScroll(
+      this.scrolls.get(key) ?? { x: more.scrollX ?? 0, y: more.scrollY ?? 0 },
+      range,
+    );
+    const next = clampScroll({ x: was.x + dx, y: was.y + dy }, range);
 
     if (next.x !== was.x || next.y !== was.y) {
-      this.scrolled.add(scroller.key);
-      clips.scroll(scroller.key, next.x, next.y);
-      this.board.requestFrame();
+      this.scrolls.set(key, next);
+      this.stage?.stale(this.session?.top);
+      this.set({ moved: true });
     }
   }
 
-  // ---- The layer's input -----------------------------------------------------------------------
+  // ---- The input on the screen -----------------------------------------------------------------
 
-  private makeLayer(): HTMLCanvasElement {
-    const layer = document.createElement('canvas');
-    layer.className = 'play-layer';
-    layer.tabIndex = 0;
-    layer.setAttribute('aria-label', 'Play: press the screen; Escape closes');
-    const boardPoint = (event: { clientX: number; clientY: number }): { x: number; y: number } => {
-      const bounds = layer.getBoundingClientRect();
-      return screenToBoard(this.board.view(), this.board.viewport(), {
-        x: event.clientX - bounds.left,
-        y: event.clientY - bounds.top,
-      });
-    };
-
+  private listen(layer: HTMLCanvasElement): void {
     layer.addEventListener('keydown', (event) => {
       // None for the window's shortcuts either: Alt+Left would go to the page before as well
       event.stopPropagation();
 
       if (event.key === 'Escape') {
         event.preventDefault();
-        this.stop();
+
+        if (this.stage?.full) {
+          this.setFull(false);
+        } else if (performance.now() - this.leftFullAt > LEFT_FULL_MS) {
+          this.stop();
+        }
       } else if (event.key === 'Backspace' || (event.altKey && event.key === 'ArrowLeft')) {
         event.preventDefault();
         this.back();
+      } else if (event.ctrlKey && event.altKey && event.code === 'KeyP') {
+        event.preventDefault();
+        this.stop();
       }
     });
     layer.addEventListener('pointerdown', (event) => {
+      // The other buttons move the board, as beside the screen
+      if (event.button !== 0) {
+        this.passOn(event);
+        return;
+      }
+
+      const at = this.stage?.boardPoint(event.clientX, event.clientY);
       layer.setPointerCapture(event.pointerId);
-      const at = boardPoint(event);
       this.pressed = {
         x: event.clientX,
         y: event.clientY,
-        scroller: this.scrollerAt(at.x, at.y, 'any'),
+        scroller: at && this.scrollerAt(at.x, at.y, 'any'),
         dragging: false,
       };
     });
     layer.addEventListener('pointermove', (event) => {
-      const pressed = this.pressed;
+      const { pressed } = this;
+      const at = this.stage?.boardPoint(event.clientX, event.clientY);
+
+      if (!at) {
+        return;
+      }
 
       if (pressed?.scroller) {
         const dx = event.clientX - pressed.x;
@@ -1228,8 +1088,7 @@ export class BoardPlay {
 
         if (pressed.dragging || Math.hypot(dx, dy) > DRAG_PX) {
           pressed.dragging = true;
-          const scale = this.board.view().scale;
-          this.scrollBy(pressed.scroller, -dx / scale, -dy / scale);
+          this.scrollBy(pressed.scroller, -dx / at.scale, -dy / at.scale);
           pressed.x = event.clientX;
           pressed.y = event.clientY;
         }
@@ -1237,14 +1096,15 @@ export class BoardPlay {
         return;
       }
 
-      this.hover(boardPoint(event));
+      layer.style.cursor = linkAt(this.stage?.topShot?.press ?? [], at.x, at.y) ? 'pointer' : '';
+      this.hover(at);
     });
     layer.addEventListener('pointerup', (event) => {
-      const pressed = this.pressed;
+      const { pressed } = this;
       this.pressed = undefined;
 
-      if (pressed?.dragging !== true) {
-        this.press(boardPoint(event));
+      if (pressed && !pressed.dragging) {
+        this.press(this.stage?.boardPoint(event.clientX, event.clientY));
       }
     });
     layer.addEventListener('pointercancel', () => {
@@ -1254,52 +1114,57 @@ export class BoardPlay {
       'wheel',
       (event) => {
         event.preventDefault();
-        const at = boardPoint(event);
-        const scale = this.board.view().scale;
+        const at = this.stage?.boardPoint(event.clientX, event.clientY);
         const across = event.shiftKey ? event.deltaY : event.deltaX;
         const down = event.shiftKey ? 0 : event.deltaY;
-        const scroller = this.scrollerAt(at.x, at.y, Math.abs(across) > Math.abs(down) ? 'x' : 'y');
+        const scroller =
+          at &&
+          !event.ctrlKey &&
+          this.scrollerAt(at.x, at.y, Math.abs(across) > Math.abs(down) ? 'x' : 'y');
 
         if (scroller) {
           const lines = event.deltaMode === 1 ? 16 : 1;
-          this.scrollBy(scroller, (across * lines) / scale, (down * lines) / scale);
+          this.scrollBy(scroller, (across * lines) / at.scale, (down * lines) / at.scale);
+        } else if (!this.stage?.full) {
+          this.passOn(event);
         }
       },
       { passive: false },
     );
-
-    return layer;
   }
 
-  private press(at: { x: number; y: number }): void {
-    const session = this.session;
+  // An event the screen does not take given to the board under it: its view moves
+  private passOn(event: PointerEvent | WheelEvent): void {
+    const board = this.board.host.querySelector('canvas:not(.play-layer)');
+    board?.dispatchEvent(
+      event instanceof WheelEvent
+        ? new WheelEvent(event.type, event)
+        : new PointerEvent(event.type, event),
+    );
+  }
 
-    if (!session) {
+  private press(at: { x: number; y: number; inside: boolean } | undefined): void {
+    const { session, stage } = this;
+
+    if (!session || !stage || !at) {
       return;
     }
 
-    const met = linkAt(this.linkedOn(session.top, 'press'), at.x, at.y);
+    const met = at.inside ? linkAt(stage.topShot?.press ?? [], at.x, at.y) : undefined;
     const link = met && this.index.at(met.key)?.press;
 
     if (link) {
       this.take(link);
-      return;
-    }
-
-    // A press beside a frame opened over the screen closes it
-    const placed = this.placed();
-    const top = placed && this.boxOf(session.top);
-
-    if (top && session.overlays.length > 0 && !inside(top, at)) {
+    } else if (!at.inside && session.overlays.length > 0) {
+      // A press beside a frame opened over the screen closes it
       this.take({ brick: 0, event: 'press', action: 'close' });
-      return;
+    } else {
+      stage.flash();
     }
-
-    this.flashUntil = performance.now() + FLASH_MS;
   }
 
-  private hover(at: { x: number; y: number }): void {
-    const met = linkAt(this.linkedOn(this.session?.top, 'hover'), at.x, at.y);
+  private hover(at: { x: number; y: number; inside: boolean }): void {
+    const met = at.inside ? linkAt(this.stage?.topShot?.hover ?? [], at.x, at.y) : undefined;
 
     if (met?.key === this.hovered) {
       return;
@@ -1431,12 +1296,11 @@ export class BoardPlay {
   /**
    * setFirst
    *
-   * Args:    first: whether the frame selected is its page's first screen
+   * Args:    first: whether the frame is its page's first screen; id: a frame's, the one selected when
+   *          left out
    * Purpose: written through the API, as one step of the history
    */
-  setFirst(first: boolean): void {
-    const id = this.state.selected?.id;
-
+  setFirst(first: boolean, id = this.state.selected?.id): void {
     if (id === undefined) {
       return;
     }

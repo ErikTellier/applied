@@ -118,11 +118,11 @@ const layers = loadedOnce(() =>
 const ContextMenu = lazy(() =>
   import('../ui/shell/context-menu.js').then((module) => ({ default: module.ContextMenu })),
 );
-// Play's bar, fetched as the board is shown, outside the first script, to be there when Play starts. Not by
+// The bars above the screens, fetched as the board is shown, outside the first script. Not by
 // React.lazy: React spaces out what it reveals, and this one, which shows nothing yet, would hold back
 // the inspector, whose arrival moves the board's middle
-const playBar = loadedOnce(() =>
-  import('../ui/shell/play-bar.js').then((module) => module.PlayBar),
+const screenBars = loadedOnce(() =>
+  import('../ui/screens/screen-bars.js').then((module) => module.ScreenBars),
 );
 // What is written and dragged on a database page (docs/specs/database-diagram.md, items 5 to 11), over its
 // board; not by React.lazy either, for the same reason
@@ -1224,8 +1224,10 @@ function Shell({
             )}
             {/* A page of the lists over the board: its card's tile where it would land */}
             {cardDrop && <cardDropTile.Slot drop={cardDrop} />}
-            {/* Play's bar (docs/specs/variables-and-prefabs.md, item 34) */}
-            {engine && <playBar.Slot play={engine.play} />}
+            {/* The bars above the screens (docs/specs/one-simple-app.md, C) */}
+            {engine && !hidden && !variablesPage && (
+              <screenBars.Slot board={engine.screens} play={engine.play} />
+            )}
             {/* The blocks that calculate (docs/specs/formulas.md, step 3): none over a
                 variables page, whose engine sleeps, so that no loop follows the board's view there */}
             {engine && (

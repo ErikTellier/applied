@@ -385,6 +385,9 @@ export class BoardRenderer {
   isRead: (brick: number) => boolean = () => false;
   /** Called when what the shell shows may have changed: the description, the saving's state. */
   onShell: () => void = () => undefined;
+  /** Called once a frame is drawn, which happens only when something changed: what stands over the
+   * board follows it (docs/specs/one-simple-app.md, C). Not for a picture taken aside. */
+  onDrawn: () => void = () => undefined;
   /** Called when the selection changes (the inspector follows it). */
   onSelection: () => void = () => undefined;
   private readonly overlay: SelectionOverlay;
@@ -398,6 +401,10 @@ export class BoardRenderer {
   private htmlTexts: HtmlTexts | undefined;
   // While a snapshot is drawn the GPU draws the texts, which the browser's are not part of
   private gpuTexts = false;
+  // While a picture is taken aside (picture): neither the dots, the selection nor onDrawn, and
+  // whether all it shows was there
+  private aside = false;
+  private settled = false;
   private chunksVersion = 0;
   // The dots under the board (docs/specs/interface-shell.md), made once PixiJS is initialised
   private grid: BoardGrid | undefined;
@@ -630,51 +637,108 @@ export class BoardRenderer {
     return this.live;
   }
 
+  /** A number that changes with what the board holds: its edits and its chunks. */
+  get revision(): number {
+    return this.live.edits + this.chunksVersion;
+  }
+
+  /** The chunks put on the GPU so far. */
+  get chunksRevision(): number {
+    return this.chunksVersion;
+  }
+
+  /** The colour behind the board now, 0xRRGGBB. */
+  get ground(): number {
+    return this.background;
+  }
+
   /**
-   * snapshot
+   * picture
    *
-   * Args:    rect: a part of the canvas, in CSS pixels
-   * Returns: that part as it is drawn now, the frame drawn first, in a canvas of its own at the
-   *          device's pixels; undefined before the board is shown
-   * Purpose: what Play keeps of a screen while the next comes (docs/specs/variables-and-prefabs.md,
-   *          item 33): the drawing buffer is read in the task it is drawn in, before it is shown
+   * Args:    box: a part of the plane, on any page; width: the picture's, in its own pixels; around:
+   *          what is set before it is drawn and put back after, for a Play's scrolls and variants
+   * Returns: that part drawn aside, as the board draws it but without the dots nor the selection, its
+   *          texts by the GPU, and whether all it shows was there: a picture, an icon, a font or the
+   *          bricks may still be loading, and it is to be asked for again; undefined before the board
+   *          is shown
+   * Purpose: what a Play shows in a frame and what is downloaded (docs/specs/one-simple-app.md, C). The
+   *          board's own canvas is lent for it, a part of PICTURE_SIDE at a time so that any size is
+   *          exact, then the frame shown is drawn again in the same task: nobody sees it
    */
-  snapshot(rect: Rect): HTMLCanvasElement | undefined {
-    if (!this.ready) {
+  picture(
+    box: Rect,
+    width: number,
+    around: (draw: () => void) => void = (draw) => {
+      draw();
+    },
+  ): { canvas: HTMLCanvasElement; settled: boolean } | undefined {
+    if (!this.ready || this.asleep) {
       return undefined;
     }
 
+    const { view } = this;
+    const { width: screenWidth, height: screenHeight } = this.viewport;
+    const ratio = this.gl.resolution;
+    const scale = width / (box.maxX - box.minX);
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = Math.max(1, Math.round((box.maxY - box.minY) * scale));
+    const context = canvas.getContext('2d');
+    // The canvas lent as it is when the picture fits in it: a size changed is a buffer made again
+    const fits =
+      ratio === 1 && canvas.width <= screenWidth && canvas.height <= Math.floor(screenHeight);
+    const across = fits ? screenWidth : Math.min(PICTURE_SIDE, canvas.width);
+    const down = fits ? screenHeight : Math.min(PICTURE_SIDE, canvas.height);
+    // Set in the function below, which the type checker does not follow
+    let settled = true as boolean;
+    this.aside = true;
     this.gpuTexts = true;
 
     try {
-      this.draw();
+      if (!fits) {
+        this.gl.resize(across, down, 1);
+      }
+
+      around(() => {
+        for (let y = 0; y < canvas.height; y += down) {
+          for (let x = 0; x < canvas.width; x += across) {
+            this.view = {
+              centerX: box.minX + (x + across / 2) / scale,
+              centerY: box.minY + (y + down / 2) / scale,
+              scale,
+            };
+            this.draw();
+            settled &&= this.settled;
+            context?.drawImage(this.gl.canvas, x, y);
+          }
+        }
+      });
     } finally {
       this.gpuTexts = false;
-      // The next frame is the browser's texts again
-      this.requestFrame();
+
+      if (!fits) {
+        this.gl.resize(screenWidth, screenHeight, ratio);
+      }
+
+      this.view = view;
+      this.draw();
+      this.aside = false;
     }
 
-    const ratio = this.gl.resolution;
-    const copy = document.createElement('canvas');
-    const width = Math.max(1, Math.round((rect.maxX - rect.minX) * ratio));
-    const height = Math.max(1, Math.round((rect.maxY - rect.minY) * ratio));
-    copy.width = width;
-    copy.height = height;
-    copy
-      .getContext('2d')
-      ?.drawImage(
-        this.gl.canvas,
-        Math.round(rect.minX * ratio),
-        Math.round(rect.minY * ratio),
-        width,
-        height,
-        0,
-        0,
-        width,
-        height,
-      );
+    return { canvas, settled: settled && this.loadedWithin(box) };
+  }
 
-    return copy;
+  // Whether all that the frame just drawn shows was there to be drawn
+  private allThere(more: boolean): boolean {
+    return (
+      !more &&
+      this.arrived.length === 0 &&
+      !this.images.busy &&
+      !this.icons.busy &&
+      (!this.fontAsked || this.brickFont?.faces.complete === true) &&
+      (!this.effectsAsked || this.effects !== undefined) &&
+      (!this.backdropAsked || this.backdrop?.ready === true)
+    );
   }
 
   /**
@@ -1515,7 +1579,18 @@ export class BoardRenderer {
     const drawCalls = drawn.calls;
     this.styled.holdBack();
     this.effects?.holdBack();
-    this.renderStage(viewport);
+
+    if (this.gpuTexts && this.aside && this.grid) {
+      this.settled = this.allThere(more);
+      this.grid.mesh.renderable = false;
+      this.overlay.layer.renderable = false;
+      this.renderStage(viewport);
+      this.grid.mesh.renderable = true;
+      this.overlay.layer.renderable = true;
+    } else {
+      this.renderStage(viewport);
+    }
+
     this.stats.drawCalls = drawCalls;
     this.stats.liveBricks = this.editor.live;
     this.stats.pendingChanges = this.editor.pending;
@@ -1534,6 +1609,10 @@ export class BoardRenderer {
     // beyond this frame's budget) drawn at the next one
     if (this.arrived.length > 0 || more || this.editor.arrows.working) {
       this.requestFrame();
+    }
+
+    if (!this.aside) {
+      this.onDrawn();
     }
   }
 
@@ -2549,6 +2628,9 @@ export class BoardRenderer {
 }
 
 const NO_RECTS: readonly Rect[] = [];
+
+// The side of the parts a picture is drawn in, in pixels: every graphics card holds it
+const PICTURE_SIDE = 2_048;
 
 /**
  * boundsOf
