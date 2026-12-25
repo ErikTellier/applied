@@ -57,7 +57,7 @@ test('tries a colour from the bar beside the object, then sets it in one step', 
     const screen = await viewAt(page, made.x + 88, made.y + 36);
     const centre = onScreen(screen, made.x + 88, made.y + 36);
     await page.mouse.click(centre.x, centre.y);
-    await expect(bar(page).getByRole('button')).toHaveCount(5);
+    await expect(bar(page).getByRole('button')).toHaveCount(6);
     await bar(page).getByRole('button', { name: 'Fill' }).click();
 
     const sent: string[] = [];

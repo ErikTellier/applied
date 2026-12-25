@@ -41,6 +41,8 @@ export interface InspectorActions {
   onPictureFill?: (file: File) => void;
   /** The crop of the picture selected opened on the board (docs/specs/inspector-looks.md). */
   onCrop?: () => void;
+  /** The address of the object selected alone copied (docs/specs/one-simple-app.md, item 26). */
+  onCopyLink?: () => void;
   onPortal?: (action: PortalAction) => void;
   onAlign?: (edge: AlignEdge) => void;
   onDistribute?: (axis: DistributeAxis) => void;

@@ -14,6 +14,7 @@ import {
   AlignTopsIcon,
   DistributeAcrossIcon,
   DistributeDownIcon,
+  LinkIcon,
 } from '../shell/selection-icons.js';
 import { IconButton, ICONS, Popover, Section } from './controls.js';
 import type { InspectorActions } from './shared.js';
@@ -136,6 +137,9 @@ export function ArrangeSection({
           icon={<LockIcon open={locked} />}
           press={actions.onLock}
         />
+        {actions.onCopyLink && !('kind' in state) && state.count === 1 && (
+          <IconButton label="Copy the link" icon={<LinkIcon />} press={actions.onCopyLink} />
+        )}
         <IconButton
           label="Move to new page (Ctrl+Alt+F)"
           icon={<MoveToIcon />}

@@ -1049,6 +1049,10 @@ function Shell({
       on.distribute(axis);
       keyboardBack();
     },
+    onCopyLink: () => {
+      void navigator.clipboard.writeText(on.objectLink() ?? '').catch(() => undefined);
+      keyboardBack();
+    },
     onPortal: (action) => {
       on.portalAction(action);
       keyboardBack();
