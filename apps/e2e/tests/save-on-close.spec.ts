@@ -5,8 +5,8 @@
 // Playwright instead would never reach the server, which is not what happens to a person.
 import { DatabaseSync } from 'node:sqlite';
 import type { BrickFields } from '@applied/contracts/change';
-import { query, savedChanges } from '../support/board-view.js';
-import { brick, emptyCorner, remove } from '../support/test-bricks.js';
+import { query, savedChanges, viewAt } from '../support/board-view.js';
+import { brick, emptyCorner, fieldsOn, onScreen, remove } from '../support/test-bricks.js';
 import { expect, test, type Page } from '../support/test.js';
 import { E2E } from '../servers.js';
 
@@ -182,6 +182,184 @@ test('asks before the page goes when what waits is too large for its last reques
     await remove(
       page.isClosed() ? await page.context().newPage() : page,
       (await rowsOf(name)).map(({ id }) => id),
+    );
+  }
+});
+
+test("keeps a box's text still being typed when the page is closed", async ({ page }) => {
+  const corner = await emptyCorner();
+  await page.goto('/?stats');
+  await page.waitForFunction(() => '__board' in window);
+  await page.evaluate(
+    (fields) => {
+      (window as unknown as { __board: Editor }).__board.apply([
+        { op: 'create', ref: 'typed', brick: fields },
+      ]);
+    },
+    brick(corner.x, corner.y, 200, 60, 'Typed'),
+  );
+  await savedChanges(page);
+  const [made] = await rowsOf('Typed');
+  let release: (() => void) | undefined;
+
+  try {
+    const screen = await viewAt(page, corner.x + 100, corner.y + 30);
+    const middle = onScreen(screen, corner.x + 100, corner.y + 30);
+    await page.mouse.dblclick(middle.x, middle.y);
+    await expect(page.locator('.brick-text-field')).toBeFocused();
+    await page.keyboard.press('End');
+    // The first words on their way and held, the others behind, the field still open
+    release = holdWrites();
+    await page.keyboard.type(' and');
+    await expect
+      .poll(() => page.evaluate(() => (window as unknown as { __board: Editor }).__board.sending))
+      .toBe(1);
+    await page.keyboard.type(' still typed');
+    const closed = page.waitForEvent('close');
+    await page.close({ runBeforeUnload: true });
+    await closed;
+    release();
+    release = undefined;
+    await expect
+      .poll(async () => (await rowsOf('Typed')).map(({ text }) => text))
+      .toEqual(['Typed and still typed']);
+  } finally {
+    release?.();
+    await remove(await page.context().newPage(), made ? [made.id] : []);
+  }
+});
+
+test('loses nothing of two windows on a project, one closed while the other writes', async ({
+  page,
+}) => {
+  const corner = await emptyCorner();
+  const made = [0, 1, 2].map((i) =>
+    brick(corner.x + i * 200, corner.y, 140, 60, `Closing ${String(i + 1)}`),
+  );
+  const other = await page.context().newPage();
+
+  for (const one of [page, other]) {
+    await one.goto('/?stats');
+    await one.waitForFunction(() => '__board' in window);
+  }
+
+  // A box both windows change: the last one to change it is the one that stays
+  await page.evaluate(
+    (fields) => {
+      (window as unknown as { __board: Editor }).__board.apply([
+        { op: 'create', ref: 'shared', brick: fields },
+      ]);
+    },
+    brick(corner.x, corner.y + 200, 140, 60, 'Shared'),
+  );
+  await savedChanges(page);
+  const [shared] = await rowsOf('Shared');
+  const id = shared?.id ?? 0;
+  await expect.poll(async () => (await fieldsOn(other, id))?.x).toBe(corner.x);
+  const release = holdWrites();
+  const written = 12;
+
+  try {
+    try {
+      await workBehindASave(page, 'Closing', made);
+      await page.evaluate(
+        ({ of, x }) => {
+          (window as unknown as { __board: Editor }).__board.apply([
+            { op: 'update', id: of, fields: { x } },
+          ]);
+        },
+        { of: id, x: corner.x + 11 },
+      );
+      // The other window writes on, a box every 60 ms, before, while and after the first one closes
+      const writing = other.evaluate(
+        async ({ box, count }) => {
+          const editor = (window as unknown as { __board: Editor }).__board;
+
+          for (let i = 0; i < count; i++) {
+            editor.apply([
+              {
+                op: 'create',
+                ref: `other-${String(i)}`,
+                brick: { ...box, x: box.x + i * 20, text: `Other ${String(i)}` },
+              },
+            ]);
+            await new Promise((resolve) => setTimeout(resolve, 60));
+          }
+        },
+        { box: brick(corner.x, corner.y + 400, 100, 40, ''), count: written },
+      );
+      const closed = page.waitForEvent('close');
+      await page.close({ runBeforeUnload: true });
+      await closed;
+      await writing;
+    } finally {
+      release();
+    }
+
+    await savedChanges(other);
+    await expect
+      .poll(async () => (await rowsOf('Closing')).map(({ x }) => x))
+      .toEqual(made.map(({ x }, i) => (i === 0 ? x + 40 : x)));
+    expect(await rowsOf('Other')).toHaveLength(written);
+    expect((await rowsOf('Shared')).map(({ x }) => x)).toEqual([corner.x + 11]);
+
+    // Changed since by the window that stays: nothing of the closed one comes back over it
+    await other.evaluate(
+      ({ of, x }) => {
+        (window as unknown as { __board: Editor }).__board.apply([
+          { op: 'update', id: of, fields: { x } },
+        ]);
+      },
+      { of: id, x: corner.x + 22 },
+    );
+    await savedChanges(other);
+    expect((await rowsOf('Shared')).map(({ x }) => x)).toEqual([corner.x + 22]);
+  } finally {
+    const rows = [
+      ...(await rowsOf('Closing')),
+      ...(await rowsOf('Other')),
+      ...(await rowsOf('Shared')),
+    ];
+    await remove(
+      other,
+      rows.map((row) => row.id),
+    );
+  }
+});
+
+test('creates a brick once when the answer to its request is lost', async ({ page }) => {
+  const corner = await emptyCorner();
+  await page.goto('/?stats');
+  await page.waitForFunction(() => '__board' in window);
+  let lost = 0;
+  await page.route('**/v1/board/*/changes', async (route) => {
+    if (lost > 0) {
+      await route.continue();
+      return;
+    }
+
+    // Written by the server, then the connection cut
+    lost += 1;
+    await route.fetch();
+    await route.abort('connectionreset');
+  });
+
+  try {
+    await page.evaluate(
+      (fields) => {
+        (window as unknown as { __board: Editor }).__board.apply([
+          { op: 'create', ref: 'lost', brick: fields },
+        ]);
+      },
+      brick(corner.x, corner.y, 140, 60, 'Answer lost'),
+    );
+    await savedChanges(page);
+    expect(lost).toBe(1);
+    expect(await rowsOf('Answer lost')).toHaveLength(1);
+  } finally {
+    await remove(
+      page,
+      (await rowsOf('Answer lost')).map(({ id }) => id),
     );
   }
 });

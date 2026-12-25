@@ -49,6 +49,7 @@ use crate::store::{
 use crate::thumbs::paint_sharp;
 use crate::trace::{reading, spawn_working, writing};
 use crate::variable_routes::CountedColours;
+use crate::writes::{Writes, ended};
 use applied_contracts::brick::hex_of;
 
 /// The largest body a request may carry: a batch of strokes' points, base64, fits
@@ -94,6 +95,8 @@ pub struct App {
     pub sessions: Arc<Sessions>,
     /// The page's batches written last, for one sent twice to be written once.
     saved_once: SavedOnce,
+    /// The requests that write, being worked on.
+    pub writes: Arc<Writes>,
     /// Tells the pages at once of a change of the remarks.
     pub(crate) news: crate::remarks::News,
 }
@@ -275,6 +278,7 @@ impl App {
             versions: crate::versions::Opened::default(),
             sessions,
             saved_once: SavedOnce::default(),
+            writes: Arc::default(),
             news: crate::remarks::News::default(),
         }))
     }
@@ -340,9 +344,11 @@ pub fn router(app: Arc<App>) -> Router {
 ///
 /// Args:    app: the server's state
 /// Returns: `api_routes`, each request timed while a session is recorded
-///          (docs/specs/session-recorder.md)
+///          (docs/specs/session-recorder.md), and ended when it writes, its page gone or not (writes.rs)
 pub fn timed_routes(app: &Arc<App>) -> Router<Arc<App>> {
-    api_routes().layer(axum::middleware::from_fn_with_state(app.clone(), record))
+    api_routes()
+        .layer(axum::middleware::from_fn_with_state(app.clone(), record))
+        .layer(axum::middleware::from_fn_with_state(app.clone(), ended))
 }
 
 // The API's routes alone, under /v1 (anything else under /v1 answered 404 as Express did), for `router` and

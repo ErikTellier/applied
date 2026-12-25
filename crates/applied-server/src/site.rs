@@ -28,6 +28,7 @@ use crate::agents::routes::MCP_PATH;
 use crate::db::DbError;
 use crate::http::{App, BODY_LIMIT, HttpError, not_found, timed_routes};
 use crate::project::Desktop;
+use crate::writes::Writes;
 
 /// The cookie that carries the app's token.
 pub const TOKEN_COOKIE: &str = "applied_token";
@@ -56,6 +57,8 @@ pub struct ServerOptions {
 /// Usage:  a server started: the address it listens on; dropped or `stop`ped, it stops.
 pub struct Server {
     pub address: SocketAddr,
+    /// The requests that write it is working on.
+    pub writes: Arc<Writes>,
     stop: Option<tokio::sync::oneshot::Sender<()>>,
     task: Option<tokio::task::JoinHandle<()>>,
 }
@@ -93,6 +96,7 @@ pub async fn start(options: ServerOptions) -> Result<Server, DbError> {
     let address = listener.local_addr()?;
     app.listening(address);
     let news = app.news.clone();
+    let writes = app.writes.clone();
     let site = site(
         app,
         options.front.as_deref(),
@@ -114,6 +118,7 @@ pub async fn start(options: ServerOptions) -> Result<Server, DbError> {
 
     Ok(Server {
         address,
+        writes,
         stop: Some(stop),
         task: Some(task),
     })
