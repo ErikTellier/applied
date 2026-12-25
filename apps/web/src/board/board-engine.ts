@@ -160,6 +160,7 @@ import { childEdits, isChildProperty, isLayoutProperty, layoutEdits } from './la
 import { type Restyle, styleEdits } from './style-edits.js';
 import { isPinProperty, pinEdits } from './pin-edits.js';
 import { BoardPlay } from './board-play.js';
+import { keepKeys } from './kept-keys.js';
 import { remarkAsks } from './remark-asks.js';
 import type { RemarksHost } from './remark-pins.js';
 import { lookStateOf } from './look-state.js';
@@ -4541,6 +4542,11 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     // I opens and closes the icon library (docs/specs/icon-library.md); Escape closes it
     if (letter === 'i' && !pressed.shift && !creation.busy && !selection.busy) {
       if (shell.get().library === 'closed') {
+        // Its panel is slow to come the first time
+        if (!shell.get().uiHidden) {
+          keepKeys('.insert-search input', closeLibrary);
+        }
+
         openLibrary('add');
       } else {
         closeLibrary();
@@ -4915,6 +4921,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     leftPans: () => shell.get().tool === 'hand',
     press: (point, shift, ink, ctrl = false) => {
       if (shell.get().tool === 'remark') {
+        remarkAsks.pressed();
         return;
       }
 

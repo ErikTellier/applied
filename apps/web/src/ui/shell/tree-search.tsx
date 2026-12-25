@@ -5,7 +5,7 @@
 // the next one is a press away. After Enter the keyboard stays in the field, for the same reason;
 // after a press it goes to the board, as for any press of the tree. Escape or the cross gives the
 // pages back. "To check" lists what may be wrong anywhere (to-check.ts). Loaded on first use (React.lazy), so the first script does not grow.
-import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import { DEFAULT_PAGE_TITLE } from '@applied/contracts/title';
 import type { Notebook } from '../../api/notebook.js';
 import { searchTree, type FoundInTree, type TreeFound } from '../../api/project.js';
@@ -18,15 +18,23 @@ import {
   SEARCH_WAIT_MS,
   type Pick,
 } from '../found-text.js';
+import { loadedOnce } from '../loaded.js';
 import { boardVariables } from '../../board/variables.js';
 import { remarkAsks } from '../../board/remark-asks.js';
 import { findRemarks, type RemarkGroup } from '../remarks/remark-rows.js';
 import { askPicked } from '../inspector/database/open-line.js';
 import './tree-search.css';
 
-// Fetched the first time its button is pressed
-const ReplacePanel = lazy(() =>
-  import('./replace-panel.js').then((module) => ({ default: module.ReplacePanel })),
+// Fetched with the first search, so that what is typed after its button is in its field
+const replacePanel = loadedOnce(
+  () => import('./replace-panel.js').then((module) => module.ReplacePanel),
+  null,
+  {
+    into: '.replace-field',
+    close: ({ onClose }) => {
+      onClose();
+    },
+  },
 );
 
 /**
@@ -175,6 +183,10 @@ export function TreeSearch({
     onTyped(shown || typed !== '');
   };
   const [replacing, setReplacing] = useState(false);
+
+  useEffect(() => {
+    replacePanel.load().catch(() => undefined);
+  }, []);
 
   // Asked for, the first time or again: the keyboard in the field, its words selected
   useEffect(() => {
@@ -352,19 +364,17 @@ export function TreeSearch({
         </button>
       </div>
       {replacing && (
-        <Suspense fallback={null}>
-          <ReplacePanel
-            words={typed}
-            page={page}
-            notebook={notebook}
-            onPick={onPick}
-            onClose={() => {
-              showReplace(false);
-              input.current?.focus();
-            }}
-            onReplace={onReplace}
-          />
-        </Suspense>
+        <replacePanel.Slot
+          words={typed}
+          page={page}
+          notebook={notebook}
+          onPick={onPick}
+          onClose={() => {
+            showReplace(false);
+            input.current?.focus();
+          }}
+          onReplace={onReplace}
+        />
       )}
       {!replacing && typed !== '' && (
         <div
