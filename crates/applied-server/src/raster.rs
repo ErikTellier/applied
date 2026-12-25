@@ -28,7 +28,9 @@ use applied_contracts::brick::{
 use applied_contracts::chunk::CELL_SIZE;
 use applied_contracts::look::{LookBox, opacity_of};
 use applied_contracts::numbers::js_round;
-use applied_contracts::rich_text::{LINE_BULLET, LINE_DIVIDER, LINE_TITLE, parse_lines, untoned};
+use applied_contracts::rich_text::{
+    LINE_BULLET, LINE_DIVIDER, LINE_DONE, LINE_TITLE, LINE_TODO, parse_lines, untoned,
+};
 
 use crate::clips::{ClipBox, fade_of, shown};
 use crate::lettering::{FREE_TEXT_PADDING, RULE_WIDTH, rich_line_size};
@@ -268,9 +270,13 @@ fn rich_title_bar(bricks: &Bricks, i: usize) -> Option<(f64, f64, f64, f64)> {
     Some((0.0, -FRAME_TITLE_GAP - line_height, width, line_height))
 }
 
-// The characters a bullet's "• " adds before its text
+// The characters a bullet's "• " adds before its text, or a checkbox's square
 fn bullet_characters(kind: u8) -> usize {
-    if kind == LINE_BULLET { 2 } else { 0 }
+    match kind {
+        LINE_BULLET => 2,
+        LINE_TODO | LINE_DONE => 3,
+        _ => 0,
+    }
 }
 
 /// rich_bars

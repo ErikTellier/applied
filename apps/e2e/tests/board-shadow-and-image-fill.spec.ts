@@ -11,6 +11,7 @@
 import { BRICK_FILLS, packShadow, SHAPE_ELLIPSE, unpackShadow } from '@applied/contracts/brick';
 import { packFreeLook } from '@applied/contracts/look';
 import { expect, test, type Locator, type Page } from '../support/test.js';
+import { ask } from '../support/inspector.js';
 import {
   distance,
   isBoard,
@@ -102,8 +103,7 @@ test('gives its shadow to a box baked while the server numbers the colour', asyn
     await page.mouse.click(centre.x, centre.y);
     const shadow = inspectorOf(page).getByRole('region', { name: 'Effects' });
     const opacity = shadow.getByRole('textbox', { name: 'Shadow colour opacity' });
-    const add = shadow.getByRole('button', { name: 'Add an effect' });
-    await add.click();
+    await ask(page, 'Shadow');
     await expect(opacity).toBeVisible({ timeout: 15_000 });
     // An opacity the board may not know yet, for the server to have a colour to number
     const percent = String(21 + Math.floor(Math.random() * 78));
@@ -142,7 +142,7 @@ test('gives a box a shadow, moves it, keeps it after a reload, takes it away and
     const board = await brightest(40 + 60);
 
     await page.mouse.click(centre.x, centre.y);
-    await shadow.getByRole('button', { name: 'Add an effect' }).click();
+    await ask(page, 'Shadow');
     await expect(shadow.getByRole('button', { name: 'Drop shadow: 0, 4, 12' })).toBeVisible();
     await savedChanges(page);
     expect(unpackShadow((await saved(id))?.shadow ?? 0)).toMatchObject({ x: 0, y: 4, blur: 12 });
@@ -226,6 +226,7 @@ test('fills a box with a picture, covering it then contained, and gives its colo
     const fill = inspectorOf(page).getByRole('region', { name: 'Fill' });
 
     // From the menu of the fill's swatch, the file chosen
+    await ask(page, 'Fill colour code');
     await fill.getByRole('button', { name: /choose a colour/ }).click();
     const choosing = page.waitForEvent('filechooser');
     await page.getByRole('button', { name: 'Picture…' }).click();

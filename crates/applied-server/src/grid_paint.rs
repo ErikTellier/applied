@@ -226,7 +226,7 @@ pub fn paint_grid<F: Fn(u8) -> [u8; 4]>(
 mod tests {
     use super::*;
 
-    const COSTS: &str = "\u{E009}191 130 110;4.0=4\nPart\tSupplier\tPrice\n4 motors\tTurnigy\t96 €\nCamera\tSony\t410 €\nBattery\tTattu\t148 €\nTotal\t\t654 €";
+    const COSTS: &str = "\u{E00A}191 130 110;4.0=4\nPart\tSupplier\tPrice\n4 motors\tTurnigy\t96 €\nCamera\tSony\t410 €\nBattery\tTattu\t148 €\nTotal\t\t654 €";
 
     #[test]
     fn a_grid_is_as_tall_as_its_rows_and_grows_where_a_cell_wraps() {

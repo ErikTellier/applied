@@ -53,6 +53,7 @@ import { formulaDrawing } from './math-font.js';
 import { boardPaints, COLOR_ROW, FILL_ROW, TEXT_ROW } from './palette-glsl.js';
 import {
   BULLET,
+  CHECK_SIDE,
   DIVIDER_THICKNESS,
   layoutText,
   RULE_SHARE,
@@ -65,6 +66,7 @@ import {
   type TextRow,
   UNDERLINE_DROP,
 } from './text-layout.js';
+import { checkSquare, linkPiece, MARK_BLUE, MARK_GREY } from './text-marks.js';
 
 // The labels' colours: their lines' (the board's paints, palette-glsl.ts), and the selection's
 // The texts' shades (palette-glsl.ts)
@@ -759,6 +761,16 @@ function richRow(row: TextRow): HTMLElement {
     element.style.paddingLeft = `${String(row.indent)}px`;
   }
 
+  if (row.check !== undefined) {
+    // In the room its text leaves it, on the middle of the line
+    const square = checkSquare(row.check, row.fontSize);
+    square.style.color = boardPaints.css(TEXT_ROW, row.check ? MARK_BLUE : MARK_GREY);
+    square.style.marginLeft = `${String(-row.indent)}px`;
+    square.style.marginRight = `${String(row.indent - CHECK_SIDE * row.fontSize)}px`;
+    square.style.marginTop = `${String(((row.band ?? row.height) - CHECK_SIDE * row.fontSize) / 2)}px`;
+    element.append(square);
+  }
+
   if ((row.underline || row.strike) && row.text !== '') {
     // The rules under the line's text alone, not its bullet's mark (docs/specs/inspector-looks.md,
     // item 16)
@@ -787,14 +799,18 @@ function richRow(row: TextRow): HTMLElement {
     return element;
   }
 
-  element.textContent = text === '' ? '\u00a0' : text;
+  element.append(text === '' ? '\u00a0' : text);
   return element;
 }
 
 // The words and the formulas of a row (docs/specs/formulas-for-people.md, item 35): a formula hangs from a box of no
 // height that stands on the words' line, so that the line stays where the layout put it
 function runWords(parts: readonly RowPart[]): (Node | string)[] {
-  return parts.map(({ text, width, size, set }) => {
+  return parts.map(({ text, width, size, set, link }) => {
+    if (link) {
+      return linkPiece(text, link, (index) => boardPaints.css(TEXT_ROW, index));
+    }
+
     const drawing = set && formulaDrawing()?.(set, size, text);
 
     // Its font not there yet: the text is drawn again once it is

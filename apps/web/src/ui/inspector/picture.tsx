@@ -5,11 +5,11 @@
 import { useEffect, useState, type ReactElement } from 'react';
 import { fetchImageInfo, originalUrl, type ImageInfo } from '../../board/images.js';
 import { DownloadIcon } from '../action-icons.js';
-import { useSimplified } from '../shell/mode.js';
 import { IconButton, ICONS, Section } from './controls.js';
 import { CropIcon } from './look-icons.js';
 import { useCrop } from './restyle.js';
 import { LayoutSection, EffectsSection, StrokeSection, type PanelProps } from './sections.js';
+import { useShown } from './settings.js';
 
 // The pictures' names and sizes asked of the server, kept for the page's life
 const infos = new Map<string, Promise<ImageInfo | undefined>>();
@@ -65,12 +65,11 @@ const download = (hash: string) => (): void => {
  * PicturePanel
  *
  * Args:    see PanelProps
- * Returns: a picture's sections in the canvas's order; in Simplified, its file, its original
- *          proportions and its stroke
+ * Returns: a picture's sections in the canvas's order
  */
 export function PicturePanel({ state, edit, actions }: PanelProps): ReactElement {
   const info = useImageInfo(state.image);
-  const simplified = useSimplified();
+  const shows = useShown();
   const crop = useCrop();
   const original = actions.onOriginalProportions ?? (() => undefined);
 
@@ -82,7 +81,7 @@ export function PicturePanel({ state, edit, actions }: PanelProps): ReactElement
             <p className="insp-muted insp-file insp-grow">
               {info && `${info.name} · ${pixels(info.width)} × ${pixels(info.height)} px`}
             </p>
-            {!simplified && crop && state.looks?.crop === 'yes' && (
+            {shows('crop') && crop && state.looks?.crop === 'yes' && (
               <IconButton label="Crop the picture" icon={<CropIcon />} press={crop} />
             )}
             <IconButton
@@ -93,17 +92,15 @@ export function PicturePanel({ state, edit, actions }: PanelProps): ReactElement
           </div>
         </Section>
       )}
-      {simplified && (
-        <Section label="Proportions">
-          <button type="button" className="insp-field insp-button-field" onClick={original}>
-            <span className="insp-lead" aria-hidden="true">
-              <ICONS.original />
-            </span>
-            Original proportions
-          </button>
-        </Section>
-      )}
-      <LayoutSection state={state} edit={edit} original={original} />
+      <Section label="Proportions">
+        <button type="button" className="insp-field insp-button-field" onClick={original}>
+          <span className="insp-lead" aria-hidden="true">
+            <ICONS.original />
+          </span>
+          Original proportions
+        </button>
+      </Section>
+      <LayoutSection state={state} edit={edit} />
       <StrokeSection state={state} edit={edit} styles={false} />
       <EffectsSection state={state} actions={actions} />
     </>

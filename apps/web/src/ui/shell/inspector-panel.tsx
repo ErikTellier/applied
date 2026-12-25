@@ -47,6 +47,7 @@ export type { PanelFrame };
  *   - formula: the selection's formula (docs/specs/formulas.md, step 3)
  *   - hiddenCount, onShowHidden: how many objects of the page are hidden, and "Show all" pressed
  *   - onHide: the header's button that hides the panel pressed
+ *   - about: what is selected, by a key: the settings asked for are forgotten with it
  *   - prefab: the Prefab section's props (docs/specs/variables-and-prefabs.md), shown above the
  *     selection's inspector when the brick selected is a copy or an original
  *   - desk: a database page's, whose tables, columns, enums, types and relations have their own panels
@@ -69,6 +70,7 @@ export interface InspectorPanelProps extends InspectorActions {
   onShowHidden?: () => void;
   onHide?: (() => void) | undefined;
   prefab?: PrefabSectionProps | undefined;
+  about?: string;
   desk?: DatabaseDesk | undefined;
 }
 
@@ -96,6 +98,7 @@ export function InspectorPanel({
   onShowHidden,
   onHide,
   prefab,
+  about,
   desk,
   ...actions
 }: InspectorPanelProps): ReactElement {
@@ -138,7 +141,7 @@ export function InspectorPanel({
           colours={selectionColours}
           formula={formula}
           prefab={prefab && <PrefabSection {...prefab} />}
-          prefabInUse={prefab?.info !== undefined && prefab.info.role !== 'none'}
+          about={about}
           {...actions}
         />
       ) : (
@@ -156,6 +159,7 @@ export function InspectorPanel({
               {pageSettings}
             </>
           }
+          database={database?.model.page}
           hiddenCount={hiddenCount}
           onShowHidden={onShowHidden}
           onHide={onHide}

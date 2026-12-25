@@ -646,14 +646,14 @@ fn run() -> Result<(), Failure> {
 
 // What a page asks to open in a window of its own: the Session window, shown and pointed at the recording asked
 // for, made the first time; the board, from the Session window ("Record this session"), in the window it
-// already has. Nothing else, nor any other server's.
+// already has. Nothing else of this server's; another's address goes to the system's browser.
 fn open_beside(app: &AppHandle, url: &Url) -> Result<(), Failure> {
     let Some(main) = app.get_webview_window(MAIN) else {
         return Ok(());
     };
 
     if main.url()?.origin() != url.origin() {
-        return Ok(());
+        return open_outside(url);
     }
 
     if url.path() == "/" {
@@ -703,6 +703,29 @@ fn beside(
 
         NewWindowResponse::Deny
     }
+}
+
+// A web address of a text, pressed with Ctrl (docs/specs/one-simple-app.md, item 25): given to the system's browser,
+// never to a window of the app. http and https alone: any other scheme could start a program. The address is one
+// argument of a program started without a shell, so that nothing in it is read as a command
+fn open_outside(url: &Url) -> Result<(), Failure> {
+    if !matches!(url.scheme(), "http" | "https") {
+        return Ok(());
+    }
+
+    let (program, before): (&str, &[&str]) = if cfg!(windows) {
+        ("rundll32.exe", &["url.dll,FileProtocolHandler"])
+    } else if cfg!(target_os = "macos") {
+        ("open", &[])
+    } else {
+        ("xdg-open", &[])
+    };
+    std::process::Command::new(program)
+        .args(before)
+        .arg(url.as_str())
+        .spawn()?;
+
+    Ok(())
 }
 
 fn close_session(app: &AppHandle) {

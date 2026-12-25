@@ -22,9 +22,7 @@ import {
   SmallTableIcon,
 } from '../action-icons.js';
 import { PageIcon } from '../page-icon.js';
-import { useSimplified } from '../shell/mode.js';
 import { SelectionIcon } from '../shell/panel-icons.js';
-import { AdvancedLine, advancedInUse } from './advanced.js';
 import { ArrowPanel } from './arrow.js';
 import { BoxPanel, FORM_ICONS } from './box.js';
 import { TablePanel } from './table.js';
@@ -46,7 +44,9 @@ import {
 } from './sections.js';
 import { CropContext, EditEachContext, RestyleContext } from './restyle.js';
 import { StrokePanel } from './stroke.js';
-import { PlaySections, usePlayInUse } from './play-sections.js';
+import { PlaySections, useSelectedLinks } from './play-sections.js';
+import { SELECTION_SETTINGS } from './settings-table.js';
+import { WithSettings } from './settings.js';
 import { TextPanel } from './text.js';
 
 export type { InspectorActions } from './sections.js';
@@ -59,8 +59,8 @@ const ignore = (): void => undefined;
  * InspectorProps
  *
  * Usage:  the inspector's props: what is selected, and its actions; prefab: the Prefab section
- * (docs/specs/variables-and-prefabs.md), shown under the head when the selection is a prefab's, in
- * Advanced alone; prefabInUse: whether the selection is a prefab's, counted on Simplified's last line.
+ * (docs/specs/variables-and-prefabs.md), shown under the head when the selection is a prefab's; about: what is
+ * selected, by a key, so that the settings asked for are forgotten with it.
  */
 export interface InspectorProps extends InspectorActions {
   state: ShownInspector;
@@ -70,7 +70,7 @@ export interface InspectorProps extends InspectorActions {
   /** The formula of the block selected (docs/specs/formulas.md, step 3), in both modes. */
   formula?: ReactNode;
   prefab?: ReactNode;
-  prefabInUse?: boolean;
+  about?: string | undefined;
 }
 
 /**
@@ -166,8 +166,8 @@ function HeadIcon({ state }: { state: ShownInspector }): ReactElement {
  *   - colours: the selection's Colours section, drawn after the kind's panel
  *   - formula: the formula of the block selected alone, drawn under the head
  *
- * Returns: the head, then the kind's panel, the Colours and Arrange; in Simplified, the line that opens Advanced
- *          last (docs/specs/layers-and-modes.md, item 7)
+ * Returns: the head, then the kind's panel, the Colours and Arrange, "Add a setting" last
+ *          (docs/specs/one-simple-app.md, item 6)
  */
 export function Inspector({
   state,
@@ -175,11 +175,10 @@ export function Inspector({
   colours,
   formula,
   prefab,
-  prefabInUse = false,
+  about = '',
   ...actions
 }: InspectorProps): ReactElement {
-  const simplified = useSimplified();
-  const playInUse = usePlayInUse();
+  const links = useSelectedLinks();
   const locked = 'locked' in state && state.locked === true;
   const pencil = 'kind' in state && state.kind === 'pencil';
   const head = selectionHead(state);
@@ -239,28 +238,28 @@ export function Inspector({
       onMouseDown={keepKeyboard}
     >
       <PanelHead icon={<HeadIcon state={state} />} {...head} onHide={onHide} />
-      {/* A prefab's section, in Advanced alone as Play's: Simplified is a plain whiteboard
-          (docs/specs/variables-and-prefabs.md, item 34) */}
-      {!simplified && prefab}
-      {!locked &&
-        (!('kind' in state) || state.kind === 'arrows') &&
-        'count' in state &&
-        state.count === 1 &&
-        formula}
-      {several && <AlignSection actions={actions} />}
-      <RestyleContext.Provider value={actions.onStyle ?? ignore}>
-        <EditEachContext.Provider value={actions.onEditEach}>
-          <CropContext.Provider value={actions.onCrop}>{panel}</CropContext.Provider>
-        </EditEachContext.Provider>
-      </RestyleContext.Provider>
-      {!locked && !pencil && colours}
-      {/* A link, a scroll, a stay (docs/specs/variables-and-prefabs.md, step 5): one object alone, in
-          Advanced */}
-      {!simplified && !locked && !('kind' in state) && state.count === 1 && <PlaySections />}
-      {!pencil && <ArrangeSection state={state} locked={locked} actions={actions} />}
-      {simplified && !locked && !pencil && (
-        <AdvancedLine count={advancedInUse(state) + playInUse + (prefabInUse ? 1 : 0)} />
-      )}
+      <WithSettings
+        about={about}
+        settings={locked ? [] : SELECTION_SETTINGS}
+        of={{ state, actions, links: several ? undefined : links }}
+      >
+        {prefab}
+        {!locked &&
+          (!('kind' in state) || state.kind === 'arrows') &&
+          'count' in state &&
+          state.count === 1 &&
+          formula}
+        {several && <AlignSection actions={actions} />}
+        <RestyleContext.Provider value={actions.onStyle ?? ignore}>
+          <EditEachContext.Provider value={actions.onEditEach}>
+            <CropContext.Provider value={actions.onCrop}>{panel}</CropContext.Provider>
+          </EditEachContext.Provider>
+        </RestyleContext.Provider>
+        {!locked && !pencil && colours}
+        {/* A link, a scroll, a stay (docs/specs/variables-and-prefabs.md, step 5): one object alone */}
+        {!locked && !('kind' in state) && state.count === 1 && <PlaySections />}
+        {!pencil && <ArrangeSection state={state} locked={locked} actions={actions} />}
+      </WithSettings>
     </div>
   );
 }

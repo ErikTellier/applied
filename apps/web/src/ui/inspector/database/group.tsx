@@ -7,6 +7,7 @@ import type { DatabaseDesk } from '../../../database/editing/desk.js';
 import type { DatabaseModel, GroupBlock } from '../../../database/model.js';
 import { Section } from '../controls.js';
 import { DescriptionSection, Glyph, StateRow, TextRow } from './parts.js';
+import { Part } from '../settings.js';
 import { BlockColour } from './table.js';
 
 /** The panel of a group selected. */
@@ -36,12 +37,14 @@ export function GroupPanel({
             desk.setGroup(key, { name: said });
           }}
         />
-        <StateRow
-          value={def.state}
-          set={(state) => {
-            desk.setGroup(key, { state });
-          }}
-        />
+        <Part part="state">
+          <StateRow
+            value={def.state}
+            set={(state) => {
+              desk.setGroup(key, { state });
+            }}
+          />
+        </Part>
         <BlockColour desk={desk} block={group} />
       </Section>
       <DescriptionSection

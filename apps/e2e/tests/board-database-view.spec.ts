@@ -10,6 +10,7 @@
 import type { Page } from '@playwright/test';
 import { E2E } from '../servers.js';
 import { call, reset } from '../support/agents.js';
+import { ask } from '../support/inspector.js';
 import { boardFrame } from '../support/board-view.js';
 import { readStats } from '../support/stats.js';
 import { expect, test } from '../support/test.js';
@@ -304,6 +305,7 @@ test('switches how much is shown, of the page then of one table', async ({ page 
 
   const header = await middle(page, 'orders');
   await page.mouse.click(header.x, header.y);
+  await ask(page, 'How much is shown');
   await page.getByRole('button', { name: 'Every column' }).click();
   await expect.poll(async () => (await heights()).filter((one) => one === 30).length).toBe(2);
   await page.getByRole('button', { name: 'Shown as the page' }).click();

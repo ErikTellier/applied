@@ -8,7 +8,7 @@
 import { ALIGN_CENTER, ALIGN_LEFT, ALIGN_RIGHT, MAX_PAINT } from './board.brick.js';
 
 /** What a grid's text starts with. */
-export const GRID_MARK = '\u{E009}';
+export const GRID_MARK = '\u{E00A}';
 
 /** The most columns and rows of a grid, its head with them. */
 export const MAX_GRID_COLUMNS = 50;
@@ -45,6 +45,10 @@ export interface Grid {
   rows: GridCell[][];
 }
 
+// The characters of Unicode's private use, which mark a formula, a link or a grid (board.rich-text.ts): none is in a
+// cell, whose words are plain, so nothing that looks for them in the texts takes a grid for one of its own
+const MARKS = /[\u{E000}-\u{F8FF}]/u;
+
 // The letters of the alignments, by value: centred, left, right
 const LETTERS = ['c', 'l', 'r'];
 const COLUMN = /^([1-9]\d{0,3})([clr]?)$/;
@@ -57,7 +61,7 @@ const FILL = /^(0|[1-9]\d{0,2})\.(0|[1-9]\d?)=(0|[1-9]\d{0,2})$/;
  * Returns: the grid it holds; undefined for a text that is none, or is not written as writeGrid writes it
  */
 export function readGrid(text: string): Grid | undefined {
-  if (!text.startsWith(GRID_MARK) || text.includes('\r') || text.includes(GRID_MARK, 1)) {
+  if (!text.startsWith(GRID_MARK) || text.includes('\r') || MARKS.test(text.slice(1))) {
     return undefined;
   }
 
@@ -143,10 +147,10 @@ export function writeGrid({ columns, rows }: Grid): string {
  * cellText
  *
  * Args:    text: what is typed or pasted in a cell
- * Returns: it as a cell holds it: on one line, no tab, of MAX_CELL_LENGTH characters at most
+ * Returns: it as a cell holds it: on one line, no tab nor mark, of MAX_CELL_LENGTH characters at most
  */
 export function cellText(text: string): string {
-  return Array.from(text.replace(/[\t\r\n\u{E009}]+/gu, ' ').trim())
+  return Array.from(text.replace(/[\t\r\n\u{E000}-\u{F8FF}]+/gu, ' ').trim())
     .slice(0, MAX_CELL_LENGTH)
     .join('');
 }

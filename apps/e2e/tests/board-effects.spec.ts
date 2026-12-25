@@ -6,6 +6,7 @@
 // - the inspector's list: an effect added, its kind changed, hidden, moved, saved as its text; carried
 //   by a copy; one undo a press; "Mixed" for two boxes that differ, which + replaces.
 // Each test deletes what it made.
+import { ask } from '../support/inspector.js';
 import { BRICK_COLORS, BRICK_FILLS } from '@applied/contracts/brick';
 import { packFreeLook } from '@applied/contracts/look';
 import { expect, test, type Locator, type Page } from '../support/test.js';
@@ -183,9 +184,8 @@ test('lists the effects: added, changed, hidden, moved, copied, undone', async (
     };
     await page.mouse.click(centre.x, centre.y);
 
-    // A background blur, then a layer blur over it
-    await button('Add an effect').click();
-    await kind(/^Drop shadow:/, 'Background blur');
+    // A background blur, by its name in "Add a setting", then a layer blur over it
+    await ask(page, 'Background blur');
     await button('Add an effect').click();
     await kind(/^Drop shadow:/, 'Layer blur');
     await savedChanges(page);

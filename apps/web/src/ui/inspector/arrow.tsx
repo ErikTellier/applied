@@ -22,7 +22,6 @@ import {
 import { LINE_DASHED, LINE_DOTTED, LINE_SOLID } from '../../board/arrows.js';
 import type { ArrowInspectorState } from '../../board/inspector-state.js';
 import { CurvedIcon, ElbowIcon, HeadPicker, StraightIcon } from '../head-picker.js';
-import { useSimplified } from '../shell/mode.js';
 import {
   ColourRow,
   IconButton,
@@ -35,6 +34,7 @@ import {
   Switch,
 } from './controls.js';
 import { BODY_SIZES, colourOf, type Edit } from './sections.js';
+import { useShown } from './settings.js';
 import { Swatches } from './swatches.js';
 
 /** The routes, by value: their names and icons (docs/specs/arrow-heads-and-curves.md). */
@@ -50,29 +50,21 @@ const WIDTHS = [
   { label: 'Thick', value: BORDER_WIDTHS[ARROW_THICK] },
 ];
 const MIN_WIDTH = 0.5;
-// The same two, as Simplified offers them
+// The same two, by eye
 const THICKNESSES = [
   { label: 'Thin', value: BORDER_WIDTHS[ARROW_THIN], icon: <LineWeight width={1.4} /> },
   { label: 'Thick', value: BORDER_WIDTHS[ARROW_THICK], icon: <LineWeight width={3} /> },
 ];
 const LABEL_SIZES = BODY_SIZES.map((label, index) => ({ label, value: TEXT_SIZES[index] ?? 0 }));
 
-/**
- * ArrowPanel
- *
- * Args:    state: the arrows'; edit: the panel's
- * Returns: an arrow's sections in the canvas's order; in Simplified its path, its ends and its
- *          stroke, thin or thick
- */
-export function ArrowPanel({
-  state,
-  edit,
-}: {
+interface ArrowProps {
   state: ArrowInspectorState;
   edit: Edit;
-}): ReactElement {
-  const simplified = useSimplified();
-  const colour = colourOf(state.color, edit);
+}
+
+/** An arrow's path and its two ends. */
+export function ArrowPath({ state, edit }: ArrowProps): ReactElement {
+  const shows = useShown();
 
   return (
     <>
@@ -86,7 +78,7 @@ export function ArrowPanel({
               edit('route', route);
             }}
           />
-          {!simplified && (
+          {shows('autoRoute') && (
             <IconButton
               label="Auto route"
               icon={<ICONS.autoRoute />}
@@ -124,51 +116,78 @@ export function ArrowPanel({
           />
         </div>
       </Section>
-      <Section title="Stroke">
-        {simplified ? <Swatches {...colour} /> : <ColourRow {...colour} />}
-        <Row>
-          {simplified ? (
-            <span className="insp-fixed">
-              <IconChoices
-                label="Stroke width"
-                value={state.width}
-                choices={THICKNESSES}
-                choose={(value) => {
-                  edit('arrowWidth', value);
-                }}
-              />
-            </span>
-          ) : (
-            <span className="insp-fixed">
-              <NumberField
-                label="Stroke width"
-                lead={<ICONS.strokeWidth />}
-                value={state.width}
-                min={MIN_WIDTH}
-                max={MAX_BORDER_HALVES / 2}
-                step={0.5}
-                presets={WIDTHS}
-                set={(value) => {
-                  edit('arrowWidth', value);
-                }}
-              />
-            </span>
-          )}
-          <IconChoices
-            label="Stroke style"
-            value={state.dashed}
-            choices={[
-              { label: 'Solid', value: LINE_SOLID, icon: <ICONS.solid /> },
-              { label: 'Dashed', value: LINE_DASHED, icon: <ICONS.dashed /> },
-              { label: 'Dotted', value: LINE_DOTTED, icon: <ICONS.dotted /> },
-            ]}
-            choose={(dashed) => {
-              edit('arrowDashed', dashed);
-            }}
-          />
-        </Row>
-      </Section>
-      {!simplified && (
+    </>
+  );
+}
+
+/** An arrow's colour, its width and its dashes. */
+export function ArrowStroke({ state, edit }: ArrowProps): ReactElement {
+  const shows = useShown();
+  const colour = colourOf(state.color, edit);
+
+  return (
+    <Section title="Stroke">
+      {shows('colourCode') ? <ColourRow {...colour} /> : <Swatches {...colour} />}
+      <Row>
+        {!shows('arrowWidth') ? (
+          <span className="insp-fixed">
+            <IconChoices
+              label="Stroke width"
+              value={state.width}
+              choices={THICKNESSES}
+              choose={(value) => {
+                edit('arrowWidth', value);
+              }}
+            />
+          </span>
+        ) : (
+          <span className="insp-fixed">
+            <NumberField
+              label="Stroke width"
+              lead={<ICONS.strokeWidth />}
+              value={state.width}
+              min={MIN_WIDTH}
+              max={MAX_BORDER_HALVES / 2}
+              step={0.5}
+              presets={WIDTHS}
+              set={(value) => {
+                edit('arrowWidth', value);
+              }}
+            />
+          </span>
+        )}
+        <IconChoices
+          label="Stroke style"
+          value={state.dashed}
+          choices={[
+            { label: 'Solid', value: LINE_SOLID, icon: <ICONS.solid /> },
+            { label: 'Dashed', value: LINE_DASHED, icon: <ICONS.dashed /> },
+            { label: 'Dotted', value: LINE_DOTTED, icon: <ICONS.dotted /> },
+          ]}
+          choose={(dashed) => {
+            edit('arrowDashed', dashed);
+          }}
+        />
+      </Row>
+    </Section>
+  );
+}
+
+/**
+ * ArrowPanel
+ *
+ * Args:    state: the arrows'; edit: the panel's
+ * Returns: an arrow's sections in the canvas's order: its path, its ends and its stroke, thin or thick,
+ *          then what is used or asked for
+ */
+export function ArrowPanel({ state, edit }: ArrowProps): ReactElement {
+  const shows = useShown();
+
+  return (
+    <>
+      <ArrowPath state={state} edit={edit} />
+      <ArrowStroke state={state} edit={edit} />
+      {shows('label') && (
         <Section title="Label">
           <Row>
             <span className="insp-fixed">
@@ -187,7 +206,7 @@ export function ArrowPanel({
           </Row>
         </Section>
       )}
-      {!simplified && state.follows !== undefined && (
+      {shows('follows') && state.follows !== undefined && (
         <Section title="Free end">
           <Switch
             label="Follows its brick"

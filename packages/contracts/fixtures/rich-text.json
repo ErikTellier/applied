@@ -979,6 +979,102 @@
     "plain": "ab"
   },
   {
+    "name": "checkboxes, one ticked",
+    "text": "- [ ] Ask\n- [x] **Weigh**\n- [ ] ",
+    "lines": [
+      {
+        "kind": 9,
+        "bold": false,
+        "underline": false,
+        "strike": false,
+        "italic": false,
+        "mono": false,
+        "text": "Ask"
+      },
+      {
+        "kind": 10,
+        "bold": true,
+        "underline": false,
+        "strike": false,
+        "italic": false,
+        "mono": false,
+        "text": "Weigh"
+      },
+      {
+        "kind": 9,
+        "bold": false,
+        "underline": false,
+        "strike": false,
+        "italic": false,
+        "mono": false,
+        "text": ""
+      }
+    ],
+    "written": "- [ ] Ask\n- [x] **Weigh**\n- [ ] ",
+    "plain": "Ask\nWeigh\n"
+  },
+  {
+    "name": "no checkbox: two spaces, no space after, a capital",
+    "text": "-  [ ] a\n- [ ]\n- [X] b",
+    "lines": [
+      {
+        "kind": 2,
+        "bold": false,
+        "underline": false,
+        "strike": false,
+        "italic": false,
+        "mono": false,
+        "text": " [ ] a"
+      },
+      {
+        "kind": 2,
+        "bold": false,
+        "underline": false,
+        "strike": false,
+        "italic": false,
+        "mono": false,
+        "text": "[ ]"
+      },
+      {
+        "kind": 2,
+        "bold": false,
+        "underline": false,
+        "strike": false,
+        "italic": false,
+        "mono": false,
+        "text": "[X] b"
+      }
+    ],
+    "written": "-  [ ] a\n- [ ]\n- [X] b",
+    "plain": " [ ] a\n[ ]\n[X] b"
+  },
+  {
+    "name": "a numbered line is a plain one",
+    "text": "1. a\n2. b",
+    "lines": [
+      {
+        "kind": 0,
+        "bold": false,
+        "underline": false,
+        "strike": false,
+        "italic": false,
+        "mono": false,
+        "text": "1. a"
+      },
+      {
+        "kind": 0,
+        "bold": false,
+        "underline": false,
+        "strike": false,
+        "italic": false,
+        "mono": false,
+        "text": "2. b"
+      }
+    ],
+    "written": "1. a\n2. b",
+    "plain": "1. a\n2. b"
+  },
+  {
     "name": "a marker typed in a plain line",
     "lines": [
       {

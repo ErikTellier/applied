@@ -1,6 +1,6 @@
 // The Text section (docs/specs/typography.md, rich-text.md): a style, a family, a weight, a size, a
-// line height, the lines' styles, the alignment and the colour; Simplified keeps the style, the size,
-// the alignment and the colour.
+// line height, the lines' styles, the alignment and the colour. The style, the size, the alignment and
+// the colour are always there, the rest once used or asked for (settings.tsx).
 import type { ReactElement } from 'react';
 import {
   FONT_FAMILIES,
@@ -30,7 +30,7 @@ import {
   Section,
   type IconChoice,
 } from './controls.js';
-import { useSimplified } from '../shell/mode.js';
+import { useShown } from './settings.js';
 import { Swatches } from './swatches.js';
 import { TextLooks } from './text-looks.js';
 import { type Edit, type InspectorActions, TEXT_COLORS, BODY_SIZES, ALIGNS } from './shared.js';
@@ -85,9 +85,23 @@ const LINE_STYLES: readonly (IconChoice<InspectorProperty> & { style: LineStyle 
     icon: <ICONS.bullets />,
     keys: 'Ctrl+Shift+8',
   },
+  {
+    label: 'Checkboxes',
+    style: 'check',
+    value: 'lineCheck',
+    icon: <ICONS.checks />,
+    keys: 'Ctrl+Shift+9',
+  },
+  {
+    label: 'Numbers',
+    style: 'number',
+    value: 'lineNumber',
+    icon: <ICONS.numbers />,
+    keys: 'Ctrl+Shift+7',
+  },
 ];
 
-// Simplified's: the underline and the strike are Advanced's (docs/specs/inspector-looks.md)
+// The underline and the strike are asked for (docs/specs/inspector-looks.md)
 const SIMPLE_LINES = LINE_STYLES.filter(({ style }) => style !== 'underline' && style !== 'strike');
 
 // A text's family, each name written in it, and its weight, those its family has alone
@@ -154,8 +168,7 @@ function FontRow({ state, edit }: { state: InspectorState; edit: Edit }): ReactE
  *          font, its size and colour alone)
  * Returns: the style menu (Body and the headings) and the size, the family and the weight
  *          (docs/specs/typography.md), the alignment and the lines' styles, then the line height and
- *          the text's colour, then what a look says of a text (TextLooks). In Simplified, the style, the size, the alignment, the lines' styles and
- *          the colour, and nothing for a frame's title
+ *          the text's colour, then what a look says of a text (TextLooks)
  */
 export function TextSection({
   state,
@@ -168,7 +181,8 @@ export function TextSection({
   onStyle?: InspectorActions['onStyle'];
   title?: boolean;
 }): ReactElement | null {
-  const simplified = useSimplified();
+  const shows = useShown();
+  const underlines = shows('underline');
   const editEach = useEditEach();
   const code = state.textSize;
   const style =
@@ -184,11 +198,11 @@ export function TextSection({
     entries: TEXT_COLORS,
     palette: 'Colours',
     prefix: 'Colour',
+    tries: 'textColor',
     set: (value) => {
       edit('textColor', value);
     },
   };
-  const colour = <ColourRow {...paint} />;
   const size = (
     <span className="insp-fixed insp-fixed-small">
       <NumberField
@@ -207,7 +221,7 @@ export function TextSection({
     </span>
   );
 
-  if (title && simplified) {
+  if (title && !shows('title')) {
     return null;
   }
 
@@ -217,7 +231,7 @@ export function TextSection({
         <FontRow state={state} edit={edit} />
         <div className="insp-row insp-row-colour">
           {size}
-          {colour}
+          <ColourRow {...paint} />
         </div>
       </Section>
     );
@@ -246,9 +260,9 @@ export function TextSection({
         </TextStyleMenu>
         {size}
       </Row>
-      {!simplified && <FontRow state={state} edit={edit} />}
+      {shows('font') && <FontRow state={state} edit={edit} />}
       <Row>
-        <span className={simplified && !state.lineStyles ? 'insp-whole' : 'insp-fixed'}>
+        <span className={state.lineStyles ? 'insp-fixed' : 'insp-whole'}>
           <IconChoices
             label="Text alignment"
             value={state.align}
@@ -262,7 +276,7 @@ export function TextSection({
           <IconChoices
             label="Lines"
             value={undefined}
-            choices={simplified ? SIMPLE_LINES : LINE_STYLES}
+            choices={underlines ? LINE_STYLES : SIMPLE_LINES}
             pressed={(choice) =>
               state.lineStyles?.[(choice as (typeof LINE_STYLES)[number]).style] ?? false
             }
@@ -273,10 +287,9 @@ export function TextSection({
           />
         )}
       </Row>
-      {simplified ? (
-        <Swatches {...paint} />
-      ) : (
-        <div className="insp-row insp-row-colour">
+      {shows('textCode') ? <ColourRow {...paint} /> : <Swatches {...paint} />}
+      {shows('lineHeight') && (
+        <Row>
           <span className="insp-fixed insp-fixed-small">
             <NumberField
               label="Line height"
@@ -293,10 +306,9 @@ export function TextSection({
               each={eachOf(editEach, 'lineHeight')}
             />
           </span>
-          {colour}
-        </div>
+        </Row>
       )}
-      {!simplified && state.lettering && onStyle && (
+      {shows('lettering') && state.lettering && onStyle && (
         <TextLooks lettering={state.lettering} onStyle={onStyle} />
       )}
     </Section>

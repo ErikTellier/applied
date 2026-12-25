@@ -5723,7 +5723,7 @@
             "fill": 0,
             "border": 1,
             "dashed": false,
-            "text": "191\nPart\tPrice",
+            "text": "191\nPart\tPrice",
             "textSize": 0,
             "shape": 12
           }
@@ -5746,7 +5746,7 @@
             "fill": 0,
             "border": 1,
             "dashed": false,
-            "text": "191 130 110;4.0=4\nPart\tSupplier\tPrice\n4 motors\tTurnigy\t96 €\nCamera\tSony\t410 €\nBattery\tTattu\t148 €\nTotal\t\t654 €",
+            "text": "191 130 110;4.0=4\nPart\tSupplier\tPrice\n4 motors\tTurnigy\t96 €\nCamera\tSony\t410 €\nBattery\tTattu\t148 €\nTotal\t\t654 €",
             "textSize": 0,
             "shape": 12,
             "angle": 0.25
@@ -5770,7 +5770,7 @@
             "fill": 2,
             "border": 1,
             "dashed": false,
-            "text": "191 130 110;4.0=4\nPart\tSupplier\tPrice\n4 motors\tTurnigy\t96 €\nCamera\tSony\t410 €\nBattery\tTattu\t148 €\nTotal\t\t654 €",
+            "text": "191 130 110;4.0=4\nPart\tSupplier\tPrice\n4 motors\tTurnigy\t96 €\nCamera\tSony\t410 €\nBattery\tTattu\t148 €\nTotal\t\t654 €",
             "textSize": 0
           }
         }
@@ -5792,7 +5792,7 @@
             "fill": 0,
             "border": 1,
             "dashed": false,
-            "text": "191 130 110;4.0=4\nPart\tSupplier\tPrice\n4 motors\tTurnigy\t96 €\nCamera\tSony\t410 €\nBattery\tTattu\t148 €\nTotal\t\t654 €",
+            "text": "191 130 110;4.0=4\nPart\tSupplier\tPrice\n4 motors\tTurnigy\t96 €\nCamera\tSony\t410 €\nBattery\tTattu\t148 €\nTotal\t\t654 €",
             "textSize": 0,
             "shape": 12,
             "strokeColor": 1,
@@ -5803,7 +5803,7 @@
           "op": "update",
           "id": 9,
           "fields": {
-            "text": "191\n"
+            "text": "191\n"
           }
         }
       ]
@@ -5820,7 +5820,7 @@
           "fill": 0,
           "border": 1,
           "dashed": false,
-          "text": "191 130 110;4.0=4\nPart\tSupplier\tPrice\n4 motors\tTurnigy\t96 €\nCamera\tSony\t410 €\nBattery\tTattu\t148 €\nTotal\t\t654 €",
+          "text": "191 130 110;4.0=4\nPart\tSupplier\tPrice\n4 motors\tTurnigy\t96 €\nCamera\tSony\t410 €\nBattery\tTattu\t148 €\nTotal\t\t654 €",
           "textSize": 0,
           "align": 0,
           "shape": 12,
@@ -5840,7 +5840,7 @@
         "op": "update",
         "id": 9,
         "fields": {
-          "text": "191\n"
+          "text": "191\n"
         }
       }
     ]

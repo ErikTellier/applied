@@ -6,7 +6,7 @@
 use crate::brick::{ALIGN_LEFT, ALIGN_RIGHT, MAX_PAINT};
 
 /// What a grid's text starts with.
-pub const GRID_MARK: char = '\u{E009}';
+pub const GRID_MARK: char = '\u{E00A}';
 
 /// The most columns and rows of a grid, its head with them.
 pub const MAX_GRID_COLUMNS: usize = 50;
@@ -42,6 +42,12 @@ pub struct GridCell {
 pub struct Grid {
     pub columns: Vec<GridColumn>,
     pub rows: Vec<Vec<GridCell>>,
+}
+
+// The characters of Unicode's private use, which mark a formula, a link or a grid (rich_text.rs): none is in a cell,
+// whose words are plain, so nothing that looks for them in the texts takes a grid for one of its own
+fn is_mark(c: char) -> bool {
+    ('\u{E000}'..='\u{F8FF}').contains(&c)
 }
 
 // The letters of the alignments, by value: centred, left, right
@@ -81,7 +87,7 @@ fn read_column(text: &str) -> Option<GridColumn> {
 pub fn read_grid(text: &str) -> Option<Grid> {
     let held = text.strip_prefix(GRID_MARK)?;
 
-    if held.contains(['\r', GRID_MARK]) || text.chars().count() > MAX_GRID_LENGTH {
+    if held.contains(|c| c == '\r' || is_mark(c)) || text.chars().count() > MAX_GRID_LENGTH {
         return None;
     }
 
@@ -184,9 +190,9 @@ pub fn write_grid(grid: &Grid) -> String {
 /// cell_text
 ///
 /// Args:    text: what is given for a cell
-/// Returns: it as a cell holds it: on one line, no tab, of MAX_CELL_LENGTH characters at most
+/// Returns: it as a cell holds it: on one line, no tab nor mark, of MAX_CELL_LENGTH characters at most
 pub fn cell_text(text: &str) -> String {
-    let apart = |c: char| matches!(c, '\t' | '\r' | '\n' | GRID_MARK);
+    let apart = |c: char| matches!(c, '\t' | '\r' | '\n') || is_mark(c);
     let mut kept = String::new();
     let mut gap = false;
 

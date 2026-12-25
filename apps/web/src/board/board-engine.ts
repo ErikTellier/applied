@@ -52,6 +52,8 @@ import type { DatabaseDesk } from '../database/editing/desk.js';
 import type { BoardEditor, EditChange } from './board-editor.js';
 import { iconBrick } from './icon-set.js';
 import { keyOf } from './live-layer.js';
+import { type LinkTarget, objectAddress } from '../api/links.js';
+import { TextParts } from './text-parts.js';
 import { BlockDesk, lineOfBrick } from './blocks.js';
 import { boardArrows, boardCases, boardSections, lineActions, type LineActions } from './lines.js';
 import { boardVariables, variableActions, type VariableActions } from './variables.js';
@@ -161,7 +163,7 @@ import { isPinProperty, pinEdits } from './pin-edits.js';
 import { BoardPlay } from './board-play.js';
 import type { ScreensHost } from './screen-list.js';
 import { lookStateOf } from './look-state.js';
-import { mode } from '../ui/shell/mode.js';
+import { blockColourEdits, ColourPreview, type TriedColour } from './colour-preview.js';
 import { newPageTarget } from '../ui/shell/page-tree-rows.js';
 import { setPipetteBoard } from '../ui/pipette-board.js';
 import { arrowKeyOf, arrowTarget, isArrowKey } from './arrows.js';
@@ -418,10 +420,16 @@ export interface BoardEngine {
   setUiHidden: (hidden: boolean) => void;
   rename: (title: string) => Promise<void>;
   edit: (property: InspectorProperty, value: number | boolean) => void;
+  /** A colour property tried on the objects selected, given back without a paint: nothing is sent
+   * (docs/specs/one-simple-app.md, item 5). */
+  tryColour: (property: TriedColour, paint?: number) => void;
   /** Ctrl+Alt+C: the look of the object selected alone copied, false when there is none;
    * Ctrl+Alt+V: that look put on every brick selected, one step; whether a look is held
    * (docs/specs/variables-and-prefabs.md, item 7). */
   copyLook: () => boolean;
+  /** The address of the object selected alone, undefined for none, several or an arrow
+   * (docs/specs/one-simple-app.md, item 26). */
+  objectLink: () => string | undefined;
   pasteLook: () => void;
   lookHeld: () => boolean;
   /** Ctrl+Alt+R: the rulers and the page's guides shown or hidden (the same spec, item 8). */
@@ -834,8 +842,18 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   // brick is), hidden while they move
   // Whether an undo is being applied: it selects its bricks next, which refreshes the inspector
   let reverting = false;
+  const preview = new ColourPreview({
+    fieldsOf: (key) => editor.fieldsOf(editor.keyNow(key)),
+    arrowOf: (key) => editor.arrowOf(key),
+    show: (key, fields) => {
+      editor.show(key, fields);
+    },
+    showArrow: (key, fields) => {
+      editor.showArrow(key, fields);
+    },
+  });
   const refreshInspector = (): void => {
-    if (reverting) {
+    if (reverting || preview.on) {
       return;
     }
 
@@ -1384,7 +1402,20 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     shell.set({ canBack: depth > 0, canForward: depth < top });
     const asked = notebook.pages.find((candidate) => candidate.id === Number(params.get('page')));
     leaving = false;
-    showPage(asked ?? notebook.pages[0] ?? page, { back: true });
+    const next = asked ?? notebook.pages[0] ?? page;
+
+    // Within a page, between the places a link led from and to (goTo)
+    if (next.id === page.id) {
+      const { from, to } = (event.state ?? {}) as { from?: View; to?: LinkTarget };
+
+      if (from) {
+        setView(from);
+      } else if (to) {
+        showTarget(to);
+      }
+    }
+
+    showPage(next, { back: true });
   };
   window.addEventListener('popstate', onPop);
 
@@ -1664,6 +1695,27 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   // (docs/specs/page-tree-nesting.md)
   const childPlace = (): { section: number; parent?: number } =>
     page.id > 0 ? { section: page.section, parent: page.id } : { section: page.section };
+
+  // Where a link of a text leads (docs/specs/one-simple-app.md, item 24): Back comes back, on the same page too, whose
+  // address does not change: the place left is kept in the entry left
+  const showTarget = ({ page: on, box, object }: LinkTarget): void => {
+    notebookActions.find(
+      on,
+      box && { x: box[0], y: box[1], width: box[2], height: box[3] },
+      object === undefined ? undefined : keyOf(object),
+    );
+  };
+  const goTo = (to: LinkTarget): void => {
+    if (to.page === page.id && to.box) {
+      window.history.replaceState({ page: page.id, depth, from: view }, '');
+      depth += 1;
+      top = depth;
+      window.history.pushState({ page: page.id, depth, to }, '');
+      shell.set({ canBack: true, canForward: false });
+    }
+
+    showTarget(to);
+  };
 
   const notebookActions: NotebookActions = {
     openPage,
@@ -2456,6 +2508,8 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   };
 
   const edit = (property: InspectorProperty, value: number | boolean): void => {
+    preview.clear();
+
     // The Pencil's card sets what its next line takes
     if (shell.get().tool === 'pencil') {
       const settings = pencil.settings;
@@ -2675,6 +2729,24 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     if (changes.length > 0) {
       history.apply(changes);
     }
+  };
+
+  // A colour tried while the pointer is over it, given back without one (colour-preview.ts)
+  const tryColour = (property: TriedColour, paint?: number): void => {
+    if (paint === undefined) {
+      preview.clear();
+      refreshInspector();
+      return;
+    }
+
+    preview.show(
+      property === 'block'
+        ? blockColourEdits(picked(), paint)
+        : [
+            ...inspectorEdits(picked(), property, paint, renderer.measure),
+            ...arrowInspectorEdits(pickedArrows(), property, paint),
+          ],
+    );
   };
 
   // A text style's values copied into the texts selected, in one step
@@ -3193,7 +3265,8 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     }
 
     const keys = carried();
-    const only = selection.selected.size === 1 ? [...selection.selected][0] : undefined;
+    const only =
+      selection.selected.size === 1 ? selection.selected.values().next().value : undefined;
     const single = only === undefined ? undefined : editor.fieldsOf(only);
     const framing =
       only !== undefined && single?.shape === SHAPE_FRAME && (single.inside ?? 0) === 0
@@ -4752,6 +4825,35 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     return true;
   };
 
+  // The checkboxes and the links of the texts (docs/specs/one-simple-app.md, items 23 to 25)
+  const textParts = new TextParts({
+    canvas: renderer.canvas,
+    view: () => view,
+    viewport: () => renderer.viewport,
+    hitSource: renderer.hitSource,
+    chooses: () => shell.get().tool === 'select' && selection.editing === undefined,
+    // One chosen is not hovered
+    hovered: () => selection.hovered ?? [...selection.selected][0],
+    fieldsOf: (key) => editor.fieldsOf(key),
+    isLocked: (key) => selection.isLocked(key),
+    measure: () => renderer.measure,
+    write: (key, text) => {
+      history.apply([{ op: 'update', id: editor.idOf(key) ?? key, fields: { text } }]);
+    },
+    go: goTo,
+    notice: (text) => {
+      renderer.uploads.notice(text);
+    },
+  });
+
+  if (renderer.textField) {
+    renderer.textField.links.pages = {
+      page: () => page.id,
+      pages: () => notebook.pages,
+      written: () => (selection.editing === undefined ? undefined : editor.idOf(selection.editing)),
+    };
+  }
+
   const detach = attachControls(renderer.canvas, {
     pan: (dx, dy) => {
       setView(pan(view, dx, dy));
@@ -4852,7 +4954,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
 
       // A picture is cropped where a box's text is written, and a box it fills that has no text yet;
       // Enter writes there still (docs/specs/inspector-looks.md, item 5)
-      const [under] = mode() === 'advanced' ? picked() : [];
+      const [under] = picked();
 
       if (
         under &&
@@ -4874,7 +4976,8 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       }
     },
     key,
-    cursor: () => desk?.cursor ?? cursorOf(shell.get().tool, selection.cursor),
+    cursor: () =>
+      desk?.cursor ?? textParts.cursor() ?? cursorOf(shell.get().tool, selection.cursor),
     copy,
     cut,
     paste,
@@ -4897,6 +5000,8 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     },
   });
 
+  // After the controls: an object pressed is chosen first
+  textParts.listen();
   const lines = lineActions({
     record: (step) => {
       history.record(step);
@@ -5402,8 +5507,14 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       }
     },
     edit,
+    tryColour,
     editEach,
     copyLook: copyLookOf,
+    objectLink: () => {
+      const [key, ...others] = [...selection.selected];
+      const id = key === undefined || isArrowKey(key) ? undefined : editor.idOf(key);
+      return others.length > 0 || id === undefined ? undefined : objectAddress(addressOf(), id);
+    },
     pasteLook,
     lookHeld: () => copiedLook !== undefined,
     toggleRulers,
@@ -5481,6 +5592,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       window.removeEventListener('popstate', onPop);
       host.removeEventListener('pointerdown', onPress, { capture: true });
       detach();
+      textParts.destroy();
       tools.detach();
       rulersOn = false;
       rulerLayer?.destroy();

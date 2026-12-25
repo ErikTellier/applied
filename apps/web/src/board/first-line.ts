@@ -10,6 +10,9 @@ const SET_PLACES = /^\u{E004}[^\u{E005}]*\u{E005}/u;
 // A plot: its points are no words
 const PLOT_LINE = /^\u{E008}.*$/u;
 
+// A checkbox before its line's words
+const CHECK = /^\s*- \[[ x]\] /u;
+
 // The kinds of a block's lines, and the tones of its words (packages/contracts, board.rich-text.ts)
 const MARKS = /[\u{E001}-\u{E017}]/gu;
 
@@ -21,5 +24,8 @@ const MARKS = /[\u{E001}-\u{E017}]/gu;
  */
 export const firstLine = (text: string): string =>
   withoutRuns(
-    (gridPlain(text).split('\n')[0] ?? '').replace(PLOT_LINE, 'Plot').replace(SET_PLACES, ''),
+    (gridPlain(text).split('\n')[0] ?? '')
+      .replace(PLOT_LINE, 'Plot')
+      .replace(SET_PLACES, '')
+      .replace(CHECK, ''),
   ).replace(MARKS, '');

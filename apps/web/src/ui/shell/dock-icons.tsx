@@ -47,10 +47,12 @@ export const PATHS = {
   text: 'M5 5h14M12 5v14',
   frame: 'M7 3v18M17 3v18M3 7h18M3 17h18',
   note: 'M4 4h16v11l-5 5H4zM15 20v-5h5',
-  // The Insert menu
+  // A database page's own (the same as database/icons.ts's, which come with the page)
+  table: 'M4 5h16v14H4zM4 10h16M10 10v9',
+  relation: 'M4 4h5v5H4zM15 15h5v5h-5zM9 6.5h3.5v11H15',
+  // Everything else
   image: 'M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4M15 9h.01',
   icon: 'M12 3l2.6 5.6 6 .7-4.5 4.1 1.2 6L12 16.5 6.7 19.4l1.2-6L3.4 9.3l6-.7z',
-  table: 'M4 5h16v14H4zM4 10h16M4 14.5h16M10 10v9',
   pageCard: 'M5 4h14v16H5zM9 9h6M9 13h6M9 17h3',
   // The shapes
   rectangle: 'M4 6h16v12H4z',

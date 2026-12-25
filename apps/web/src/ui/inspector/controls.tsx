@@ -25,6 +25,8 @@ import { boardPaints, COLOR_ROW, FILL_ROW, TEXT_ROW } from '../../board/palette-
 import { CustomColours, PageColours } from '../colour-picker.js';
 import { isPicking } from '../pipette.js';
 import { SOON } from '../shell/commands.js';
+import type { TriedColour } from '../../board/colour-preview.js';
+import { useTryColour } from './try-colour.js';
 
 /** The suffix a control's name takes when the bricks selected differ. */
 const MIXED = ' (mixed)';
@@ -170,8 +172,9 @@ export function IconButton({
  *   - anchor:  the control it opens from
  *   - label:   its name
  *   - role:    'group' for controls, 'menu' for a list of entries
+ *   - side:    the anchor's side it is level with
  *   - onClose: called on a press outside it and its anchor, or on Escape (the anchor then takes
- *              the keyboard back)
+ *              the keyboard back from it)
  *
  * Returns: a panel under its anchor (over it when the window's bottom would cut it), drawn over
  *          the board, fixed, so the panel's scrolling does not cut it
@@ -181,6 +184,7 @@ export function Popover({
   label,
   role = 'group',
   className = 'insp-popover',
+  side = 'right',
   onClose,
   children,
 }: {
@@ -188,6 +192,7 @@ export function Popover({
   label: string;
   role?: 'group' | 'menu';
   className?: string;
+  side?: 'left' | 'right';
   onClose: () => void;
   children: ReactNode;
 }): ReactElement {
@@ -204,7 +209,10 @@ export function Popover({
         const below = box.bottom + 4;
         const room = below + height <= window.innerHeight - 8;
         setPlace({
-          left: Math.max(8, Math.min(box.right - width, window.innerWidth - width - 8)),
+          left: Math.max(
+            8,
+            Math.min(side === 'left' ? box.left : box.right - width, window.innerWidth - width - 8),
+          ),
           top: room ? below : Math.max(8, box.top - 4 - height),
         });
       }
@@ -223,7 +231,7 @@ export function Popover({
     return () => {
       watch.disconnect();
     };
-  }, [anchor]);
+  }, [anchor, side]);
 
   useEffect(() => {
     const onPress = (event: globalThis.PointerEvent): void => {
@@ -244,8 +252,13 @@ export function Popover({
       if (event.key === 'Escape' && !isPicking()) {
         event.preventDefault();
         event.stopPropagation();
+        const inside = panel.current?.contains(document.activeElement) ?? false;
         onClose();
-        anchor?.focus();
+
+        // The keyboard still on the board stays there, for its own keys
+        if (inside) {
+          anchor?.focus();
+        }
       }
     };
 
@@ -1025,6 +1038,7 @@ function Palette({
   value,
   choose,
   round = false,
+  tries,
 }: {
   label: string;
   prefix: string;
@@ -1032,7 +1046,10 @@ function Palette({
   value: Common<number>;
   choose: (index: number) => void;
   round?: boolean;
+  tries?: TriedColour | undefined;
 }): ReactElement {
+  const over = useTryColour(tries);
+
   return (
     <div role="group" aria-label={label} className={round ? 'insp-dots' : 'insp-swatches'}>
       {entries.map((entry, index) => (
@@ -1043,6 +1060,7 @@ function Palette({
           aria-pressed={value === index}
           title={`${entry.name[0]?.toUpperCase() ?? ''}${entry.name.slice(1)} · ${entry.color.slice(1)}`}
           style={{ background: entry.color, borderColor: entry.border }}
+          {...over(index)}
           onClick={() => {
             choose(index);
           }}
@@ -1077,7 +1095,7 @@ export const paintHex = (kind: PaintKind, value: number): string =>
 /**
  * ColourProps
  *
- * Usage:  a colour to choose, the same in Advanced's row and in Simplified's swatches:
+ * Usage:  a colour to choose, the same in a row with its code and in swatches:
  *   - label:   the colour's name ("Fill", "Colour", "Text colour")
  *   - field:   'fill' or 'color': which paints it takes
  *   - kind:    the palette's row it is drawn from, the field's by default ('text' for a text's)
@@ -1086,6 +1104,8 @@ export const paintHex = (kind: PaintKind, value: number): string =>
  *   - palette: the picker's group's name ("Fill colors", "Colours"), its colours named after
  *              `prefix` ("Fill purple", "Colour Red")
  *   - set:     called with a paint
+ *   - tries:   the property its colours are tried on as the pointer goes over them, none for a colour
+ *              that is not of the objects selected
  */
 export interface ColourProps {
   label: string;
@@ -1096,6 +1116,7 @@ export interface ColourProps {
   palette: string;
   prefix: string;
   set: (paint: number) => void;
+  tries?: TriedColour | undefined;
 }
 
 /**
@@ -1112,11 +1133,19 @@ export function ColourChoices({
   palette,
   prefix,
   set,
+  tries,
 }: ColourProps): ReactElement {
   return (
     <>
       <PageColours row={PAINT_ROWS[kind]} field={field} value={value} onPick={set} />
-      <Palette label={palette} prefix={prefix} entries={entries} value={value} choose={set} />
+      <Palette
+        label={palette}
+        prefix={prefix}
+        entries={entries}
+        value={value}
+        choose={set}
+        tries={tries}
+      />
       <CustomColours field={field} value={value} onPick={set} />
     </>
   );
@@ -1323,7 +1352,7 @@ function Glyph({ children, width = 1.4 }: { children: ReactNode; width?: number 
  * LineWeight
  *
  * Args:    width: the line's, in the icon's pixels
- * Returns: a line of that width: a stroke's width chosen by eye, in Simplified
+ * Returns: a line of that width: a stroke's width chosen by eye
  */
 export const LineWeight = ({ width }: { width: number }): ReactElement => (
   <Glyph width={width}>
@@ -1499,6 +1528,17 @@ export const ICONS = {
       <path d="M7 5h6M7 11h6" />
       <circle cx="4" cy="5" r=".8" />
       <circle cx="4" cy="11" r=".8" />
+    </Glyph>
+  ),
+  checks: (): ReactElement => (
+    <Glyph>
+      <rect x="2.5" y="4.5" width="6" height="6" rx="1.2" />
+      <path d="m4 7.4 1.2 1.2L7.2 6M11 7.5h3" />
+    </Glyph>
+  ),
+  numbers: (): ReactElement => (
+    <Glyph>
+      <path d="M7.5 5h6M7.5 11h6M3 3.8l1-.8v3.6M2.8 9.8c.2-1 2-.9 1.9.1 0 .7-1 1.2-1.9 2.2h2" />
     </Glyph>
   ),
   gap: (): ReactElement => (

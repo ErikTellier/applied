@@ -148,7 +148,7 @@ test('on a page, the list is never cut, down to a small window', async ({ page }
   expect(box?.height).toBeLessThan(8 * 28 + 20);
 
   // It closes with the field
-  await page.getByRole('button', { name: 'Check this page' }).focus();
+  await page.getByRole('button', { name: 'Add a section' }).focus();
   await expect(list(page)).toBeHidden();
   await expect(page.getByTestId('add-line').first()).toHaveValue('total = len');
 });

@@ -12,11 +12,7 @@ import {
   selectionHead,
   type InspectorPanelProps,
 } from '../../src/ui/shell/inspector-panel.js';
-import { setMode } from '../../src/ui/shell/mode.js';
-
-beforeEach(() => {
-  setMode('advanced');
-});
+import { ask } from './ask-settings.js';
 
 afterEach(() => {
   cleanup();
@@ -125,6 +121,9 @@ describe('InspectorPanel, nothing selected', () => {
 
     expect(within(aside()).getByRole('heading').textContent).toBe('Checkout flow');
     expect(aside().textContent).toContain('Whiteboard');
+    // Its counts and its frames once asked for
+    ask('Objects and links');
+    ask('Frames of the page');
     const facts = within(screen.getByRole('region', { name: 'Page' }));
     expect(facts.getAllByRole('term').map((term) => term.textContent)).toEqual([
       'Folder',
@@ -186,16 +185,13 @@ describe('InspectorPanel, a selection', () => {
     });
   });
 
-  it('says how many objects are hidden, in both modes, and shows them all', () => {
-    for (const mode of ['advanced', 'simplified'] as const) {
-      setMode(mode);
-      const onShowHidden = vi.fn();
-      shown({ hiddenCount: 3, onShowHidden });
-      expect(within(aside()).getByText('3 hidden objects')).toBeTruthy();
-      fireEvent.click(within(aside()).getByRole('button', { name: 'Show all' }));
-      expect(onShowHidden).toHaveBeenCalledTimes(1);
-      cleanup();
-    }
+  it('says how many objects are hidden, and shows them all', () => {
+    const onShowHidden = vi.fn();
+    shown({ hiddenCount: 3, onShowHidden });
+    expect(within(aside()).getByText('3 hidden objects')).toBeTruthy();
+    fireEvent.click(within(aside()).getByRole('button', { name: 'Show all' }));
+    expect(onShowHidden).toHaveBeenCalledTimes(1);
+    cleanup();
 
     shown({});
     expect(within(aside()).queryByText(/hidden object/u)).toBeNull();

@@ -14,7 +14,7 @@ import {
   TOLERANCE,
   viewAt,
 } from '../support/board-view.js';
-import { inspector } from '../support/inspector.js';
+import { inspector, shown } from '../support/inspector.js';
 import {
   brick,
   colourAt,
@@ -71,7 +71,10 @@ test('cuts what a frame holds to its outline, for the eye and for the pointer', 
     // The button, beside the corners, in the panel of the frame met by its border
     await clickAt(page, screen, at(100, 1));
     const button = inspector(page).getByRole('button', { name: 'Clip content' });
-    await expect(button).toHaveAttribute('aria-pressed', 'false');
+    await expect(await shown(page, button, 'Clip content')).toHaveAttribute(
+      'aria-pressed',
+      'false',
+    );
     await button.click();
     await savedChanges(page);
     await expect(button).toHaveAttribute('aria-pressed', 'true');

@@ -14,6 +14,7 @@ import {
 } from '@applied/contracts/database';
 import { E2E } from '../servers.js';
 import { call, reset } from '../support/agents.js';
+import { ask } from '../support/inspector.js';
 import { expect, test } from '../support/test.js';
 import { tree } from '../support/tree.js';
 
@@ -134,6 +135,7 @@ test("edits a table's triggers, access and rows, each one undo, and keeps them",
   const loan = async (): Promise<TableDef> => (await stored(id)).loan;
   await select(page, 'loan');
 
+  await ask(page, 'Trigger');
   await press(page, 'Add a trigger');
   await write(page, 'New trigger', 'kept');
   await press(page, 'Deleted');
@@ -148,6 +150,7 @@ test("edits a table's triggers, access and rows, each one undo, and keeps them",
     .poll(async () => (await loan()).triggers)
     .toMatchObject([{ name: 'kept', events: ['insert'], function: '' }]);
 
+  await ask(page, 'Who may touch it');
   await press(page, 'Add a role');
   await choose(page, 'desk');
   await press(page, 'desk: Change');
@@ -167,6 +170,7 @@ test("edits a table's triggers, access and rows, each one undo, and keeps them",
     .poll(async () => (await loan()).rights)
     .toMatchObject([{ role: 'desk', given: ['select', 'update'], partly: [] }]);
 
+  await ask(page, 'Rows each role sees');
   await inspector(page).getByRole('switch', { name: 'Filtered by role' }).click();
   await press(page, 'Add a rule on the rows');
   await write(page, 'New rule on the rows', 'own');
@@ -233,7 +237,9 @@ test('edits a role, a function and a view, each one undo, and keeps them', async
     .toMatchObject([{ name: 'refuse' }, { name: 'late', definer: false }]);
 
   await select(page, 'loan_open');
+  await ask(page, 'Only when');
   await write(page, 'Only when', 'back_at is null');
+  await ask(page, 'Rights of who asks');
   await inspector(page).getByRole('switch', { name: 'Rights of who asks' }).click();
   await press(page, 'Columns: All those of loan');
   await choose(page, 'Its own');

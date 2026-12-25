@@ -23,6 +23,7 @@ import type { DatabaseDesk } from '../../../database/editing/desk.js';
 import type { DatabaseModel } from '../../../database/model.js';
 import { sameName } from '../../../database/table-edits.js';
 import { IconButton, PlusIcon, Section, Switch } from '../controls.js';
+import { Part } from '../settings.js';
 import { AccessSection } from './access.js';
 import { askLine, EXTENSIONS, sameLine, useOpenLine, type Line } from './open-line.js';
 import { Glyph, Item, Labelled, Lines, StateRow, StateSign, TextRow } from './parts.js';
@@ -118,10 +119,18 @@ export function BehaviourSections({
 
   return (
     <>
-      <Roles {...lines} />
-      <Functions {...lines} />
-      <Schemas {...lines} />
-      <Extensions {...lines} />
+      <Part part="roles">
+        <Roles {...lines} />
+      </Part>
+      <Part part="functions">
+        <Functions {...lines} />
+      </Part>
+      <Part part="schemas">
+        <Schemas {...lines} />
+      </Part>
+      <Part part="extensions">
+        <Extensions {...lines} />
+      </Part>
     </>
   );
 }

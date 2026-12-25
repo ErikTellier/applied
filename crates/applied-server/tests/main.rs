@@ -63,6 +63,7 @@ mod store;
 mod stroke_colour;
 mod style_more;
 mod text_formulas;
+mod text_links;
 mod text_looks;
 mod text_sizes;
 mod variables;

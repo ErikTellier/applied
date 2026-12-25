@@ -10,7 +10,7 @@ import { BRICK_FILLS, SHAPE_FRAME } from '@applied/contracts/brick';
 import { DEFAULT_LAYOUT, packLayout } from '@applied/contracts/layout';
 import { expect, test, type Page } from '../support/test.js';
 import { distance, query, rgb, savedChanges, TOLERANCE, viewAt } from '../support/board-view.js';
-import { inspector } from '../support/inspector.js';
+import { ask, inspector, shown } from '../support/inspector.js';
 import {
   brick,
   colourAt,
@@ -79,7 +79,10 @@ test('takes a bar out of its layout, and keeps it in its frame past its edge', a
     const at = onScreen(screen, bar.x + 20, bar.y + 12);
     await page.mouse.click(at.x, at.y);
     const button = inspector(page).getByRole('button', { name: 'Absolute position' });
-    await expect(button).toHaveAttribute('aria-pressed', 'false');
+    await expect(await shown(page, button, 'Absolute position')).toHaveAttribute(
+      'aria-pressed',
+      'false',
+    );
     await button.click();
     await expect(button).toHaveAttribute('aria-pressed', 'true');
     await savedChanges(page);
@@ -89,6 +92,7 @@ test('takes a bar out of its layout, and keeps it in its frame past its edge', a
     expect(out['Bar']).toMatchObject({ x: bar.x, y: bar.y, parent: frame, absolute: 1 });
     expect(out['Row two']?.y).toBe(bar.y);
     expect(out['Screen']?.height).toBeLessThan(before['Screen']?.height ?? 0);
+    await ask(page, 'Position');
     await expect(inspector(page).getByRole('textbox', { name: 'X', exact: true })).toHaveValue(
       String(bar.x - corner.x),
     );

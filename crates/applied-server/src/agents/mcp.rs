@@ -20,7 +20,7 @@ use super::{
 };
 use crate::http::App;
 use crate::trace::{reading, writing};
-use applied_contracts::brick::{FONT_FAMILIES, FONT_WEIGHTS, MAX_NAME_LENGTH};
+use applied_contracts::brick::{FONT_FAMILIES, FONT_WEIGHTS, MAX_NAME_LENGTH, MAX_TEXT_LENGTH};
 
 /// The protocol's revisions applied answers, the latest first.
 pub const PROTOCOL_VERSIONS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
@@ -310,7 +310,7 @@ pub const TOOLS: [Tool; 21] = [
                             "type": "object",
                             "properties": with_visual(json!({
                                 "key": { "type": "string", "description": "Names the node for the edges." },
-                                "text": { "type": "string", "maxLength": 5000 },
+                                "text": words_schema(),
                                 "kind": { "type": "string", "enum": ["box", "note", "text", "icon", "picture"], "default": "box" },
                                 "shape": shape_schema(),
                                 "fill": fill_schema(),
@@ -391,7 +391,7 @@ pub const TOOLS: [Tool; 21] = [
                                 "key": { "type": "string", "description": "add, add_arrow: names what is added for later changes of the call." },
                                 "kind": { "type": "string", "enum": ["box", "note", "text", "table", "frame", "icon", "picture"], "description": "add: box by default." },
                                 "shape": shape_schema(),
-                                "text": { "type": "string", "maxLength": 5000 },
+                                "text": words_schema(),
                                 "x": { "type": "number" }, "y": { "type": "number" },
                                 "width": { "type": ["number", "string"], "description": "A brick's; add_arrow, update_arrow: the line's, 0.5 to 12 (1.5 by default). A number variable as \"$Name\" too." },
                                 "rows": super::grids::rows_schema(),
@@ -732,6 +732,11 @@ fn side_schema(description: &str) -> Value {
 
 fn clip_schema() -> Value {
     json!({ "type": "boolean", "description": "A frame's: true shows what it holds, at any depth, within its outline alone, rounded corners included (a screen, a card, a map). Off by default. read_whiteboard says clipped: true of a brick with a part hidden." })
+}
+
+// What a brick's text takes beside its words (docs/specs/one-simple-app.md, items 23 to 25)
+fn words_schema() -> Value {
+    json!({ "type": "string", "maxLength": MAX_TEXT_LENGTH, "description": "Lines of words. A line starting with \"- [ ] \" is a checkbox, \"- [x] \" a ticked one. A link is written \"@[page 12: The plan]\", \"@[object 34: Judge]\", \"@[value 5: Mass]\" (the id counts: the words are what it is called now, rewritten when that changes), \"[the shop](https://...)\" or a web address. read_whiteboard gives them back so; with one of them, \"- \" is a bullet and \"# \" a title." })
 }
 
 fn name_schema() -> Value {

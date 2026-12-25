@@ -28,7 +28,7 @@ import { layoutText, textHeight } from '../../src/board/text-layout.js';
 // Every character half an em wide
 const measure = (text: string): number => text.length / 2;
 
-const COSTS = '\u{E009}200 100;2.1=4\nPart\tPrice\n4 motors\t96 €\nTotal\t654 €';
+const COSTS = '\u{E00A}200 100;2.1=4\nPart\tPrice\n4 motors\t96 €\nTotal\t654 €';
 const read = (text: string): Grid => {
   const grid = readGrid(text);
 

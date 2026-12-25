@@ -1,7 +1,7 @@
 // Where the marks of a page are (docs/specs/database-diagram.md, item 18): the server says what is surely a
 // slip and on which brick, column or relation (api/database.ts, PageMark); here is which words of which
-// table are underlined for it, and where a press on it in the list goes. A slip whose table or relation is
-// gone meanwhile is neither. Pure: table-paint.ts underlines, the page's panel lists.
+// table are underlined for it, and which object's panel says it. A slip whose table or relation is
+// gone meanwhile is neither. Pure: table-paint.ts underlines, the panel of what is wrong says it.
 import type { PageMark } from '../api/database.js';
 import type { DatabaseModel } from './model.js';
 
@@ -15,6 +15,9 @@ export interface MarkPlace {
 }
 
 const NO_TYPE = 'noType';
+
+/** The rule of what is only not described yet: not a slip, listed apart. */
+export const UNSAID = 'noPurpose';
 
 /**
  * placeOfMark

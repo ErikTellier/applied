@@ -1,21 +1,14 @@
 // @vitest-environment jsdom
-// The inspector in Simplified (docs/specs/layers-and-modes.md, items 1 to 7): it starts in it, the
-// switch goes to Advanced and is remembered, each kind keeps the settings changed all the time, a
-// colour is swatches with the page's own first, and the last line counts the advanced settings in
-// use and opens Advanced.
+// The inspector as it opens (docs/specs/one-simple-app.md, item 6): each kind keeps the settings everyone
+// uses, a colour is swatches with the page's own first, and a setting past its default is shown without
+// being asked for; the rest is found by "Add a setting" (settings.spec.tsx).
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import { BORDER_THIN, SHAPE_FRAME, SHAPE_RECTANGLE, SIZING_FIXED } from '@applied/contracts/brick';
+import { BORDER_THIN, SHAPE_FRAME, SHAPE_RECTANGLE } from '@applied/contracts/brick';
 import { DEFAULT_LAYOUT, LAYOUT_ROW, packLayout } from '@applied/contracts/layout';
 import { LINE_SOLID } from '../../src/board/arrows.js';
 import type { InspectorState, ShownInspector } from '../../src/board/inspector-state.js';
-import { advancedInUse } from '../../src/ui/inspector/advanced.js';
 import { Inspector } from '../../src/ui/inspector/index.js';
 import { PageDesignContext } from '../../src/ui/page-design.js';
-import { mode, MODE_KEY, setMode } from '../../src/ui/shell/mode.js';
-
-beforeEach(() => {
-  setMode('simplified');
-});
 
 afterEach(() => {
   cleanup();
@@ -76,6 +69,8 @@ const BOX: InspectorState = {
     strike: false,
     mono: false,
     bullet: false,
+    check: false,
+    number: false,
   },
 };
 
@@ -101,25 +96,14 @@ const press = (name: string | RegExp): void => {
   fireEvent.click(screen.getByRole('button', { name }));
 };
 
-describe('Simplified', () => {
+describe('the inspector as it opens', () => {
   it('keeps a shape to its form, its colours, its text and Arrange, without a number but the size', () => {
     shown(BOX);
 
-    expect(sections()).toEqual(['Shape', 'Fill', 'Stroke', 'Text', 'Arrange']);
+    expect(sections()).toEqual(['Shape', 'Layout', 'Fill', 'Stroke', 'Text', 'Arrange']);
     expect(screen.getByRole('group', { name: 'Corners' })).toBeDefined();
     expect(screen.queryByRole('textbox', { name: 'Stroke width' })).toBeNull();
     expect(screen.queryByRole('textbox', { name: 'Line height' })).toBeNull();
-  });
-
-  it('goes to Advanced and back by its switch, remembered', () => {
-    shown(BOX);
-
-    press('Advanced mode (Ctrl+Shift+A)');
-    expect(sections()).toContain('Layout');
-    expect(window.localStorage.getItem(MODE_KEY)).toBe('advanced');
-    press('Advanced mode (Ctrl+Shift+A)');
-    expect(sections()).not.toContain('Layout');
-    expect(mode()).toBe('simplified');
   });
 
   it('sets a colour in one press, takes the fill and the stroke away from their titles', () => {
@@ -174,7 +158,7 @@ describe('Simplified', () => {
       layout: packLayout({ ...DEFAULT_LAYOUT, mode: LAYOUT_ROW }),
     });
 
-    expect(sections()).not.toContain('Layout');
+    expect(screen.queryByRole('textbox', { name: 'X' })).toBeNull();
     expect(sections()).not.toContain('Title');
     expect(screen.queryByRole('button', { name: 'Padding by side' })).toBeNull();
     expect(screen.getByRole('group', { name: 'Corners' })).toBeDefined();
@@ -193,7 +177,7 @@ describe('Simplified', () => {
       shaped: false,
       textPx: 14,
       color: 0,
-      follows: true,
+      follows: undefined,
     });
 
     expect(sections()).toEqual(['Path', 'Ends', 'Stroke', 'Arrange']);
@@ -201,51 +185,28 @@ describe('Simplified', () => {
     expect(edit).toHaveBeenLastCalledWith('arrowWidth', expect.any(Number));
   });
 
-  it('counts the advanced settings in use, and opens Advanced from its line', () => {
-    expect(advancedInUse(BOX)).toBe(0);
-    // Two fills of a size count for one setting, as a font and its weight do
-    const sizing = { width: SIZING_FIXED + 1, height: SIZING_FIXED + 1 };
-    const set: InspectorState = { ...BOX, angle: 15, opacity: 50, fontFamily: 1, fontWeight: 1 };
-    expect(advancedInUse(set)).toBe(3);
-    expect(advancedInUse({ ...BOX, angle: 'mixed' })).toBe(1);
-    expect(advancedInUse({ ...BOX, opacity: 0 })).toBe(0);
-    expect(advancedInUse({ ...BOX, styleMore: 'sides:b opacity:40' })).toBe(2);
-    expect(advancedInUse({ ...BOX, styleMore: 'mixed' })).toBe(1);
-    expect(advancedInUse({ ...BOX, sizing } as InspectorState)).toBe(1);
-
-    shown(set);
-    press(/^3 advanced settings in use/);
-    expect(mode()).toBe('advanced');
-    expect(sections()).toContain('Layout');
-    expect(screen.queryByText(/advanced settings/i)).toBeNull();
-  });
-
-  it('counts the pins for one and each look of a text, and shows neither (inspector-looks.md)', () => {
+  it('shows what is past its default, and nothing else more', () => {
     const looked = {
       ...BOX,
+      angle: 15,
+      opacity: 50,
       pinAcross: 'end',
       pinDown: 'both',
       styleMore: 'spacing:6 case:upper lines:2',
       lettering: { spacing: 6, case: 'upper', vertical: 'middle', lines: 2 },
     } as const;
 
-    expect(advancedInUse({ ...BOX, pinAcross: 'start', pinDown: 'start' })).toBe(0);
-    expect(advancedInUse(looked)).toBe(4);
     shown(looked);
-    expect(screen.queryByRole('textbox', { name: 'Letter spacing' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Underline' })).toBeNull();
-    expect(screen.queryByRole('group', { name: 'Pins' })).toBeNull();
-
-    cleanup();
-    setMode('advanced');
-    shown(looked);
+    expect(screen.getByRole('textbox', { name: 'Angle' })).toBeDefined();
+    expect(screen.getByRole('textbox', { name: 'Fill opacity' })).toBeDefined();
     expect(screen.getByRole('textbox', { name: 'Letter spacing' })).toBeDefined();
-    expect(screen.getByRole('button', { name: 'Underline' })).toBeDefined();
     expect(screen.getByRole('group', { name: 'Pins' })).toBeDefined();
+    expect(screen.queryByRole('button', { name: 'Underline' })).toBeNull();
+    expect(screen.queryByRole('textbox', { name: 'X' })).toBeNull();
   });
 
-  it('shows a locked selection without the line', () => {
+  it('shows a locked selection without the field', () => {
     shown({ ...BOX, locked: true });
-    expect(screen.queryByText('Advanced settings')).toBeNull();
+    expect(screen.queryByRole('combobox', { name: 'Add a setting' })).toBeNull();
   });
 });

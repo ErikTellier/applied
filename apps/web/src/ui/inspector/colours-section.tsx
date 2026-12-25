@@ -4,8 +4,8 @@
 // at each change of the objects). With a selection it shows the colours of the selection and of all
 // it holds, at any depth. A colour pressed opens its picker: dragged, everything that uses it
 // follows at once; let go, the change is kept, one step of the history. Its popover also shows what
-// uses it, makes it a variable, or puts a variable in its place. In Simplified the section shows
-// the swatches alone; in Advanced, their names and counts.
+// uses it, makes it a variable, or puts a variable in its place. Until its names are asked for the section shows
+// the swatches alone; once asked for, their names and counts.
 import { hexOf } from '@applied/contracts/brick';
 import {
   useEffect,
@@ -27,7 +27,7 @@ import {
 } from '../../board/variables.js';
 import { ColourPicker, cssOf } from '../colour-picker.js';
 import { usePageDesign } from '../page-design.js';
-import { useSimplified } from '../shell/mode.js';
+import { useShown } from './settings.js';
 import { IconButton, PlusIcon, Popover, Section } from './controls.js';
 
 // How long the page's colours wait after a change before they are read again, in ms
@@ -183,7 +183,7 @@ export function ColoursSection({
   selection?: boolean;
 }): ReactElement | null {
   const design = usePageDesign();
-  const simplified = useSimplified();
+  const named = useShown()('colourNames');
   const variables = useVariables();
   const revision = usePaletteRevision();
   const actions = design.variables;
@@ -215,11 +215,12 @@ export function ColoursSection({
     [selection, selectedKey, used, variables, design.page, revision],
   );
 
-  if (!actions) {
+  const all = [...rows.variables, ...rows.others];
+
+  if (!actions || (selection && all.length === 0)) {
     return null;
   }
 
-  const all = [...rows.variables, ...rows.others];
   const chosen = opened && all.find((row) => keyName(row.colour) === opened.name);
   const kind = selection ? 'selection' : 'page';
   const targetOf = (row: ColourRow): ColourTarget =>
@@ -233,11 +234,7 @@ export function ColoursSection({
 
   const swatches = (list: ColourRow[], label: string): ReactElement | null =>
     list.length === 0 ? null : (
-      <div
-        role="group"
-        aria-label={label}
-        className={simplified ? 'insp-swatches' : 'insp-colour-rows'}
-      >
+      <div role="group" aria-label={label} className={named ? 'insp-colour-rows' : 'insp-swatches'}>
         {list.map((row) => {
           const name = row.variable ? row.variable.name : hexOf(row.rgba).slice(1);
           const count = row.count ?? 0;
@@ -247,7 +244,7 @@ export function ColoursSection({
             setOpened(opened?.name === key ? undefined : { name: key, anchor });
           };
 
-          return simplified ? (
+          return !named ? (
             <button
               key={keyName(row.colour)}
               type="button"
@@ -334,12 +331,8 @@ export function ColoursSection({
     >
       {swatches(rows.variables, selection ? 'Variables of the selection' : 'Page variables')}
       {swatches(rows.others, selection ? 'Other colours of the selection' : 'Other colours')}
-      {all.length === 0 && (
-        <p className="shell-insp-muted">
-          {selection ? 'No colour of its own.' : 'Nothing is drawn on this page yet.'}
-        </p>
-      )}
-      {!selection && !simplified && design.openVariables && (
+      {all.length === 0 && <p className="shell-insp-muted">Nothing is drawn on this page yet.</p>}
+      {!selection && named && design.openVariables && (
         <button
           type="button"
           className="insp-link"

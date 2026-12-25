@@ -149,7 +149,7 @@
   padding: 0 6px;
 }
 
-.shell-inspector .look-shown .look-opacity .insp-opacity {
+:is(.shell-inspector, .object-bar-card) .look-shown .look-opacity .insp-opacity {
   flex: 1;
   width: 100%;
 }

@@ -7,12 +7,16 @@
 // and the vertex shader turns it about that centre. A rich text's rows (docs/specs/rich-text.md)
 // are written each in its face and size, a bullet's mark before its text, a divider as the font's
 // solid patch stretched across the room, as an underline and the rule through a line are. The space a
-// look adds between its letters (docs/specs/inspector-looks.md, item 13) moves the pen.
+// look adds between its letters (docs/specs/inspector-looks.md, item 13) moves the pen. A checkbox and the ground of
+// a link (docs/specs/one-simple-app.md, items 23 and 24) are one quad each, whose shape the shader draws.
 import { toneOf } from '@applied/contracts/rich-text';
 import type { SetFormula } from '@applied/contracts/set-formula';
 import {
   BULLET,
+  CHECK_SIDE,
   DIVIDER_THICKNESS,
+  LINK_PAD,
+  LINK_TALL,
   lineStart,
   rowStart,
   ruleThickness,
@@ -22,6 +26,14 @@ import {
   UNDERLINE_DROP,
 } from './text-layout.js';
 import { MATH_FACE } from './text-faces.js';
+import {
+  MARK_BLUE,
+  MARK_EMPTY,
+  MARK_GREY,
+  MARK_GROUND,
+  MARK_STEP,
+  MARK_TICKED,
+} from './text-marks.js';
 
 /**
  * Glyph
@@ -78,8 +90,8 @@ export const COLOR_STEP = 2;
 
 /** What is added to a glyph's colour for a fill's paint, and for a line's drawn lighter, in place of a
  * text's shade: a small table's (docs/specs/one-simple-app.md, item 21). */
-export const FILLS_INK = 256;
-export const LINES_INK = 512;
+export const FILLS_INK = 1024;
+export const LINES_INK = 1280;
 
 /** How much of its colour a small table's line between its cells keeps. */
 export const LINES_FADE = 0.4;
@@ -354,6 +366,17 @@ function writeRows(
       (row.lead ?? 0) +
       ((row.band ?? row.height) + centring(font, row.face) * size) / 2;
     const start = rowStart(row, centreX, layout);
+    // The middle of the words' line, which a square and a link's ground are centred on
+    const middle = top + row.top + (row.lead ?? 0) + (row.band ?? row.height) / 2;
+
+    const mark = (kind: number, tint: number, x: number, width: number, height: number): void => {
+      if (font.solid) {
+        const was = ink;
+        ink = tint + kind * MARK_STEP;
+        quad(x, middle - height / 2, width, height, font.solid);
+        ink = was;
+      }
+    };
 
     const writeText = (text: string, from: number): void => {
       let pen = from;
@@ -390,9 +413,33 @@ function writeRows(
       writeText(BULLET, start);
     }
 
+    if (row.check !== undefined) {
+      const [kind, tint] = row.check ? [MARK_TICKED, MARK_BLUE] : [MARK_EMPTY, MARK_GREY];
+      mark(kind, tint, start, CHECK_SIDE * size, CHECK_SIDE * size);
+    }
+
     if (row.parts) {
-      for (const { text, x, set, size: own } of row.parts) {
-        if (set) {
+      for (const { text, x, width, set, size: own, link } of row.parts) {
+        if (link) {
+          const from = start + row.indent + x;
+          const pad = link.web ? 0 : LINK_PAD * size;
+          const was = ink;
+          ink = link.gone ? MARK_GREY : MARK_BLUE;
+
+          if (!link.web) {
+            mark(MARK_GROUND, ink, from, width, LINK_TALL * size);
+          }
+
+          writeText(text, from + pad);
+
+          if (font.solid && (link.web || link.gone)) {
+            const rule = ruleThickness(size);
+            const under = link.gone ? -STRIKE_RISE * size - rule / 2 : UNDERLINE_DROP * size;
+            quad(from + pad, baseline + under, width - 2 * pad, rule, font.solid);
+          }
+
+          ink = was;
+        } else if (set) {
           writeSet(set, own, start + row.indent + x, baseline);
         } else {
           writeText(text, start + row.indent + x);

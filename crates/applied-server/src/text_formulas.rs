@@ -10,7 +10,7 @@
 use std::collections::{HashMap, HashSet};
 
 use applied_contracts::brick::MAX_TEXT_LENGTH;
-use applied_contracts::rich_text::{RUN_IDS, RunPart, TextRun, split_runs, write_run};
+use applied_contracts::rich_text::{RUN_IDS, RunPart, TextRun, split_runs, write_link, write_run};
 use applied_formulas::{Names, Place, bind_typed, lex::piece};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Map, Value, json};
@@ -368,6 +368,10 @@ fn redrawn(
         let run = match part {
             RunPart::Words(words) => {
                 out.push_str(words);
+                continue;
+            }
+            RunPart::Link(link) => {
+                out.push_str(&write_link(&link));
                 continue;
             }
             RunPart::Run(run) => run,

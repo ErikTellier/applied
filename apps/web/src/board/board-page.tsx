@@ -34,12 +34,12 @@ import { pagePath } from '../ui/shell/page-tree-rows.js';
 import { TopBar } from '../ui/shell/top-bar.js';
 import { PlayContext } from '../ui/inspector/play-context.js';
 import { Dock } from '../ui/shell/dock.js';
-import { ToolBar } from '../ui/shell/tool-bar.js';
 import { STROKE_HIGHLIGHTER, STROKE_PEN } from '@applied/contracts/stroke';
 import type { RibbonAction, RibbonCommand } from '../ui/shell/commands.js';
 import type { Pick as Found } from '../ui/found-text.js';
 import { loadedOnce } from '../ui/loaded.js';
-import { toggleMode, useSimplified } from '../ui/shell/mode.js';
+import { LayersFoot } from '../ui/shell/layers-foot.js';
+import { TryColourContext } from '../ui/inspector/try-colour.js';
 import { loadZoomMenu, ZoomMenu } from '../ui/zoom-menu.js';
 import { CARD_SIZE, startBoard, ZOOM_STEP, type BoardEngine } from './board-engine.js';
 import { settingsOf, type Notebook } from '../api/notebook.js';
@@ -109,10 +109,6 @@ const PageSettingsSections = lazy(() =>
 const palette = loadedOnce(() =>
   import('../ui/shell/command-list.js').then((module) => module.CommandList),
 );
-// The page's layers, shown in Advanced (docs/specs/layers-and-modes.md, item 20)
-const layers = loadedOnce(() =>
-  import('../ui/shell/layers.js').then((module) => module.LayersPanel),
-);
 // The context menu, fetched once the board is shown, outside the first script: the first
 // right-click comes later
 const ContextMenu = lazy(() =>
@@ -129,8 +125,16 @@ const screenBars = loadedOnce(() =>
 const databaseLayer = loadedOnce(() =>
   import('../ui/database/database-layer.js').then((module) => module.DatabaseLayer),
 );
+// The settings of the tool in use, over the dock: fetched as the board is shown, Select having none
+const toolBar = loadedOnce(() =>
+  import('../ui/shell/tool-bar.js').then((module) => module.ToolBar),
+);
+// The bar beside what is chosen, fetched with the first object chosen
+const objectBar = loadedOnce(() =>
+  import('../ui/object-bar/object-bar.js').then((module) => module.ObjectBar),
+);
 // Where the inspector's being shown is remembered
-const INSPECTOR_KEY = 'applied.inspector';
+const INSPECTOR_KEY = 'applied.panel';
 
 // Whether a key goes to a field being typed in, not to the page
 const isTyping = (target: EventTarget | null): boolean =>
@@ -417,10 +421,13 @@ function Shell({
     linesInHand ?? prefabs?.list?.prefabs.find(({ id }) => id === prefabs.placing)?.name;
   // The inspector shown beside the board, remembered (docs/specs/whiteboard-shell.md, item 1)
   const [inspectorShown, setInspectorShown] = useState(
-    () => window.localStorage.getItem(INSPECTOR_KEY) !== 'hidden',
+    () => window.localStorage.getItem(INSPECTOR_KEY) === 'shown',
   );
   useEffect(() => {
     window.localStorage.setItem(INSPECTOR_KEY, inspectorShown ? 'shown' : 'hidden');
+    // What the two modes kept, and the panel when it was shown first
+    window.localStorage.removeItem('applied.mode');
+    window.localStorage.removeItem('applied.inspector');
   }, [inspectorShown]);
   // Ctrl+K's palette open (item 8)
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -430,7 +437,6 @@ function Shell({
   );
   // The notebook's lists hidden to give the page the window (docs/specs/notebook.md, item 6)
   const [listsHidden, setListsHidden] = useState(false);
-  const simplified = useSimplified();
   // The tree's search (docs/specs/layers-and-modes.md, item 16): how many times it was asked for
   // since it was closed, so asking again selects its words; 0 while it is closed
   const [searching, setSearching] = useState(0);
@@ -651,7 +657,7 @@ function Shell({
   }, [engine]);
 
   // Ctrl+K opens the palette, Ctrl+F the tree's search, Ctrl+I shows the inspector, Ctrl+Shift+\\
-  // the tree; Ctrl+Shift+A goes from Simplified to Advanced and back; Alt+Left and Alt+Right go Back
+  // the tree; Alt+Left and Alt+Right go Back
   // and Forward, Ctrl+Alt+N adds a subpage under the page shown
   const openSearch = useCallback(() => {
     setListsHidden(false);
@@ -673,9 +679,6 @@ function Shell({
       } else if (event.ctrlKey && !event.altKey && !event.shiftKey && key === 'f') {
         event.preventDefault();
         openSearch();
-      } else if (event.ctrlKey && event.shiftKey && !event.altKey && key === 'a') {
-        event.preventDefault();
-        toggleMode();
       } else if (event.ctrlKey && !event.altKey && !event.shiftKey && key === 'i') {
         if (isTyping(event.target)) {
           return;
@@ -878,8 +881,11 @@ function Shell({
       case 'toggleLists':
         toggleTree();
         break;
-      case 'toggleMode':
-        toggleMode();
+      case 'play':
+        engine.play.start();
+        break;
+      case 'togglePanel':
+        setInspectorShown(!inspectorShown);
         break;
       case 'back':
         engine.notebook.back();
@@ -944,9 +950,13 @@ function Shell({
 
   // What Ctrl+K or the tree's search found: its page opened on it
   const pickFound = (pick: Found): void => {
-    engine?.notebook.find(pick.page, pick.box, pick.object, pick.column);
+    if (pick.variable === undefined) {
+      engine?.notebook.find(pick.page, pick.box, pick.object, pick.column);
+    } else {
+      engine?.blocks.go(pick.variable);
+    }
 
-    // It is nowhere but in the page's panel
+    // It is nowhere but in a panel
     if (pick.line) {
       setInspectorShown(true);
     }
@@ -960,6 +970,28 @@ function Shell({
       setInspectorShown(!inspectorShown);
     }
   };
+  // In the top bar, and over the board while the interface is hidden: it is what shows it again
+  const zoomMenu = engine && shell && (
+    <ZoomMenu
+      zoom={shell.zoom}
+      hand={shell.tool === 'hand'}
+      hasSelection={shell.hasSelection}
+      uiHidden={shell.uiHidden}
+      onStep={(direction) => {
+        engine.zoomBy(direction > 0 ? ZOOM_STEP : 1 / ZOOM_STEP);
+      }}
+      onZoomTo={engine.zoomTo}
+      onHand={() => {
+        engine.setTool(shell.tool === 'hand' ? 'select' : 'hand');
+      }}
+      onFitAll={engine.fitAll}
+      onFitSelection={engine.zoomToSelection}
+      onToggleUi={() => {
+        engine.setUiHidden(!shell.uiHidden);
+      }}
+      onDone={engine.focus}
+    />
+  );
   // A command picked in Ctrl+K's palette
   const runCommand = (one: RibbonCommand): void => {
     if (one.tool) {
@@ -1101,8 +1133,8 @@ function Shell({
             }}
             onPick={pickFound}
             layers={
-              simplified ? undefined : (
-                <layers.Slot engine={engine} page={shell.page} saves={shell.saves} />
+              variablesPage ? undefined : (
+                <LayersFoot engine={engine} page={shell.page} saves={shell.saves} />
               )
             }
           />
@@ -1117,28 +1149,15 @@ function Shell({
               treeShown={!listsHidden}
               inspectorShown={panelShown}
               canBack={shell.canBack}
-              canForward={shell.canForward}
               onTree={toggleTree}
               onBack={() => {
                 run('back');
               }}
-              onForward={() => {
-                run('forward');
-              }}
               onUndo={() => {
                 run('undo');
               }}
-              onRedo={() => {
-                run('redo');
-              }}
               onInspector={toggleInspector}
-              onPlay={
-                simplified || panelShown
-                  ? undefined
-                  : () => {
-                      engine.play.start();
-                    }
-              }
+              zoom={zoomMenu}
             />
           )}
           <div className="board-area" data-dark={dark || undefined}>
@@ -1188,6 +1207,7 @@ function Shell({
                 actions={engine.lines}
                 onUndo={engine.undo}
                 onRedo={engine.redo}
+                panel={{ shown: panelShown, onHide: toggleInspector }}
                 onGoLine={(id) => {
                   engine.blocks.go(id);
                 }}
@@ -1242,26 +1262,18 @@ function Shell({
               />
             )}
             {database && shell?.desk && !hidden && <databaseLayer.Slot desk={shell.desk} />}
-            {engine && shell && (
-              <ZoomMenu
-                zoom={shell.zoom}
-                hand={shell.tool === 'hand'}
-                hasSelection={shell.hasSelection}
-                uiHidden={shell.uiHidden}
-                onStep={(direction) => {
-                  engine.zoomBy(direction > 0 ? ZOOM_STEP : 1 / ZOOM_STEP);
-                }}
-                onZoomTo={engine.zoomTo}
-                onHand={() => {
-                  engine.setTool(shell.tool === 'hand' ? 'select' : 'hand');
-                }}
-                onFitAll={engine.fitAll}
-                onFitSelection={engine.zoomToSelection}
-                onToggleUi={() => {
-                  engine.setUiHidden(!shell.uiHidden);
-                }}
-                onDone={engine.focus}
-              />
+            {hidden && zoomMenu}
+            {/* What is chosen has its bar beside it (docs/specs/one-simple-app.md, item 5), the panel
+                saying the same when it is open */}
+            {engine && shell && inspector && !hidden && !variablesPage && !panelShown && (
+              <PageDesignContext value={design}>
+                <objectBar.Slot
+                  engine={engine}
+                  desk={database ? shell.desk : undefined}
+                  actions={inspectorActions(engine)}
+                  onSettings={toggleInspector}
+                />
+              </PageDesignContext>
             )}
             {/* Part of the board the page cannot read: said, rather than left blurred */}
             {shell?.unreadable && (
@@ -1290,7 +1302,7 @@ function Shell({
             {engine && shell && !hidden && !variablesPage && (
               <>
                 <PageDesignContext value={design}>
-                  <ToolBar
+                  <toolBar.Slot
                     tool={shell.tool}
                     settings={toolSettings ?? engine.toolSettings.get()}
                     onSetting={engine.setToolSetting}
@@ -1354,125 +1366,128 @@ function Shell({
         {engine && shell && !hidden && panelShown && !variablesPage && (
           <Suspense fallback={null}>
             <PageDesignContext value={design}>
-              <PlayContext value={engine.play}>
-                <InspectorPanel
-                  key={inserting ? 'insert' : contextual}
-                  pageSettings={
-                    page && (
-                      <PageSettingsSections
-                        key={page.id}
-                        settings={settingsOf(page)}
-                        set={(settings) => {
-                          engine.notebook.setSettings(page.id, settings);
-                        }}
-                        light={database}
-                        agents={agents?.mode}
-                        onAgents={() => {
-                          setAgentsOpen(!agentsOpen);
-                        }}
-                        colours={<ColoursSection />}
-                      />
-                    )
-                  }
-                  insert={
-                    inserting
-                      ? {
-                          mode: shell.library === 'replace' ? 'replace' : 'add',
-                          onPick: (name) => {
-                            if (shell.library === 'replace') {
-                              engine.replaceIcon(name);
-                            } else {
-                              engine.placeIcon(name);
-                            }
-                          },
-                          onBack: () => {
-                            engine.prefabs.startPlacing(undefined);
-                            engine.blocks.startPlacing(undefined);
-                            engine.closeLibrary();
-                            engine.focus();
-                          },
-                          prefabs: {
-                            list: prefabs?.list,
-                            placing: prefabs?.placing,
-                            onPick: (prefab) => {
-                              engine.blocks.startPlacing(undefined);
-                              engine.prefabs.startPlacing(prefab);
+              <TryColourContext value={engine.tryColour}>
+                <PlayContext value={engine.play}>
+                  <InspectorPanel
+                    key={inserting ? 'insert' : contextual}
+                    pageSettings={
+                      page && (
+                        <PageSettingsSections
+                          key={page.id}
+                          settings={settingsOf(page)}
+                          set={(settings) => {
+                            engine.notebook.setSettings(page.id, settings);
+                          }}
+                          light={database}
+                          agents={agents?.mode}
+                          onAgents={() => {
+                            setAgentsOpen(!agentsOpen);
+                          }}
+                          colours={<ColoursSection />}
+                        />
+                      )
+                    }
+                    insert={
+                      inserting
+                        ? {
+                            mode: shell.library === 'replace' ? 'replace' : 'add',
+                            onPick: (name) => {
+                              if (shell.library === 'replace') {
+                                engine.replaceIcon(name);
+                              } else {
+                                engine.placeIcon(name);
+                              }
                             },
-                            calculations: {
-                              list: calculations,
-                              placing: inHand?.id,
-                              onPick: (section) => {
-                                engine.prefabs.startPlacing(undefined);
-                                engine.blocks.startPlacing(section);
+                            onBack: () => {
+                              engine.prefabs.startPlacing(undefined);
+                              engine.blocks.startPlacing(undefined);
+                              engine.closeLibrary();
+                              engine.focus();
+                            },
+                            prefabs: {
+                              list: prefabs?.list,
+                              placing: prefabs?.placing,
+                              onPick: (prefab) => {
+                                engine.blocks.startPlacing(undefined);
+                                engine.prefabs.startPlacing(prefab);
+                              },
+                              calculations: {
+                                list: calculations,
+                                placing: inHand?.id,
+                                onPick: (section) => {
+                                  engine.prefabs.startPlacing(undefined);
+                                  engine.blocks.startPlacing(section);
+                                },
                               },
                             },
-                          },
-                        }
-                      : undefined
-                  }
-                  prefab={
-                    prefabs?.info && prefabs.info.role !== 'none'
-                      ? {
-                          info: prefabs.info,
-                          onGoToOriginal: () => {
-                            engine.prefabs.goToOriginal();
-                          },
-                          onGiveBack: (field) => {
-                            engine.prefabs.giveBack(field);
-                          },
-                          onPush: () => {
-                            void engine.prefabs.push();
-                          },
-                          onDetach: () => {
-                            void engine.prefabs.detach();
-                          },
-                          onVariant: (property, value) => {
-                            void engine.prefabs.chooseVariant(property, value);
-                          },
-                          onChange: (prefab, change) => {
-                            void engine.prefabs.change(prefab, change);
-                          },
-                          onAddVariant: () => {
-                            void engine.prefabs.addVariant();
-                          },
-                        }
-                      : undefined
-                  }
-                  onHide={toggleInspector}
-                  hiddenCount={shell.hidden}
-                  onShowHidden={() => {
-                    engine.showHidden();
-                    engine.focus();
-                  }}
-                  selection={inspector}
-                  desk={database ? shell.desk : undefined}
-                  selectionColours={<ColoursSection selection />}
-                  formula={
-                    // Waited for alone: the inspector stays, and the board beside it with it
-                    (calculates || engine.blocks.selected() !== undefined) && (
-                      <Suspense fallback={null}>
-                        <FormulaSection
-                          desk={engine.blocks}
-                          pages={shell.notebook.pages}
-                          page={shell.page}
-                          onUses={(uses) => {
-                            engine.notebook.find(uses.page, uses.box, uses.bricks.map(keyOf));
-                          }}
-                        />
-                      </Suspense>
-                    )
-                  }
-                  page={page}
-                  notebook={shell.notebook}
-                  onFrame={(frame) => {
-                    engine.showBlock(frame.key);
-                  }}
-                  onOpenPage={(id) => {
-                    engine.notebook.openPage(id);
-                  }}
-                  {...inspectorActions(engine)}
-                />
-              </PlayContext>
+                          }
+                        : undefined
+                    }
+                    prefab={
+                      prefabs?.info && prefabs.info.role !== 'none'
+                        ? {
+                            info: prefabs.info,
+                            onGoToOriginal: () => {
+                              engine.prefabs.goToOriginal();
+                            },
+                            onGiveBack: (field) => {
+                              engine.prefabs.giveBack(field);
+                            },
+                            onPush: () => {
+                              void engine.prefabs.push();
+                            },
+                            onDetach: () => {
+                              void engine.prefabs.detach();
+                            },
+                            onVariant: (property, value) => {
+                              void engine.prefabs.chooseVariant(property, value);
+                            },
+                            onChange: (prefab, change) => {
+                              void engine.prefabs.change(prefab, change);
+                            },
+                            onAddVariant: () => {
+                              void engine.prefabs.addVariant();
+                            },
+                          }
+                        : undefined
+                    }
+                    onHide={toggleInspector}
+                    hiddenCount={shell.hidden}
+                    onShowHidden={() => {
+                      engine.showHidden();
+                      engine.focus();
+                    }}
+                    selection={inspector}
+                    about={[...engine.selection.selected].join(' ')}
+                    desk={database ? shell.desk : undefined}
+                    selectionColours={<ColoursSection selection />}
+                    formula={
+                      // Waited for alone: the inspector stays, and the board beside it with it
+                      (calculates || engine.blocks.selected() !== undefined) && (
+                        <Suspense fallback={null}>
+                          <FormulaSection
+                            desk={engine.blocks}
+                            pages={shell.notebook.pages}
+                            page={shell.page}
+                            onUses={(uses) => {
+                              engine.notebook.find(uses.page, uses.box, uses.bricks.map(keyOf));
+                            }}
+                          />
+                        </Suspense>
+                      )
+                    }
+                    page={page}
+                    notebook={shell.notebook}
+                    onFrame={(frame) => {
+                      engine.showBlock(frame.key);
+                    }}
+                    onOpenPage={(id) => {
+                      engine.notebook.openPage(id);
+                    }}
+                    {...inspectorActions(engine)}
+                  />
+                </PlayContext>
+              </TryColourContext>
             </PageDesignContext>
           </Suspense>
         )}
@@ -1499,6 +1514,21 @@ function Shell({
           desktop={project?.desktop === true}
           selected={shell.hasSelection}
           onCommand={runCommand}
+          chosen={
+            inspector && !variablesPage
+              ? {
+                  of: {
+                    state: inspector,
+                    actions: inspectorActions(engine),
+                    links: engine.play.get().selected,
+                  },
+                  desk: database ? shell.desk : undefined,
+                }
+              : undefined
+          }
+          onSettings={() => {
+            setInspectorShown(true);
+          }}
           pageTitle={(id) =>
             shell.notebook.pages.find((candidate) => candidate.id === id)?.title ?? ''
           }

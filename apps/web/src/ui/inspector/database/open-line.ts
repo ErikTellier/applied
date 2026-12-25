@@ -48,9 +48,12 @@ export const askLine = (line: Line, place: Place): void => {
 };
 
 /** A result of a search picked: its line asked for when it is one, its page being opened by who picked it. */
-export const askPicked = ({ page, line }: Pick): void => {
+export const askPicked = ({ page, object, line }: Pick): void => {
   if (line) {
-    askLine(line.kind === 'extension' ? EXTENSIONS : line, { page });
+    askLine(
+      line.kind === 'extension' ? EXTENSIONS : line,
+      object === undefined ? { page } : { block: object },
+    );
   }
 };
 

@@ -270,6 +270,14 @@ pub fn apply_changes_with(
         seq = seq.max(last);
     }
 
+    // The texts that cite an object renamed, deleted or made again (docs/specs/one-simple-app.md, item 24)
+    seq = seq.max(crate::text_links::after_batch(
+        transaction,
+        changes,
+        &created,
+        parts,
+    )?);
+
     Ok(SavedBatch { seq, ids: created })
 }
 
