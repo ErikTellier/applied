@@ -1560,6 +1560,11 @@ export class BoardEditor {
   // A brick's rectangle from the live layer, by id or by any of its keys: null once deleted,
   // undefined when the layer has none (the arrows' store reads its chunk then)
   private liveBoxOf(brick: number | string): BrickBox | null | undefined {
+    // Nothing changed since the bake, as at most openings: no key written for each end of each arrow
+    if (this.layer.size === 0) {
+      return undefined;
+    }
+
     const key = typeof brick === 'number' ? keyOf(brick) : brick;
     const id =
       typeof brick === 'number'
