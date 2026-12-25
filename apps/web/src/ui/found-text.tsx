@@ -26,6 +26,8 @@ export interface Pick {
   line?: Line;
   /** A line that is calculated, by its number: shown where it is, on its page or in its box. */
   variable?: number;
+  /** The remark whose thread is to be open there. */
+  remark?: number;
 }
 
 /** What a database page holds that is no block, by its number; the extensions together have none, 0. */

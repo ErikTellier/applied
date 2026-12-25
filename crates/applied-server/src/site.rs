@@ -92,6 +92,7 @@ pub async fn start(options: ServerOptions) -> Result<Server, DbError> {
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", options.port)).await?;
     let address = listener.local_addr()?;
     app.listening(address);
+    let news = app.news.clone();
     let site = site(
         app,
         options.front.as_deref(),
@@ -100,8 +101,9 @@ pub async fn start(options: ServerOptions) -> Result<Server, DbError> {
     let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
     let task = tokio::spawn(async move {
         let served = axum::serve(listener, site)
-            .with_graceful_shutdown(async {
+            .with_graceful_shutdown(async move {
                 let _ = stopped.await;
+                news.end();
             })
             .await;
 

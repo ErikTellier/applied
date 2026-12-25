@@ -38,7 +38,7 @@ import { loadedOnce } from '../loaded.js';
 import { PATHS, PathIcon } from '../shell/dock-icons.js';
 import { LinkIcon, TidyIcon } from '../shell/selection-icons.js';
 import { Bar, Dot, type BarItem } from './bar.js';
-import { boxAround, clearOf, placeBar, type Box } from './place.js';
+import { besidePins, boxAround, clearOf, placeBar, type Box } from './place.js';
 
 const databaseBar = loadedOnce(() =>
   import('./database-bar.js').then((module) => module.DatabaseBar),
@@ -47,10 +47,13 @@ const ignore = (): void => undefined;
 // A frame or two after what moved last, the screens' bars are at their place too
 const SETTLING_FRAMES = 3;
 
-// The screens' bars, in the board
-function screenBars(bar: HTMLElement): Box[] {
+// The remarks' pins in sight: how many is read at each frame, which costs nothing of a live list
+const PINS = document.getElementsByClassName('remark-pin');
+
+// The boxes of the screens' bars or of the remarks' pins, in the board
+function boxesIn(bar: HTMLElement, elements: Iterable<Element>): Box[] {
   const board = bar.offsetParent?.getBoundingClientRect();
-  return [...document.querySelectorAll('.screen-bar')].map((one) => {
+  return [...elements].map((one) => {
     const { x, y, width, height } = one.getBoundingClientRect();
     return { x: x - (board?.x ?? 0), y: y - (board?.y ?? 0), width, height };
   });
@@ -100,7 +103,7 @@ export function ObjectBar({
         !document.activeElement?.closest('.writing-line')
           ? placeBar(box, engine.view, engine.viewport, size, over)
           : undefined;
-      const wanted = at ? `${String(at.left)} ${String(at.top)}` : '';
+      const wanted = at ? `${String(at.left)} ${String(at.top)} ${String(PINS.length)}` : '';
       const last = placed.current;
       placed.current = { wanted, frames: wanted === last.wanted ? last.frames + 1 : 0 };
 
@@ -109,8 +112,18 @@ export function ObjectBar({
         return;
       }
 
-      bar.style.left = at ? `${String(at.left)}px` : '-999px';
-      bar.style.top = at ? `${String(clearOf(at, size, screenBars(bar)))}px` : '0';
+      if (!at) {
+        bar.style.left = '-999px';
+        bar.style.top = '0';
+        return;
+      }
+
+      const top = clearOf(at, size, boxesIn(bar, document.querySelectorAll('.screen-bar')));
+      const left = PINS.length
+        ? besidePins({ left: at.left, top }, size, boxesIn(bar, PINS), engine.viewport.width)
+        : at.left;
+      bar.style.left = `${String(left)}px`;
+      bar.style.top = `${String(top)}px`;
     },
     [box, engine, over],
   );

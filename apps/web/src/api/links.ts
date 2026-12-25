@@ -9,14 +9,17 @@ export type LinkedKind = 'page' | 'object' | 'value';
  * LinkTarget
  *
  * Usage:  the body of GET /v1/links/{kind}/{id}: the words a link to it shows, the page to go to and the object to
- *         show there, with its box: itself, or the block that shows a value.
+ *         show there, with its box: itself, or the block that shows a value. No page for a value on none.
  */
 export interface LinkTarget {
   text: string;
-  page: number;
+  page?: number;
   object?: number;
   box?: [number, number, number, number];
 }
+
+/** One that is somewhere to go to. */
+export type LinkPlace = LinkTarget & { page: number };
 
 /**
  * readTarget
@@ -35,7 +38,9 @@ export async function readTarget(kind: LinkedKind, id: number): Promise<LinkTarg
     throw new Error(`GET /v1/links answered ${String(response.status)}`);
   }
 
-  return (await response.json()) as LinkTarget;
+  const answer = (await response.json()) as Omit<LinkTarget, 'page'> & { page: number | null };
+  const { page, ...target } = answer;
+  return page === null ? target : { ...target, page };
 }
 
 /**

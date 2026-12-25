@@ -38,8 +38,8 @@ export interface ScreensHost extends PlayHost {
   ground: () => number | undefined;
   /** The key the board holds an object by now. */
   keyNow: (key: string) => string;
-  /** Called after each frame of the board drawn, from the next one on; undefined for no more. */
-  follow: (drawn: (() => void) | undefined) => void;
+  /** Called after each frame of the board drawn, from the next one on; gives what stops it. */
+  follow: (drawn: () => void) => () => void;
   /** A message under the board. */
   notice: (text: string) => void;
   /** The page's address with an object to open it on. */
@@ -114,6 +114,7 @@ export class ScreenList {
   private readonly titles = new CSSStyleSheet();
   private readonly area: HTMLElement;
   private readonly stopPlay: () => void;
+  private readonly stopDrawn: () => void;
 
   constructor(
     readonly board: ScreensHost,
@@ -127,7 +128,7 @@ export class ScreenList {
       this.drawn();
     });
     void play.ready();
-    board.follow(() => {
+    this.stopDrawn = board.follow(() => {
       this.drawn();
     });
   }
@@ -238,7 +239,7 @@ export class ScreenList {
   /** The listeners and the style sheet taken away, with the bars. */
   dispose(): void {
     barred.frames = [];
-    this.board.follow(undefined);
+    this.stopDrawn();
     this.stopPlay();
     this.area.removeEventListener('pointermove', this.moved);
     this.area.removeEventListener('pointerleave', this.left);

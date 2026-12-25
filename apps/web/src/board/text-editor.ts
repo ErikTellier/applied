@@ -18,7 +18,13 @@
 // Alt+= puts a formula where the caret is (docs/specs/formulas-for-people.md, item 35): the text is then written in a
 // field that can hold one (run-field.ts), as one that has some already is. "@" opens the list of what a text may lead
 // to, and a web address typed or pasted is a link (docs/specs/one-simple-app.md, items 24 to 26; typed-links.ts).
-import { isRichMarker, RUN_END, RUN_MARK, splitRuns } from '@applied/contracts/rich-text';
+import {
+  isRichMarker,
+  RUN_END,
+  RUN_MARK,
+  splitRuns,
+  withoutRuns,
+} from '@applied/contracts/rich-text';
 import { parseStyle } from '@applied/contracts/style-more';
 import { SHAPE_CARD, SHAPE_FRAME, textSizeCode } from '@applied/contracts/brick';
 import type { BrickFields } from '@applied/contracts/change';
@@ -281,7 +287,13 @@ export class TextEditor {
     }
 
     this.placed = state;
-    field.style.textAlign = align;
+    // A text of checkboxes alone starts them together, as the board does; a field aligns every line alike
+    const checks = align === 'left' ? 0 : this.checksWidth(field.value, face) * fontSize;
+    const free = checks === 0 ? 0 : Math.max(box.width - checks - 1, 0);
+    const shift = align === 'center' ? free / 2 : free;
+    box.x += shift;
+    box.width -= shift;
+    field.style.textAlign = checks === 0 ? align : 'left';
     field.style.font = `${faceFont(face, fontSize, lineHeight)}, sans-serif`;
     field.style.left = `${String(box.x)}px`;
     // The space the browser adds after a line's last letter too: room for it, as the board leaves it
@@ -310,6 +322,15 @@ export class TextEditor {
     if (this.mirror && holdsRuns(field)) {
       runCode?.sizeRuns(this.mirror, fontSize, box.width, false);
     }
+  }
+
+  // How wide the lines of a text of checkboxes alone are as they are written, for a size of 1; 0 for another text
+  private checksWidth(text: string, face: number): number {
+    const lines = text.split('\n');
+    const measure = this.measure();
+    return measure && lines.every((line) => /^- \[[ x]\] /u.test(line))
+      ? Math.max(...lines.map((line) => measure(withoutRuns(line), face)))
+      : 0;
   }
 
   // The space the board keeps around the text as it is written, less where it would be cut

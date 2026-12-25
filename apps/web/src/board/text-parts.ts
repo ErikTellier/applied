@@ -8,7 +8,7 @@ import { SHAPE_CARD, SHAPE_FRAME, textSizeCode } from '@applied/contracts/brick'
 import type { BrickFields } from '@applied/contracts/change';
 import { RUN_MARK, splitRuns, type TextRun, webAddress } from '@applied/contracts/rich-text';
 import { parseStyle } from '@applied/contracts/style-more';
-import { type LinkedKind, type LinkTarget, readTarget } from '../api/links.js';
+import { type LinkedKind, type LinkPlace, readTarget } from '../api/links.js';
 import { type Point, screenToBoard, type View, type Viewport } from './camera.js';
 import { brickAt, type HitSource } from './hit-test.js';
 import { tickedLine } from './rich-edits.js';
@@ -88,7 +88,7 @@ export interface TextPartsHost {
   isLocked: (key: string) => boolean;
   measure: () => Measure | undefined;
   write: (key: string, text: string) => void;
-  go: (target: LinkTarget) => void;
+  go: (target: LinkPlace) => void;
   notice: (text: string) => void;
 }
 
@@ -275,10 +275,12 @@ export class TextParts {
   private async follow(kind: LinkedKind, id: number): Promise<void> {
     const target = await readTarget(kind, id).catch(() => undefined);
 
-    if (target) {
-      this.host.go(target);
-    } else {
+    if (!target) {
       this.host.notice('What this leads to was deleted.');
+    } else if (target.page === undefined) {
+      this.host.notice('This value is on no page.');
+    } else {
+      this.host.go({ ...target, page: target.page });
     }
   }
 }

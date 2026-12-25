@@ -3,6 +3,7 @@
 // a line's start and what Enter goes on with, where "@" asks and what it lists, what an address typed or pasted
 // becomes, the part of a text under a press, and the address of an object.
 import { textSizeCode } from '@applied/contracts/brick';
+import type { BrickFields } from '@applied/contracts/change';
 import { splitRuns, writeLink } from '@applied/contracts/rich-text';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { linkedBy, objectAddress } from '../../src/api/links.js';
@@ -15,7 +16,9 @@ import {
   typedList,
 } from '../../src/board/rich-edits.js';
 import { CHECK_INDENT, layoutText, LINK_PAD, rowStart } from '../../src/board/text-layout.js';
-import { partAt } from '../../src/board/text-parts.js';
+import * as hits from '../../src/board/hit-test.js';
+import type { HitSource } from '../../src/board/hit-test.js';
+import { partAt, TextParts } from '../../src/board/text-parts.js';
 import { addressAt, askedAt, pastedLink } from '../../src/board/typed-links.js';
 
 // A text whose caret is at "|"
@@ -159,6 +162,71 @@ describe('the links pasted', () => {
   });
 });
 
+describe('a press on a value', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('goes to its page, and only says so when it has none', async () => {
+    const link = writeLink({ kind: 'value' }, 7, 'Mass = 3 kg');
+    const canvas = document.createElement('canvas');
+    const go = vi.fn();
+    const notice = vi.fn();
+    const fields = {
+      x: 0,
+      y: 0,
+      width: 200,
+      height: 80,
+      angle: 0,
+      shape: 0,
+      align: 1,
+      textSize: 0,
+      textPx: 20,
+    };
+    const parts = new TextParts({
+      canvas,
+      view: () => ({ centerX: 100, centerY: 40, scale: 1 }),
+      viewport: () => ({ width: 200, height: 80 }),
+      hitSource: {} as HitSource,
+      chooses: () => true,
+      hovered: () => '#1',
+      fieldsOf: () => ({ ...fields, text: link, rich: true }) as unknown as BrickFields,
+      isLocked: () => false,
+      measure: () => (words) => Array.from(words).length / 2,
+      write: vi.fn(),
+      go,
+      notice,
+    });
+    vi.spyOn(hits, 'brickAt').mockReturnValue({ key: '#1' } as ReturnType<typeof hits.brickAt>);
+    parts.listen();
+    const press = (): void => {
+      for (const type of ['pointerdown', 'pointerup']) {
+        const event = new MouseEvent(type, { button: 0 });
+        Object.defineProperties(event, { offsetX: { value: 100 }, offsetY: { value: 40 } });
+        canvas.dispatchEvent(event);
+      }
+    };
+    const answer = (page: number | null): void => {
+      vi.stubGlobal('fetch', () =>
+        Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ text: '', page }) }),
+      );
+    };
+
+    answer(4);
+    press();
+    await vi.waitFor(() => {
+      expect(go).toHaveBeenCalledWith({ text: '', page: 4 });
+    });
+    answer(null);
+    press();
+    await vi.waitFor(() => {
+      expect(notice).toHaveBeenCalledWith('This value is on no page.');
+    });
+    expect(go).toHaveBeenCalledTimes(1);
+    parts.destroy();
+  });
+});
+
 describe('partAt', () => {
   // Each letter as wide as half its size
   const measure = (text: string): number => Array.from(text).length / 2;
@@ -179,6 +247,20 @@ describe('partAt', () => {
     expect(partAt(text, layout, { x: left + 5, y: middle(1) })).toEqual({ check: 1 });
     expect(partAt(text, layout, { x: left + 5, y: middle(2) })).toBeUndefined();
     expect(partAt(text, layout, { x: left + 45, y: middle(0) })).toBeUndefined();
+  });
+
+  it('starts neighbouring checkboxes together, the block placed as the text is', () => {
+    const many = '- [ ] ab\n- [x] abcdefgh\nab\n- [ ] ab';
+
+    for (const align of [0, 2]) {
+      const placed = layoutText(many, textSizeCode(0, size), 400, 200, measure, 0, align, true);
+      const [one, two, words, alone] = (placed.rows ?? []).map((row) => rowStart(row, 0, placed));
+      const block = CHECK_INDENT * size + 4 * size;
+      expect(one).toBe(two);
+      expect(two).toBe(align === 0 ? -block / 2 : placed.room / 2 - block);
+      expect(alone).toBeGreaterThan(one ?? 0);
+      expect(words).toBe(align === 0 ? -size / 2 : placed.room / 2 - size);
+    }
   });
 
   it('finds a link on its words and the space beside them', () => {

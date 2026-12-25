@@ -63,6 +63,12 @@ export const PencilIcon = (): ReactElement => (
   </Icon>
 );
 
+export const RemarkIcon = (): ReactElement => (
+  <Icon>
+    <path d="M3.5 4.5h13v9H9.5L6 17v-3.5H3.5z" />
+  </Icon>
+);
+
 export const TextIcon = (): ReactElement => (
   <Icon>
     <path d="M5 5h10M10 5v11" />

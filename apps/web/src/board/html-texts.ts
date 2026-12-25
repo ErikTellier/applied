@@ -515,7 +515,7 @@ export class HtmlTexts {
       const rows = layout.rows;
       element.replaceChildren(
         ...(rows
-          ? rows.map(richRow)
+          ? rows.map((row) => richRow(row, layout.align))
           : layout.lines.map((line) => {
               const row = document.createElement('div');
               // An empty line keeps its height through a non-breaking space, written as an escape
@@ -528,7 +528,10 @@ export class HtmlTexts {
       if (spacing !== undefined) {
         for (const row of element.children) {
           // A formula's letters are placed, not spaced
-          if (row.firstElementChild?.localName !== 'svg') {
+          if (
+            row.firstElementChild?.localName !== 'svg' ||
+            row.firstElementChild.matches('.text-check')
+          ) {
             spaceRow(row as HTMLElement, spacing);
           }
         }
@@ -563,6 +566,9 @@ const NO_FONT = { font: 0, lineHeight: 0 };
 
 // The CSS text-align of each alignment, ALIGN_CENTER to ALIGN_RIGHT
 const CSS_ALIGN = ['center', 'left', 'right'];
+
+// The same for a row narrower than its text's room
+const FLEX_ALIGN = ['center', 'flex-start', 'flex-end'];
 
 // A brick's text: from its chunk, or its live fields. A page card's name is drawn in its tile
 // (docs/specs/page-cards-tile.md), not here
@@ -644,13 +650,15 @@ function styleOfBrick(brick: Met): string {
 // which the margin takes back, so the row is centred or set at the right by its letters alone
 function spaceRow(row: HTMLElement, spacing: number): void {
   row.style.letterSpacing = `${String(spacing)}em`;
-  row.style.marginRight = `${String(-spacing)}em`;
+  if (row.style.alignSelf === '') {
+    row.style.marginRight = `${String(-spacing)}em`;
+  }
 }
 
 // A rich text's row as an element (docs/specs/rich-text.md): its face, size and height; a bullet
 // its mark and a space before its text (their width is its indent), a wrapped row of a bullet its
 // indent as padding, a title centred, a divider a rule across the room in the text's colour
-function richRow(row: TextRow): HTMLElement {
+function richRow(row: TextRow, align: number): HTMLElement {
   const element = document.createElement('div');
   element.style.height = `${String(row.height)}px`;
 
@@ -718,6 +726,14 @@ function richRow(row: TextRow): HTMLElement {
 
   if (row.indent > 0 && !row.bullet) {
     element.style.paddingLeft = `${String(row.indent)}px`;
+  }
+
+  if (row.across !== undefined) {
+    // As wide as its neighbours, so that their squares line up
+    element.style.boxSizing = 'border-box';
+    element.style.width = `${String(row.across)}px`;
+    element.style.alignSelf = FLEX_ALIGN[align] ?? 'center';
+    element.style.textAlign = 'left';
   }
 
   if (row.check !== undefined) {

@@ -238,6 +238,34 @@ Approved by the user on 2026-12-24.
 - The server's pictures draw Inter about a third of its size too high in its line, since before this step (`centring` in
   `lettering.rs` reads the foot of the "H" for its top). It is left so; squares and grounds are centred on the letters.
 
+### Remarks (F, items 27 to 29)
+
+- A remark is on an object by its id, or on a place of the page. A press on the empty inside of a frame, or on an arrow,
+  pins a place, which does not move with it.
+- The two tables are `remark_pin` and `remark_text` (migration `20270303000000`): the `remark` table of the remarks taken
+  away in `20270223000000` still holds what was written then, and is left as it is.
+- A remark is saved with its first text: one closed empty leaves nothing. The last text deleted takes the remark with it.
+- Enter sends, Shift+Enter starts a line, a press elsewhere sends what is typed, Escape drops it. An answer to a settled
+  remark opens it again.
+- What the person writes in a remark is not a step of Ctrl+Z, which stays the board's: a text is edited or deleted from
+  the thread. An object deleted keeps its remarks aside, and the one its undo makes again has them.
+- Open pages learn of a change by a revision in the board's description, asked for every 2 s. A page with an open remark
+  also listens to the server (`/v1/remarks/news`, one connection, let go while the window is hidden): by the description
+  alone an answer took up to 2.08 s to show, and at most 0.05 s since. Nothing is sent nor loaded for a project without
+  remarks, and a page without an open one follows no frame of the board.
+- A pin whose last word is an agent's has the colour of the agent's name, and says who answered: an answer is seen with its
+  thread closed.
+- The pin of a screen, or of an object at its top, goes under the screen's top edge, off the buttons of its bar. The bar of
+  what is chosen goes beside a pin it would cover, and is not shown while a thread is open.
+- Remarks are on the tables of a database page as on any object.
+- Ctrl+K has the tool too, "Remark (C)", and so has the card behind the dock's plus. The search takes "remarks" from its fourth letter, and lists the settled ones
+  after the open ones, neither counted.
+- Agents have `list_remarks`, `pin_remark`, `answer_remark` and `settle_remark`; they sign with the name they give, else
+  "Your agent", and answer no settled remark. A remark an agent pinned and that was answered since is not undone.
+- In a centred or right-aligned text, neighbouring checkboxes start together, the longest line placed by the alignment. In
+  the open field, a text that holds other lines too shows it only once closed.
+- A value that is on no page is not offered by `@`.
+
 ### Tidying (G, items 30 to 33)
 
 - **Tidy up** is a pure function (`tidy.ts`), also in the bar, the panel and Ctrl+K. The gap is the usual one of the

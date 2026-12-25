@@ -1,0 +1,188 @@
+/* The remarks over the board (docs/specs/one-simple-app.md, items 27 to 29): over its texts and the screens' bars, under
+   the panels. The layer lets the pointer through; a pin and a thread take it. */
+.remark-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  overflow: hidden;
+  pointer-events: none;
+  font: 13px / 20px var(--font-ui);
+  color: var(--color-text);
+}
+
+/* What is chosen has no bar while a thread is open: it would cover it */
+.board-area:has(.remark-thread) .object-bar.over-board {
+  visibility: hidden;
+}
+
+/* A thread open lies over the dock and the zoom (3) */
+.remark-layer:has(.remark-thread) {
+  z-index: 4;
+}
+
+.remark-pin {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  /* Its point is where it is pinned */
+  border-radius: 14px 14px 14px 3px;
+  background: var(--color-accent);
+  box-shadow: 0 0 0 2px var(--color-surface);
+  color: #ffffff;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.remark-pin:hover,
+.remark-pin[aria-expanded='true'] {
+  background: #1d4ed8;
+}
+
+/* An agent spoke last: the colour of its name in the thread */
+.remark-pin[data-agent] {
+  background: #5b3fc4;
+}
+
+.remark-pin[data-agent]:hover,
+.remark-pin[data-agent][aria-expanded='true'] {
+  background: #4c33a8;
+}
+
+.remark-pin:focus-visible,
+.remark-button:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+.remark-thread {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  box-sizing: border-box;
+  width: 320px;
+  max-height: min(480px, 100% - 24px);
+  padding: 16px;
+  border-radius: var(--radius-xl);
+  background: var(--color-surface);
+  box-shadow:
+    0 0 0 1px rgb(29 33 40 / 6%),
+    var(--shadow-bar);
+  pointer-events: auto;
+}
+
+.remark-texts {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.remark-author {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 20px;
+  font-weight: 600;
+}
+
+.remark-author[data-agent] {
+  color: #5b3fc4;
+}
+
+/* One's own texts are changed from under the pointer, or with the keyboard */
+.remark-own {
+  display: flex;
+  margin: -4px -4px -4px 0;
+  opacity: 0;
+}
+
+.remark-text:hover .remark-own,
+.remark-own:focus-within {
+  opacity: 1;
+}
+
+.remark-words {
+  margin: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.remark-words .text-linked {
+  cursor: pointer;
+}
+
+.remark-answer {
+  display: flex;
+  gap: 8px;
+  align-items: flex-end;
+}
+
+.remark-field-room {
+  flex: 1;
+  min-width: 0;
+}
+
+.remark-field {
+  position: relative;
+  box-sizing: border-box;
+  min-height: 32px;
+  max-height: 160px;
+  padding: 6px 10px;
+  overflow-y: auto;
+  border-radius: var(--radius-sm);
+  outline: none;
+  background: var(--color-segment);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  cursor: text;
+  user-select: text;
+}
+
+.remark-field:focus {
+  box-shadow: inset 0 0 0 1.5px var(--color-accent);
+}
+
+.remark-field[data-empty]::before {
+  content: attr(data-label);
+  position: absolute;
+  color: var(--color-muted);
+  pointer-events: none;
+}
+
+.remark-button {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-muted);
+  cursor: pointer;
+}
+
+.remark-answer > .remark-button {
+  width: 32px;
+  height: 32px;
+}
+
+.remark-button:hover {
+  background: var(--color-segment);
+  color: var(--color-text);
+}
+
+.remark-layer .link-list {
+  pointer-events: auto;
+}

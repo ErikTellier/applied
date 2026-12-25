@@ -23,6 +23,7 @@ use crate::containers::contained;
 use crate::db::{DbError, next_board_version};
 use crate::listed::{Lines, Listed};
 use crate::notebook::{notebook_json, reset_notebook};
+use crate::remarks::REMARK_REV_SQL;
 use crate::thumbs::{bake_thumbs_on, read_portals, region_chunks};
 
 /// BoardState
@@ -43,6 +44,8 @@ pub struct BoardState {
     pub colours: i64,
     /// The prefabs' revision (docs/specs/variables-and-prefabs.md, step 3).
     pub prefab_rev: i64,
+    /// The remarks' revision (docs/specs/one-simple-app.md, item 27).
+    pub remark_rev: i64,
     pub tag: String,
 }
 
@@ -59,6 +62,7 @@ impl BoardState {
         notebook_rev: i64,
         colours: i64,
         prefab_rev: i64,
+        remark_rev: i64,
     ) -> Self {
         Self {
             version,
@@ -70,8 +74,9 @@ impl BoardState {
             notebook_rev,
             colours,
             prefab_rev,
+            remark_rev,
             tag: format!(
-                "{version}.{seq}.{baked}.{preview_rev}.{title_rev}.{thumb_rev}.{notebook_rev}.{colours}.{prefab_rev}"
+                "{version}.{seq}.{baked}.{preview_rev}.{title_rev}.{thumb_rev}.{notebook_rev}.{colours}.{prefab_rev}.{remark_rev}"
             ),
         }
     }
@@ -102,10 +107,10 @@ pub fn read_state(connection: &Connection) -> Result<Option<BoardState>, DbError
     Ok(connection
         .query_row(
             &format!(
-                "SELECT version, {SEQ_SQL}, baked, coalesce((SELECT rev FROM board_preview), 0), title_rev, {THUMB_REV_SQL}, notebook_rev, {COLOURS_SQL}, {PREFAB_REV_SQL} FROM board"
+                "SELECT version, {SEQ_SQL}, baked, coalesce((SELECT rev FROM board_preview), 0), title_rev, {THUMB_REV_SQL}, notebook_rev, {COLOURS_SQL}, {PREFAB_REV_SQL}, {REMARK_REV_SQL} FROM board"
             ),
             [],
-            |row| Ok(BoardState::new(row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?, row.get(6)?, row.get(7)?, row.get(8)?)),
+            |row| Ok(BoardState::new(row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?, row.get(6)?, row.get(7)?, row.get(8)?, row.get(9)?)),
         )
         .optional()?)
 }
@@ -496,6 +501,14 @@ fn describe_board(
         transaction.query_row(&format!("SELECT {PREFAB_REV_SQL}"), [], |row| row.get(0))?;
     // The prefabs' revision: the page reads its copies' links again when it moves
     body.insert("prefabRev".into(), json!(prefab_rev));
+    let remark_rev: i64 =
+        transaction.query_row(&format!("SELECT {REMARK_REV_SQL}"), [], |row| row.get(0))?;
+
+    // The remarks' too, only when there are some
+    if remark_rev > 0 {
+        body.insert("remarkRev".into(), json!(remark_rev));
+    }
+
     transaction.commit()?;
 
     Ok(Some(KnownBoard {
@@ -509,6 +522,7 @@ fn describe_board(
             notebook_rev,
             colours,
             prefab_rev,
+            remark_rev,
         ),
         rest: serde_json::to_vec(&Value::Object(body))?,
         lines: std::sync::Arc::new(variables),
@@ -841,6 +855,7 @@ pub fn replace_bricks(
          DELETE FROM brick_formula; DELETE FROM brick_test; DELETE FROM text_formula;
          DELETE FROM arrow_formula; DELETE FROM arrow_input; DELETE FROM variable_case;
          DELETE FROM variable_case_value;
+         DELETE FROM remark_text; DELETE FROM remark_pin;
          DELETE FROM brick_link; DELETE FROM brick_action; DELETE FROM play_start;
          DELETE FROM colour WHERE named = 1; DELETE FROM variable;
          DELETE FROM variable_section;
