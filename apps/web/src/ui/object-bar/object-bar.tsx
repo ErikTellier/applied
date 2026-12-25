@@ -33,24 +33,27 @@ import {
 import { Section } from '../inspector/controls.js';
 import { StrokePanel } from '../inspector/stroke.js';
 import { Swatches } from '../inspector/swatches.js';
+import { TableCells, TableLines, TableText } from '../inspector/table.js';
 import { TryColourContext } from '../inspector/try-colour.js';
 import { loadedOnce } from '../loaded.js';
 import { PATHS, PathIcon } from '../shell/dock-icons.js';
 import { LinkIcon, TidyIcon } from '../shell/selection-icons.js';
 import { Bar, Dot, type BarItem } from './bar.js';
-import { besidePins, boxAround, clearOf, placeBar, type Box } from './place.js';
+import { apartFrom, besidePins, boxAround, clearOf, placeBar, type Box } from './place.js';
 
 const databaseBar = loadedOnce(() =>
   import('./database-bar.js').then((module) => module.DatabaseBar),
 );
 const ignore = (): void => undefined;
+// The cells chosen of a small table, and its grips (grid-desk.ts)
+const CELLS = '.grid-desk.active .grid-ring, .grid-desk.active .grid-head';
 // A frame or two after what moved last, the screens' bars are at their place too
 const SETTLING_FRAMES = 3;
 
 // The remarks' pins in sight: how many is read at each frame, which costs nothing of a live list
 const PINS = document.getElementsByClassName('remark-pin');
 
-// The boxes of the screens' bars or of the remarks' pins, in the board
+// The boxes of the screens' bars, of the remarks' pins or of a table's cells, in the board
 function boxesIn(bar: HTMLElement, elements: Iterable<Element>): Box[] {
   const board = bar.offsetParent?.getBoundingClientRect();
   return [...elements].map((one) => {
@@ -62,7 +65,15 @@ function boxesIn(bar: HTMLElement, elements: Iterable<Element>): Box[] {
 /** What the bar uses of the engine (the engine itself fits). */
 type BarEngine = Pick<
   BoardEngine,
-  'inspector' | 'selection' | 'editor' | 'view' | 'viewport' | 'play' | 'blocks' | 'tryColour'
+  | 'inspector'
+  | 'selection'
+  | 'editor'
+  | 'view'
+  | 'viewport'
+  | 'play'
+  | 'blocks'
+  | 'tryColour'
+  | 'cells'
 >;
 
 /**
@@ -97,13 +108,17 @@ export function ObjectBar({
   const place = useCallback(
     (bar: HTMLElement): void => {
       const size = { width: bar.offsetWidth, height: bar.offsetHeight };
+      const { cells } = engine;
       const at =
         box &&
         engine.selection.editing === undefined &&
+        cells !== 'writing' &&
         !document.activeElement?.closest('.writing-line')
           ? placeBar(box, engine.view, engine.viewport, size, over)
           : undefined;
-      const wanted = at ? `${String(at.left)} ${String(at.top)} ${String(PINS.length)}` : '';
+      const wanted = at
+        ? `${String(at.left)} ${String(at.top)} ${String(PINS.length)} ${cells ?? ''}`
+        : '';
       const last = placed.current;
       placed.current = { wanted, frames: wanted === last.wanted ? last.frames + 1 : 0 };
 
@@ -112,18 +127,22 @@ export function ObjectBar({
         return;
       }
 
-      if (!at) {
-        bar.style.left = '-999px';
-        bar.style.top = '0';
-        return;
-      }
-
-      const top = clearOf(at, size, boxesIn(bar, document.querySelectorAll('.screen-bar')));
-      const left = PINS.length
-        ? besidePins({ left: at.left, top }, size, boxesIn(bar, PINS), engine.viewport.width)
-        : at.left;
-      bar.style.left = `${String(left)}px`;
-      bar.style.top = `${String(top)}px`;
+      const clear = at && clearOf(at, size, boxesIn(bar, document.querySelectorAll('.screen-bar')));
+      const left =
+        at && clear !== undefined && PINS.length > 0
+          ? besidePins(
+              { left: at.left, top: clear },
+              size,
+              boxesIn(bar, PINS),
+              engine.viewport.width,
+            )
+          : at?.left;
+      const top =
+        clear !== undefined && left !== undefined && cells !== undefined
+          ? apartFrom({ left, top: clear }, size, boxesIn(bar, document.querySelectorAll(CELLS)))
+          : clear;
+      bar.style.left = left !== undefined && top !== undefined ? `${String(left)}px` : '-999px';
+      bar.style.top = `${String(top ?? 0)}px`;
     },
     [box, engine, over],
   );
@@ -285,6 +304,28 @@ export function itemsOf(state: ShownInspector, actions: InspectorActions): BarIt
             : []),
         ]
       : [];
+
+  if (state.tables) {
+    const { cells } = state;
+    return [
+      ...align,
+      ...(cells
+        ? [
+            {
+              label: 'Cells',
+              face: <Dot row={FILL_ROW} paint={cells.fill} />,
+              card: <TableCells cells={cells} edit={edit} />,
+            },
+          ]
+        : []),
+      { ...text, card: <TableText state={state} edit={edit} /> },
+      {
+        label: 'Lines',
+        face: <Ring paint={state.strokeColor} />,
+        card: <TableLines state={state} edit={edit} />,
+      },
+    ];
+  }
 
   if (state.images) {
     return [

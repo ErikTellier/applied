@@ -233,9 +233,10 @@ export function ReplacePanel({
         {[...listed].map(([id, places]) => (
           <div key={id} role="group" aria-label={titles.get(id) ?? DEFAULT_PAGE_TITLE}>
             {everywhere && <div className="tree-search-head">{titles.get(id)}</div>}
-            {places.map((place) => (
+            {places.map((place, index) => (
               <button
-                key={`${place.kind}${String(place.id)}`}
+                // A table has a place a cell
+                key={`${place.kind}${String(place.id)} ${String(index)}`}
                 type="button"
                 className="tree-search-row replace-place"
                 onClick={() => {
@@ -257,9 +258,9 @@ export function ReplacePanel({
             ))}
           </div>
         ))}
-        {found && found.places.length < found.objects && (
+        {found && found.places.length < found.listed && (
           <p className="tree-search-more">
-            {`And ${String(found.objects - found.places.length)} more, replaced too`}
+            {`And ${String(found.listed - found.places.length)} more, replaced too`}
           </p>
         )}
       </div>

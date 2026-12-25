@@ -1,10 +1,13 @@
 // The keys pressed while a field is on its way (docs/specs/one-simple-app.md, items 27 to 29), its code held back on
 // purpose: none reaches the board, what is typed lands in the field in its order, Escape gives up, and a code that
 // cannot be fetched gives the keys back:
-// - the remark pinned by a press; the palette of Ctrl+K; the card of "/"; the icons of I; the words to write in place of others.
+// - the remark pinned by a press; the palette of Ctrl+K; the card of "/"; the icons of I; the words to write in place of others;
+// - the text of a box, a cell of a small table and the line written on the empty board, whose code comes as the board starts.
 // Only the built front has its code in files of these names. Each test works on bricks of its own.
 import { expect, test, type Page } from '../support/test.js';
 import { query, savedChanges, viewAt } from '../support/board-view.js';
+import { GRID_MARK } from '@applied/contracts/grid';
+import { SHAPE_GRID } from '@applied/contracts/brick';
 import { brick, create, emptyCorner, onScreen, remove } from '../support/test-bricks.js';
 import { E2E } from '../servers.js';
 
@@ -179,4 +182,115 @@ test('types in the words to write what was typed before their field was there', 
   go();
   await expect(page.locator('.replace-field')).toBeFocused();
   await expect(page.locator('.replace-field')).toHaveValue('new words');
+});
+
+// The code that comes as the board starts: nothing waits for it, so the page is opened again with it held back
+for (const { name, file, shape, text, into, typed, first, stored } of [
+  {
+    name: "a box's text",
+    file: 'text-editor',
+    shape: 0,
+    text: 'Held',
+    into: '.brick-text-field',
+    // Its text is chosen whole as it opens: what is typed takes its place
+    typed: 'vend',
+    first: 've',
+    stored: 'vend',
+  },
+  {
+    name: "a table's cell",
+    file: 'grid-desk',
+    shape: SHAPE_GRID,
+    text: `${GRID_MARK}100 100\nHeld\t\n\t`,
+    into: '.grid-field',
+    typed: ' vend',
+    first: 'Held ve',
+    stored: `${GRID_MARK}100 100\nHeld vend\t\n\t`,
+  },
+]) {
+  test(`types in ${name} what was typed before its field was there`, async ({ page }) => {
+    const corner = await emptyCorner();
+    const id = [
+      ...(await create(page, [brick(corner.x, corner.y, 200, 70, text, shape)])).values(),
+    ][0];
+    const go = await held(page, file);
+
+    try {
+      const screen = await viewAt(page, corner.x + 100, corner.y + 35);
+      const at = onScreen(screen, corner.x + 40, corner.y + 17);
+
+      // Escape gives up: the keys are the board's again, and nothing opens
+      await page.mouse.dblclick(at.x, at.y);
+      await page.keyboard.type('no');
+      await page.keyboard.press('Escape');
+      await page.keyboard.press('n');
+      await expect(tool(page, 'Note (N)')).toHaveAttribute('aria-pressed', 'true');
+      await page.keyboard.press('v');
+
+      // "v", "n" and "e" would each be a tool, and Delete would take the object away
+      await page.mouse.dblclick(at.x, at.y);
+      await page.keyboard.press('Delete');
+      await page.keyboard.type(typed.slice(0, -2));
+      await expect(page.locator(into)).toHaveCount(0);
+      go();
+      await expect(page.locator(into)).toBeFocused();
+      await expect(page.locator(into)).toHaveValue(first);
+      await page.keyboard.type(typed.slice(-2));
+      await page.keyboard.press('Escape');
+      await expect(tool(page, 'Select (V)')).toHaveAttribute('aria-pressed', 'true');
+      await savedChanges(page);
+      expect(await kept(id ?? 0)).toEqual([{ text: stored }]);
+    } finally {
+      await remove(page, [id ?? 0]);
+    }
+  });
+}
+
+test('gives the keys back when the code of a cell cannot be fetched', async ({ page }) => {
+  const corner = await emptyCorner();
+  const text = `${GRID_MARK}100 100\nHeld\t\n\t`;
+  const ids = await create(page, [brick(corner.x, corner.y, 200, 70, text, SHAPE_GRID)]);
+  await page.route('**/assets/grid-desk-*.js', (route) => route.abort());
+
+  try {
+    const screen = await viewAt(page, corner.x + 100, corner.y + 35);
+    const at = onScreen(screen, corner.x + 40, corner.y + 17);
+    await page.mouse.dblclick(at.x, at.y);
+    // A key may still be kept until the next failure
+    await expect(async () => {
+      await page.keyboard.press('n');
+      await expect(tool(page, 'Note (N)')).toHaveAttribute('aria-pressed', 'true', {
+        timeout: 200,
+      });
+    }).toPass({ timeout: 9_000 });
+  } finally {
+    await remove(page, [...ids.values()]);
+  }
+});
+
+test('opens the line of the empty board pressed before its code was there', async ({ page }) => {
+  const corner = await emptyCorner();
+  const go = await held(page, 'writing-line');
+  const screen = await viewAt(page, corner.x, corner.y, { texts: false });
+  const at = onScreen(screen, corner.x, corner.y);
+  const made = () => query<{ id: number }>("SELECT id FROM brick WHERE text = 'Never lost'", []);
+
+  try {
+    await page.mouse.click(at.x, at.y);
+    await page.keyboard.type('Never');
+    await expect(page.locator('.writing-line')).toHaveCount(0);
+    go();
+    await expect(page.locator('.writing-line input')).toBeFocused();
+    await expect(page.locator('.writing-line input')).toHaveValue('Never');
+    await page.keyboard.type(' lost');
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Escape');
+    await savedChanges(page);
+    expect(await made()).toHaveLength(1);
+  } finally {
+    await remove(
+      page,
+      (await made()).map(({ id }) => id),
+    );
+  }
 });

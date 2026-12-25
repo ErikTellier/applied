@@ -33,7 +33,16 @@ import { clippedFragment, clippedVertex, clipResources } from './clips-glsl.js';
 import { DEPTH_GLSL } from './depth.js';
 import { PAGE_PX } from './glyph-pages.js';
 import { boardPaints, PALETTES_GLSL } from './palette-glsl.js';
-import { COLOR_STEP, GLYPH_CLIP, GLYPH_FLOATS, GLYPH_RANK, PAGE_STEP } from './text-glyphs.js';
+import {
+  COLOR_STEP,
+  FILLS_INK,
+  GLYPH_CLIP,
+  GLYPH_FLOATS,
+  GLYPH_RANK,
+  LINES_FADE,
+  LINES_INK,
+  PAGE_STEP,
+} from './text-glyphs.js';
 import { TITLE_MAX_GROWTH, TITLE_MIN_PX } from './text-layout.js';
 import {
   GROUND_ALPHA,
@@ -110,10 +119,16 @@ void main() {
   );
   // A text's colour or a line's, the theme's or the board's own (docs/specs/free-values.md)
   int index = int(color + 0.5);
-  int mark = index / ${String(MARK_STEP)};
+  // A small table's fills and lines have steps of their own above the marks'
+  int mark = index >= ${String(FILLS_INK)} ? 0 : index / ${String(MARK_STEP)};
   vMark = vec3(aGlyph.zw * 0.5, float(mark));
   vAt = (aPosition - 0.5) * aGlyph.zw;
-  vInk = uInkRow < 0.5
+  // A small table's fills and lines have their own rows of the palette (text-glyphs.ts, FILLS_INK)
+  vInk = index >= ${String(LINES_INK)}
+    ? paintAt(COLOR_ROW, index) * vec4(1.0, 1.0, 1.0, ${LINES_FADE.toFixed(2)})
+    : index >= ${String(FILLS_INK)}
+    ? paintAt(FILL_ROW, index)
+    : uInkRow < 0.5
     ? paintAt(TEXT_ROW, index)
     : (uInkRow < 1.5 ? paintAt(COLOR_ROW, index) : vec4(uInk, 1.0));
   mat3 model = uWorldTransformMatrix * uTransformMatrix;
@@ -125,6 +140,13 @@ void main() {
     vInk.a *= max(box.w * uZoom, 0.5);
     box.y += (box.w - 1.0 / uZoom) * 0.5;
     box.w = 1.0 / uZoom;
+  }
+
+  // One that stands, between a small table's columns
+  if (mark == 0 && uv.z - uv.x < ${SOLID_SPAN.toFixed(6)} && box.z * uZoom < 1.0) {
+    vInk.a *= max(box.z * uZoom, 0.5);
+    box.x += (box.z - 1.0 / uZoom) * 0.5;
+    box.z = 1.0 / uZoom;
   }
 
   vec2 corner = box.xy + aPosition * box.zw;

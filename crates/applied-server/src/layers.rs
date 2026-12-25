@@ -12,6 +12,7 @@ use std::collections::{HashMap, HashSet};
 use applied_contracts::brick::{
     SHAPE_ICON, SHAPE_STROKE, border_halves, groups_from_blob, groups_to_blob, inside_at,
 };
+use applied_contracts::grid::grid_plain;
 use applied_contracts::layout::{LAYOUT_NONE, LayoutBox, flow_of, read_order, unpack_layout};
 use applied_contracts::layout_more::parse_more;
 use applied_contracts::rich_text::rich_plain;
@@ -389,7 +390,7 @@ fn label(text: &str, rich: bool) -> String {
     let plain = if rich {
         rich_plain(text)
     } else {
-        text.to_owned()
+        grid_plain(text).to_owned()
     };
 
     plain

@@ -8,7 +8,7 @@ import type { ShownInspector } from '../../board/inspector-state.js';
  *
  * Args:    state: what the selection has, as the inspector shows it
  * Returns: the name of its kind (docs/specs/notebook.md, Key functionality 7): Pen while the
- *          Pencil is held, Arrow or Line, Picture, Icon, Card, Stroke, Frame, Text, Note, Group,
+ *          Pencil is held, Arrow or Line, Picture, Icon, Card, Table, Stroke, Frame, Text, Note, Group,
  *          else Shape
  */
 export function selectionTab(state: ShownInspector): string {
@@ -24,15 +24,17 @@ export function selectionTab(state: ShownInspector): string {
     ? 'Picture'
     : state.icons
       ? 'Icon'
-      : state.cards
-        ? 'Card'
-        : state.strokes
-          ? 'Stroke'
-          : state.frames
-            ? 'Frame'
-            : state.texts
-              ? 'Text'
-              : state.notes
-                ? 'Note'
-                : 'Shape';
+      : state.tables
+        ? 'Table'
+        : state.cards
+          ? 'Card'
+          : state.strokes
+            ? 'Stroke'
+            : state.frames
+              ? 'Frame'
+              : state.texts
+                ? 'Text'
+                : state.notes
+                  ? 'Note'
+                  : 'Shape';
 }

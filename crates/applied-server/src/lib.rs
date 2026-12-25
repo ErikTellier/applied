@@ -27,6 +27,7 @@ pub mod gallery;
 pub mod gallery_photos;
 pub mod gallery_sheets;
 pub mod gallery_steps;
+pub mod grid_paint;
 pub mod http;
 pub mod images;
 pub mod layers;

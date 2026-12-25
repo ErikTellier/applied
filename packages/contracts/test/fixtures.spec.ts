@@ -74,6 +74,15 @@ import {
 } from '../src/board.look.js';
 import { foldText } from '../src/board.fold.js';
 import {
+  cellText,
+  columnAlign,
+  type Grid,
+  gridPlain,
+  isNumberCell,
+  readGrid,
+  writeGrid,
+} from '../src/board.grid.js';
+import {
   linkWords,
   parseLines,
   type RichLine,
@@ -645,6 +654,35 @@ describe('the shared fixtures', () => {
       expect(parseLines(text), name).toEqual(lines);
       expect(written, name).toBe(text);
       expect(richPlain(text), name).toBe(plain);
+    }
+  });
+
+  it('reads and writes each grid as recorded', () => {
+    const cases = read<{
+      text: string;
+      typed?: string;
+      number?: boolean;
+      plain?: string;
+      grid?: Grid;
+      written?: string;
+      aligns?: number[];
+    }>('grids');
+    expect(cases.length).toBeGreaterThanOrEqual(40);
+
+    for (const { text, typed, number, plain, grid, written, aligns } of cases) {
+      if (typed !== undefined) {
+        expect(cellText(typed)).toBe(text);
+        expect(isNumberCell(text), text).toBe(number);
+        continue;
+      }
+
+      expect(readGrid(text), text).toEqual(grid);
+      expect(gridPlain(text)).toBe(plain);
+
+      if (grid) {
+        expect(writeGrid(grid)).toBe(written);
+        expect(grid.columns.map((_, column) => columnAlign(grid, column))).toEqual(aligns);
+      }
     }
   });
 

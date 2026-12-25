@@ -13,7 +13,7 @@ export interface ReplaceAsk {
   page?: number;
 }
 
-/** A place the words are found in: an object of a page, and the first of them with what is around it. */
+/** A place the words are found in: an object of a page or a cell of a small table, and the first of them with what is around it. */
 export interface ReplacePlace {
   page: number;
   kind: 'brick' | 'arrow';
@@ -34,6 +34,8 @@ export interface ReplacePreview {
   places: ReplacePlace[];
   times: number;
   objects: number;
+  /** The places there are to list: an object, or each cell of a small table. */
+  listed: number;
   pages: number;
   locked: number;
   kept: number;

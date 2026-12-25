@@ -262,8 +262,12 @@ export function definitionKind(definition: string): string {
   return /^\{"kind":"([a-z]+)"[,}]/.exec(definition)?.[1] ?? '';
 }
 
+/** A small table of a whiteboard (docs/specs/one-simple-app.md, items 21 and 22): its cells, its columns
+ * and their fills are its text (board.grid.ts); a box, never turned. Not a database's table. */
+export const SHAPE_GRID = 12;
+
 /** The highest shape a brick may have. */
-export const MAX_SHAPE = SHAPE_ENUM;
+export const MAX_SHAPE = SHAPE_GRID;
 
 /** No image: the hash of a brick that is not one. */
 export const NO_IMAGE = '';
@@ -626,7 +630,8 @@ export function hasStrokeColor(shape: number): boolean {
     shape === SHAPE_ELLIPSE ||
     shape === SHAPE_DIAMOND ||
     shape === SHAPE_NOTE ||
-    shape === SHAPE_FRAME
+    shape === SHAPE_FRAME ||
+    shape === SHAPE_GRID
   );
 }
 

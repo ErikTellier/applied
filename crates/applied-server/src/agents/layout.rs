@@ -18,8 +18,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use applied_contracts::arrow::ArrowFields;
 use applied_contracts::brick::{
-    MAX_BRICK_SIDE, SHAPE_FRAME, SHAPE_ICON, SHAPE_STROKE, SHAPE_TEXT, SIZING_FILL, SIZING_FIXED,
-    SIZING_HUG, border_halves, text_size_code,
+    MAX_BRICK_SIDE, SHAPE_FRAME, SHAPE_GRID, SHAPE_ICON, SHAPE_STROKE, SHAPE_TEXT, SIZING_FILL,
+    SIZING_FIXED, SIZING_HUG, border_halves, text_size_code,
 };
 use applied_contracts::change::BrickFields;
 use applied_contracts::graph::{GraphLink, arrange_graph, graph_route};
@@ -636,7 +636,7 @@ pub(super) fn child_sizes(brick: &BrickFields) -> Option<Sizes> {
 
     sizes.map(|sizes| Sizes {
         width: held(sizes.width, true),
-        height: if brick.shape == SHAPE_TEXT {
+        height: if matches!(brick.shape, SHAPE_TEXT | SHAPE_GRID) {
             SIZING_HUG
         } else {
             held(sizes.height, false)

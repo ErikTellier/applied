@@ -6,6 +6,8 @@ use crate::common;
 
 use std::sync::Arc;
 
+use applied_contracts::brick::SHAPE_GRID;
+use applied_contracts::grid::{GRID_MARK, MAX_CELL_LENGTH, read_grid};
 use applied_contracts::rich_text::{LinkKind, TextLink, write_link};
 use applied_server::http::App;
 use axum::http::StatusCode;
@@ -183,5 +185,70 @@ fn changes_the_words_shown_and_puts_each_page_back() {
             let refused = send_json(&app, method, uri, &body).await;
             assert_eq!(refused.status, StatusCode::BAD_REQUEST);
         }
+    });
+}
+
+#[test]
+fn changes_a_small_table_cell_by_cell() {
+    let board = TempBoard::new();
+
+    serve(&board, async |app| {
+        // "1", "100" and "c" are in its head too: a cell's fill, a column's width and an alignment
+        let long = format!("1{}", "x".repeat(MAX_CELL_LENGTH - 1));
+        let stored =
+            format!("{GRID_MARK}100c 100;1.1=1\nPart 1\tPrice \"1\"\n1 motor of 1\t100\n{long}\t");
+        let mut table = saying(0, 0, &stored);
+        table["shape"] = json!(SHAPE_GRID);
+        let ids = change(
+            &app,
+            json!([{ "op": "create", "ref": "table", "brick": table }]),
+        )
+        .await;
+
+        // Each cell is a place; the one that would pass its limit is left, and said
+        let seen = read(&app, "/v1/replace?find=1&with=22").await;
+        assert_eq!(seen["objects"], 1, "{seen}");
+        assert_eq!(seen["listed"], 4);
+        assert_eq!(seen["places"].as_array().map(Vec::len), Some(4));
+        assert_eq!(seen["times"], 5);
+        assert_eq!(seen["kept"], 1);
+
+        let ask = json!({ "find": "1", "with": "22" });
+        let done = ok(&app, "POST", "/v1/replace", ask).await;
+        assert_eq!(done["times"], 5);
+        let now = text(&board, &ids["table"]);
+        assert_eq!(
+            now,
+            format!(
+                "{GRID_MARK}100c 100;1.1=1\nPart 22\tPrice \"22\"\n22 motor of 22\t2200\n{long}\t"
+            )
+        );
+        assert!(read_grid(&now).is_some());
+        let undo = json!({ "changes": done["pages"][0]["undo"] });
+        ok(&app, "POST", "/v1/replace/undo", undo).await;
+        assert_eq!(text(&board, &ids["table"]), stored);
+
+        // Words its stored form alone holds are not found, by the replacement nor by the search
+        for words in ["100c", "1.1=1"] {
+            let uri = format!("/v1/replace?find={}&with=x", words.replace('=', "%3D"));
+            assert_eq!(read(&app, &uri).await["objects"], 0, "{words}");
+        }
+        let search = async |words: &str| -> Vec<Value> {
+            let found = read(&app, &format!("/v1/search?q={words}&page=1")).await;
+            found["here"]["found"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default()
+        };
+        assert!(search("100c").await.is_empty());
+        let found = search("motor").await;
+        assert_eq!(found.len(), 1);
+        assert!(
+            !found[0]["text"]
+                .as_str()
+                .expect("a text")
+                .contains(GRID_MARK),
+            "{found:?}"
+        );
     });
 }

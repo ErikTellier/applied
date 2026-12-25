@@ -2579,6 +2579,14 @@ button.notebook-fold:hover {
   pointer-events: none;
 }
 
+/* A small table's fills and lines, under its words (docs/specs/one-simple-app.md, item 21) */
+.grid-rects,
+.grid-rects > div {
+  position: absolute;
+  top: 0;
+  left: 0;
+}
+
 /* A number along a plot's axis (docs/specs/plots-and-algebra.md, item 15b) */
 .plot-number {
   position: absolute;

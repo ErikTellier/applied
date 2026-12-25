@@ -15,9 +15,11 @@
 // in black over its box in white, so overlapping covers cut as their union. A rich text
 // (docs/specs/rich-text.md) is its rows, each an element in its face and size, a divider a rule.
 import {
+  borderHalves,
   NO_IMAGE,
   SHAPE_CARD,
   SHAPE_FRAME,
+  SHAPE_GRID,
   SHAPE_ICON,
   SHAPE_STROKE,
   SHAPE_TEXT,
@@ -30,7 +32,18 @@ import { CHUNK_SIZE, NO_IMAGE_INDEX } from '@applied/contracts/chunk';
 import { visibleRect, type View, type Viewport } from './camera.js';
 import { extraIndexAt, hasText, parentAtIndex, textAt, textColorAt } from './chunk-load.js';
 import type { FaceLoads } from './face-loads.js';
-import { FILL_OFFSET, INSTANCE_BYTES, letteringAt, lookAt, richAt } from './gpu-layout.js';
+import {
+  FILL_OFFSET,
+  INSTANCE_BYTES,
+  letteringAt,
+  borderHalvesAt,
+  lineColorAt,
+  lineColorOf,
+  lookAt,
+  richAt,
+} from './gpu-layout.js';
+import type { GridRect } from './grid-layout.js';
+import { LINES_FADE } from './text-glyphs.js';
 import { clipPolygon, cutBy, seenRect, type ClipBox } from './clips.js';
 import { bricksMeeting, type HitSource, type Met } from './hit-test.js';
 import type { Rect } from './rect.js';
@@ -75,6 +88,9 @@ export const HTML_TEXTS_OFF = 1_000;
 
 /** Who draws the texts. */
 export type TextsMode = 'html' | 'gpu';
+
+// The letters of a small table counted as a text
+const GRID_WEIGHT = 12;
 
 // The side of the buckets the bricks on the screen are sorted in, to find those over a text
 const BUCKET = 512;
@@ -250,7 +266,13 @@ export class HtmlTexts {
       const text = brick.key === edited ? '' : textOf(brick);
       return text === '' ? [] : [{ brick, text }];
     });
-    this.mode = htmlMode(view.scale, texts.length, this.mode);
+    // A small table weighs as its cells do
+    const weight = texts.reduce(
+      (sum, { brick, text }) =>
+        sum + (brick.shape === SHAPE_GRID ? Math.ceil(text.length / GRID_WEIGHT) : 1),
+      0,
+    );
+    this.mode = htmlMode(view.scale, weight, this.mode);
 
     if (this.mode === 'gpu') {
       return this.leave();
@@ -438,10 +460,12 @@ export class HtmlTexts {
     const { textSize, align } = letteringOfBrick(brick);
     const rich = richOfBrick(brick);
     const color = colorOfBrick(brick);
+    const lines = brick.shape === SHAPE_GRID ? linesOfBrick(brick) : 0;
+    const border = brick.shape === SHAPE_GRID ? borderOfBrick(brick) : 0;
     const look = lookOfBrick(brick);
     const { font, lineHeight } = fontOfBrick(brick);
     const style = styleOfBrick(brick);
-    const content = `${rich ? 'r' : ''}${String(textSize)}|${String(align)}|${String(brick.shape)}|${String(look)}|${String(color)}|${String(brick.width)}|${String(brick.height)}|${String(font)}|${String(lineHeight)}|${style}|${text}`;
+    const content = `${rich ? 'r' : ''}${String(textSize)}|${String(align)}|${String(brick.shape)}|${String(look)}|${String(color)}|${String(lines)}|${String(border)}|${String(brick.width)}|${String(brick.height)}|${String(font)}|${String(lineHeight)}|${style}|${text}`;
     // The box the text lies in: its brick's, or a frame's title line above it
     const box = textRectOf(brick);
     // Turned about the box's centre, the element's transform origin (docs/specs/rotation.md)
@@ -514,6 +538,7 @@ export class HtmlTexts {
       element.style.color = boardPaints.css(TEXT_ROW, color);
       const rows = layout.rows;
       element.replaceChildren(
+        ...(layout.rects ? [rectsLayer(layout.rects(border), box, lines)] : []),
         ...(rows
           ? rows.map((row) => richRow(row, layout.align))
           : layout.lines.map((line) => {
@@ -644,6 +669,25 @@ function styleOfBrick(brick: Met): string {
 
   const parents = brick.chunk?.parents;
   return parents?.style[parentAtIndex(parents, brick.index)] ?? '';
+}
+
+// A small table's fills and lines (docs/specs/one-simple-app.md, item 21), under its words
+function rectsLayer(rects: readonly GridRect[], box: Rect, lines: number): HTMLElement {
+  const layer = document.createElement('div');
+  layer.className = 'grid-rects';
+  layer.append(
+    ...rects.map(({ x, y, width, height, paint, line }) => {
+      const rect = document.createElement('div');
+      rect.style.left = `${String(x + (box.maxX - box.minX) / 2)}px`;
+      rect.style.top = `${String(y + (box.maxY - box.minY) / 2)}px`;
+      rect.style.width = `${String(width)}px`;
+      rect.style.height = `${String(height)}px`;
+      rect.style.background = boardPaints.css(line ? COLOR_ROW : FILL_ROW, line ? lines : paint);
+      rect.style.opacity = line ? String(LINES_FADE) : '';
+      return rect;
+    }),
+  );
+  return layer;
 }
 
 // The space between a row's letters, a share of its size: the browser adds it after the last one too,
@@ -850,6 +894,22 @@ function colorOfBrick(brick: Met): number {
     new Uint8Array(brick.chunk?.instances ?? new ArrayBuffer(0)),
     brick.index,
     brick.chunk?.textColors,
+  );
+}
+
+// The colour of a small table's lines, its border's
+function linesOfBrick(brick: Met): number {
+  return brick.fields
+    ? lineColorOf(brick.fields)
+    : lineColorAt(new Uint8Array(brick.chunk?.instances ?? new ArrayBuffer(0)), brick.index);
+}
+
+// The width of a brick's border, in board units
+function borderOfBrick({ fields, chunk, index }: Met): number {
+  return (
+    (fields
+      ? borderHalves(fields.border, fields.borderWidth)
+      : borderHalvesAt(new Uint8Array(chunk?.instances ?? new ArrayBuffer(0)), index)) / 2
   );
 }
 

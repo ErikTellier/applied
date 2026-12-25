@@ -91,7 +91,8 @@ import { BoardGrid } from './board-grid.js';
 import type { NotebookPage } from '../api/notebook.js';
 import { ARROWS, DRAW, END, LAYOUT, PLOTS, REST, TEXTS, UPLOADS, probe } from '../session/probe.js';
 import { DEFAULT_LOOK, mix, pageLook, type PageLook } from './page-look.js';
-import { plotCode, surfaceCode, withPlots } from './plot-code.js';
+import type { LinkPages } from './link-list.js';
+import { plotCode, surfaceCode, untilLoaded, withPlots } from './plot-code.js';
 import { BoardTexts } from './board-texts.js';
 import { cutPreview, loadPreview } from './board-tiles.js';
 import { installBrickFont, type BrickFont } from './brick-font.js';
@@ -126,7 +127,7 @@ import { SelectionOverlay } from './selection-overlay.js';
 import { History } from './history.js';
 import { HtmlTexts, type TextsMode } from './html-texts.js';
 import type { BlockDesk } from './blocks.js';
-import { TextEditor } from './text-editor.js';
+import type { TextEditor } from './text-editor.js';
 import type { Measure } from './text-layout.js';
 import { unturned } from './rotation.js';
 import { ENTER_FADE_MS, InsideTable, spaceOf } from './insides.js';
@@ -395,6 +396,9 @@ export class BoardRenderer {
   // the page; the font that measures the texts, once loaded
   private readonly saver: Saver;
   private textEditor: TextEditor | undefined;
+  private gone = false;
+  /** What "@" lists in a text, given by the engine as it starts. */
+  linkPages: LinkPages | undefined;
   /** The blocks that calculate (docs/specs/formulas.md), given by the engine. */
   blocks: BlockDesk | undefined;
 
@@ -613,7 +617,8 @@ export class BoardRenderer {
     return this.board;
   }
 
-  /** The field a brick's text is written in: the Lines row styles its lines (rich-text.md). */
+  /** The field a brick's text is written in: the Lines row styles its lines (rich-text.md); undefined until its
+   * code, fetched as the board starts, is there. */
   get textField(): TextEditor | undefined {
     return this.textEditor;
   }
@@ -848,6 +853,7 @@ export class BoardRenderer {
    * Purpose: stops the loads and the worker, removes the canvas, frees the GPU's resources
    */
   destroy(): void {
+    this.gone = true;
     this.stopCounting();
     this.textEditor?.destroy();
     this.htmlTexts?.destroy();
@@ -993,19 +999,36 @@ export class BoardRenderer {
 
     // Over the canvas, under the text field and the cards
     this.htmlTexts = new HtmlTexts(this.host, this.gl.canvas.nextSibling);
-    this.textEditor = new TextEditor(
-      this.host,
-      this.gl.canvas,
-      this.selection,
-      this.editor,
-      this.editor.arrows,
-      () => this.measure,
-      () => this.blocks,
-    );
-    // The Lines row follows the caret in the text written (docs/specs/rich-text.md, item 5)
-    this.textEditor.onCaret = () => {
-      this.onSelection();
-    };
+    // Outside the first script: a text opened before it came has its field as soon as it does
+    const { canvas } = this.gl;
+    void untilLoaded(
+      () => import('./text-editor.js'),
+      () => {
+        // Nowhere to write: the text is closed, and the board has its keys
+        this.selection.close();
+      },
+    ).then((code) => {
+      if (this.gone) {
+        return;
+      }
+
+      const field = new code.TextEditor(
+        this.host,
+        canvas,
+        this.selection,
+        this.editor,
+        this.editor.arrows,
+        () => this.measure,
+        () => this.blocks,
+      );
+      field.links.pages = this.linkPages;
+      // The Lines row follows the caret in the text written (docs/specs/rich-text.md, item 5)
+      field.onCaret = () => {
+        this.onSelection();
+      };
+      this.textEditor = field;
+      this.requestFrame();
+    });
     // The depth test passes when nearer or equal: each brick over those before it, each text over
     // its own brick (depth.ts); PixiJS never sets the function itself
     const context = this.gl.gl;

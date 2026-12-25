@@ -9,9 +9,9 @@ use applied_contracts::brick::{
     ALIGN_CENTER, ALIGN_LEFT, BORDER_THICK, FONT_FAMILIES, FONT_WEIGHTS, IMAGE_FIT_CONTAIN,
     IMAGE_FIT_COVER, MAX_BORDER_HALVES, MAX_LABEL_TEXT_SIZE, MAX_LINE_HEIGHT, MAX_TEXT_UNITS,
     MIN_LINE_HEIGHT, MIN_TEXT_PX, Paints, SHAPE_CARD, SHAPE_DIAMOND, SHAPE_ELLIPSE, SHAPE_FRAME,
-    SHAPE_ICON, SHAPE_IMAGE, SHAPE_NOTE, SHAPE_RECTANGLE, SHAPE_STROKE, SHAPE_TEXT, SIZING_FILL,
-    SIZING_FIXED, SIZING_HUG, angle_of, angle_step, border_halves, border_of_width, font_of,
-    has_image_fill, has_stroke_color, hex_of, is_image_hash, text_of_size, text_size_code,
+    SHAPE_GRID, SHAPE_ICON, SHAPE_IMAGE, SHAPE_NOTE, SHAPE_RECTANGLE, SHAPE_STROKE, SHAPE_TEXT,
+    SIZING_FILL, SIZING_FIXED, SIZING_HUG, angle_of, angle_step, border_halves, border_of_width,
+    font_of, has_image_fill, has_stroke_color, hex_of, is_image_hash, text_of_size, text_size_code,
     text_units,
 };
 use applied_contracts::change::BrickFields;
@@ -607,7 +607,7 @@ fn apply_text(
 pub fn hugs_text(shape: u8) -> bool {
     matches!(
         shape,
-        SHAPE_RECTANGLE | SHAPE_ELLIPSE | SHAPE_DIAMOND | SHAPE_NOTE | SHAPE_TEXT
+        SHAPE_RECTANGLE | SHAPE_ELLIPSE | SHAPE_DIAMOND | SHAPE_NOTE | SHAPE_TEXT | SHAPE_GRID
     )
 }
 
@@ -630,6 +630,11 @@ pub fn mode_of(brick: &BrickFields) -> u32 {
 ///          children for a frame with a layout (not a Grid's width, which its columns are cut from)
 pub fn can_hug(brick: &BrickFields, wide: bool) -> bool {
     let mode = mode_of(brick);
+
+    // A small table is as tall as its rows, as wide as its columns
+    if brick.shape == SHAPE_GRID {
+        return !wide;
+    }
 
     hugs_text(brick.shape) || (mode != LAYOUT_NONE && !(mode == LAYOUT_GRID && wide))
 }

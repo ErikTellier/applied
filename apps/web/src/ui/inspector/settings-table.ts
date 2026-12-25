@@ -57,6 +57,17 @@ type Entry = [name: string, words: string, control: string];
 const past = (value: Common<unknown>, start: unknown = 0): boolean =>
   value !== undefined && value !== start;
 
+// What a small table's panel shows of the others' parts: its Layout; the rest is its own (table.tsx)
+const TABLES_PARTS = new Set([
+  'position',
+  'bounds',
+  'span',
+  'alignSelf',
+  'pins',
+  'cells',
+  'tables',
+]);
+
 // The settings of a part of the panel of bricks: they apply and are past their default together
 const ofBricks = (
   part: string,
@@ -69,7 +80,10 @@ const ofBricks = (
     name,
     words,
     control,
-    applies: (of) => !('kind' in of.state) && applies(of.state, of),
+    applies: (of) =>
+      !('kind' in of.state) &&
+      (of.state.tables !== true || TABLES_PARTS.has(part)) &&
+      applies(of.state, of),
     used: (of) => !('kind' in of.state) && used(of.state, of),
   }));
 
@@ -161,7 +175,10 @@ const effect = (name: string, words: string, kind: EffectKind): Setting<Selected
   part: 'effects',
   control: 'Add an effect',
   applies: ({ state }) =>
-    !('kind' in state) && !state.strokes && state.effects?.kinds.includes(kind) === true,
+    !('kind' in state) &&
+    !state.strokes &&
+    state.tables !== true &&
+    state.effects?.kinds.includes(kind) === true,
   used: ({ state }) => !('kind' in state) && !state.strokes && past(state.effects?.list.length),
   start: ({ state, actions }) => {
     if ('kind' in state || !state.effects || state.effects.list === 'mixed') {
@@ -179,6 +196,26 @@ const effect = (name: string, words: string, kind: EffectKind): Setting<Selected
 
 /** The settings of objects and arrows, in the order of their panels. */
 export const SELECTION_SETTINGS: readonly Setting<Selected>[] = [
+  // A small table's, always shown: a word typed goes to them
+  ...ofBricks(
+    'cells',
+    [
+      ['Cell fill', 'table colour color background paint row column', 'Cell fill'],
+      ['Column alignment', 'table cells align left center right numbers', 'Align left'],
+    ],
+    (state) => state.cells !== undefined,
+    always,
+  ),
+  ...ofBricks(
+    'tables',
+    [
+      ['Text size', 'table cells font bigger smaller', 'Text size'],
+      ['Text colour', 'table cells color words', 'Text'],
+      ['Lines colour', 'table color grid border outline stroke', 'Lines'],
+    ],
+    (state) => state.tables === true,
+    always,
+  ),
   ...ofBricks(
     'position',
     [['Position', 'x y place coordinates left top move where', 'X']],

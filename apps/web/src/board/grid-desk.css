@@ -1,0 +1,171 @@
+/* What is laid over a small table worked on (grid-desk.ts): in the board's units, `--px` a pixel of the
+   screen and `--unscale` what brings a button back to its size. */
+
+.grid-desk {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform-origin: 0 0;
+  pointer-events: none;
+}
+
+.grid-desk[hidden] {
+  display: none;
+}
+
+.grid-desk.active {
+  pointer-events: auto;
+}
+
+.grid-edges {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+}
+
+.grid-edge {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: calc(9 * var(--px));
+  margin-left: calc(-4.5 * var(--px));
+  pointer-events: auto;
+  cursor: col-resize;
+}
+
+.grid-edge::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: calc(3.5 * var(--px));
+  width: calc(2 * var(--px));
+  background: var(--color-accent);
+  opacity: 0;
+}
+
+.grid-edge:hover::after {
+  opacity: 1;
+}
+
+.grid-ring {
+  position: absolute;
+  z-index: 1;
+  display: none;
+  box-sizing: border-box;
+  border: calc(2 * var(--px)) solid var(--color-accent);
+  background: rgb(37 99 235 / 7%);
+  pointer-events: none;
+}
+
+.grid-desk.active .grid-ring {
+  display: block;
+}
+
+.grid-desk.writing .grid-ring {
+  background: transparent;
+}
+
+.grid-field {
+  position: absolute;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0 12px;
+  border: 0;
+  outline: none;
+  resize: none;
+  overflow: hidden;
+  opacity: 0;
+  pointer-events: none;
+  font-kerning: none;
+  font-variant-ligatures: none;
+  font-feature-settings: 'calt' 0;
+}
+
+.grid-desk:not(.active) .grid-field {
+  display: none;
+}
+
+.grid-desk.writing .grid-field {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+/* The menus of the columns and the rows chosen: a grip on its top edge and one on its left */
+.grid-head {
+  position: absolute;
+  z-index: 3;
+  display: none;
+  padding: 0;
+  border: 1px solid var(--color-line-strong);
+  border-radius: 5px;
+  background: var(--color-surface);
+  background-image: radial-gradient(circle, var(--color-muted) 1px, transparent 1.4px);
+  background-position: center;
+  background-size: 5px 5px;
+  cursor: pointer;
+}
+
+.grid-desk.active .grid-head {
+  display: block;
+}
+
+.grid-head:hover {
+  border-color: var(--color-accent);
+}
+
+.grid-head-column {
+  top: 0;
+  width: 24px;
+  height: 12px;
+  transform: translate(-50%, -50%) scale(var(--unscale));
+}
+
+.grid-head-row {
+  left: 0;
+  width: 12px;
+  height: 24px;
+  transform: translate(-50%, -50%) scale(var(--unscale));
+}
+
+.grid-menu {
+  position: fixed;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  min-width: 190px;
+  padding: 6px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-xl);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-bar);
+  font-family: var(--font-ui);
+  font-size: 13px;
+}
+
+.grid-menu button {
+  padding: 6px 8px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--color-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.grid-menu button:nth-child(6) {
+  margin-top: 6px;
+}
+
+.grid-menu button:hover:not(:disabled),
+.grid-menu button:focus-visible {
+  outline: none;
+  background: var(--color-accent-soft);
+}
+
+.grid-menu button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}

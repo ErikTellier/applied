@@ -22,6 +22,7 @@ import {
   SHAPE_STROKE,
   SHAPE_TABLE,
   SHAPE_TEXT,
+  SHAPE_GRID,
 } from '@applied/contracts/brick';
 import { LAYOUT_COLUMN, LAYOUT_NONE, LAYOUT_ROW, unpackLayout } from '@applied/contracts/layout';
 import type { LayerRow } from '../../api/layers.js';
@@ -39,6 +40,7 @@ import {
   PencilIcon,
   RectangleIcon,
   TextIcon,
+  SmallTableIcon,
 } from '../action-icons.js';
 import { HideIcon, ShowIcon } from '../icons.js';
 import { PageIcon } from '../page-icon.js';
@@ -67,6 +69,7 @@ const KINDS: Record<number, { name: string; icon: ComponentType }> = {
   [SHAPE_IMAGE]: { name: 'Picture', icon: ImageIcon },
   [SHAPE_ICON]: { name: 'Icon', icon: IconsIcon },
   [SHAPE_CARD]: { name: 'Card', icon: PageIcon },
+  [SHAPE_GRID]: { name: 'Table', icon: SmallTableIcon },
   [SHAPE_TABLE]: { name: 'Table', icon: DatabaseKindIcon },
   [SHAPE_ENUM]: { name: 'Type', icon: DatabaseKindIcon },
 };

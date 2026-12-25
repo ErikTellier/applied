@@ -12,6 +12,7 @@ export interface EverythingRuns {
   onTool: (tool: Tool) => void;
   onImage: () => void;
   onIcons: () => void;
+  onTable?: (() => void) | undefined;
 }
 
 interface Tile {
@@ -68,6 +69,14 @@ const DRAWN: readonly Tile[] = [
     run: tool('diamond'),
   },
   { name: 'Line', words: 'straight stroke', d: PATHS.straight, keys: 'L', run: tool('line') },
+  {
+    name: 'Table',
+    words: 'cells rows columns grid spreadsheet list',
+    d: PATHS.table,
+    run: (on) => {
+      on.onTable?.();
+    },
+  },
 ];
 const DATABASE: readonly Tile[] = [
   { name: 'Enum', words: 'list values choices', d: ICONS.enum, keys: 'E', run: tool('enum') },

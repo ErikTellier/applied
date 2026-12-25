@@ -9,8 +9,11 @@
 
 use std::collections::HashMap;
 
-use applied_contracts::brick::{MAX_TEXT_LENGTH, SHAPE_ENUM, SHAPE_ICON, SHAPE_TABLE, hex_of};
+use applied_contracts::brick::{
+    MAX_TEXT_LENGTH, SHAPE_ENUM, SHAPE_GRID, SHAPE_ICON, SHAPE_TABLE, hex_of,
+};
 use applied_contracts::change::BoardChange;
+use applied_contracts::grid::grid_plain;
 use applied_contracts::rich_text::{
     LINK_MARK, LinkKind, RUN_MARK, RunPart, TextLink, is_web_address, parse_lines, split_runs,
     untoned, write_link, write_run,
@@ -86,6 +89,12 @@ pub(crate) fn object_name(connection: &Connection, id: i64) -> Result<Option<Str
 
     let said = match shape {
         SHAPE_TABLE | SHAPE_ENUM => defined.unwrap_or_default(),
+        // Its head's words
+        SHAPE_GRID => grid_plain(&text)
+            .lines()
+            .next()
+            .unwrap_or_default()
+            .to_owned(),
         SHAPE_ICON => text.rsplit('/').next().unwrap_or_default().to_owned(),
         _ if rich => parse_lines(&text)
             .iter()

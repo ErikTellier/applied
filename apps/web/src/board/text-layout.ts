@@ -51,6 +51,7 @@ import {
   SHAPE_DIAMOND,
   SHAPE_ELLIPSE,
   SHAPE_FRAME,
+  SHAPE_GRID,
   SHAPE_NOTE,
   SHAPE_RECTANGLE,
   SHAPE_TEXT,
@@ -60,6 +61,8 @@ import {
 } from '@applied/contracts/brick';
 import { FIGURE_NONE, figureOf, figureTextBox } from '@applied/contracts/look';
 import { NO_STYLE, type StyleMore } from '@applied/contracts/style-more';
+import { readGrid } from '@applied/contracts/grid';
+import { drawGrid, gridFace, type GridPlaces, type GridRect, placeGrid } from './grid-layout.js';
 import { codeOf, holdsPlot, holdsSurface } from './plot-code.js';
 import type { PlotArea, PlotWords } from './plots.js';
 import { faceOf, MATH_FACE, mediumOf, PLOT_FACE, SURFACE_FACE } from './text-faces.js';
@@ -248,6 +251,9 @@ export interface TextLayout {
   rows?: TextRow[] | undefined;
   /** The space kept between its shape's text box and the text (negative for a line wider). */
   padding?: number | undefined;
+  /** A small table's fills, then its lines, drawn under its words (grid-layout.ts), from its brick's centre and within its
+   * border, whose width it is given in board units. */
+  rects?: ((border: number) => readonly GridRect[]) | undefined;
   /** The rows' height together, in board units: a rich text's block. */
   blockHeight?: number | undefined;
 }
@@ -455,6 +461,10 @@ export function layoutText(
     return layoutTitle(text, textSize, width, height, measure, rich, font);
   }
 
+  if (shape === SHAPE_GRID) {
+    return layoutGrid(text, textSize, width, height, measure, font, line);
+  }
+
   const within = (padding: number): TextLayout =>
     layoutWithin(
       padding,
@@ -510,6 +520,66 @@ export function layoutText(
 
   /* v8 ignore next */
   return tightest;
+}
+
+// Every line of a text in a room, for the cells of a small table
+const wrapAll = (text: string, room: number, measure: Measure): string[] =>
+  wrap(text, room, measure, Infinity);
+
+// A small table's cells (docs/specs/one-simple-app.md, item 21): its head's words and the others' as two rows of
+// words placed over the whole of it, as a plot's numbers are, and what is drawn under them
+function layoutGrid(
+  text: string,
+  textSize: number,
+  width: number,
+  height: number,
+  measure: Measure,
+  font: number,
+  line: number,
+): TextLayout {
+  const fontSize = textSizeOf(textSize);
+  const ratio = lineRatio(line);
+  const drawn = drawGrid(text, textSize, ratio, width, height, measure, wrapAll, font);
+  const rows = [drawn.head, drawn.body].map((marks, i): TextRow => ({
+    text: '',
+    face: gridFace(font, i === 0),
+    fontSize,
+    top: 0,
+    height: i === 0 ? 0 : height,
+    indent: 0,
+    bullet: false,
+    divider: false,
+    centred: true,
+    underline: false,
+    strike: false,
+    width,
+    marks,
+  }));
+
+  return {
+    ...richLayout(rows, fontSize, fontSize * ratio, ALIGN_CENTER, width),
+    padding: 0,
+    rects: drawn.rects,
+  };
+}
+
+/**
+ * gridPlaces
+ *
+ * Args:    text: a grid's; textSize, width, height, measure, font, line: as layoutText's
+ * Returns: where its cells lie as it is drawn (grid-layout.ts); undefined for a text that is no grid
+ */
+export function gridPlaces(
+  text: string,
+  textSize: number,
+  width: number,
+  height: number,
+  measure: Measure,
+  font = 0,
+  line = 0,
+): GridPlaces | undefined {
+  const grid = readGrid(text);
+  return grid && placeGrid(grid, textSize, lineRatio(line), width, height, measure, wrapAll, font);
 }
 
 // How wide an ellipse or a diamond is at the top and the bottom of one line of that font size in its
@@ -720,6 +790,11 @@ export function textHeight(
   const padding = paddingOf(shape);
   const least = shape === SHAPE_TEXT ? MIN_TEXT_SIDE : MIN_BRICK_SIDE;
 
+  if (shape === SHAPE_GRID) {
+    const needed = gridPlaces(text, textSize, width, 0, measure, font, line)?.needed ?? 0;
+    return Math.min(Math.max(Math.ceil(needed), 1), MAX_BRICK_SIDE);
+  }
+
   // A rich text's rows, unbounded: their heights together (docs/specs/rich-text.md)
   if (rich) {
     const roomWidth = Math.max(width * across - 2 * padding, 0);
@@ -825,6 +900,15 @@ export function fitBox(
   const fontSize = textSizeOf(textSize);
   const { across } = textSharesOf(shape, look);
   const note = shape === SHAPE_NOTE;
+
+  // A small table is as tall as its rows, whatever it was; its width is its own
+  if (shape === SHAPE_GRID) {
+    return {
+      width,
+      height: textHeight(text, textSize, width, measure, shape, false, 0, font, line),
+    };
+  }
+
   // A rich text's rows unwrapped, each in its face and size (docs/specs/rich-text.md)
   let longest = rich ? widestRow(text, textSize, measure, font, style) : 0;
   const faced = inFace(spacedMeasure(measure, style.spacing), faceOf(false, false, false, font));

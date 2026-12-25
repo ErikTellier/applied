@@ -3,7 +3,7 @@
 // not saved yet, and what the search lists.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Remark, RemarkList } from '../../src/api/remarks.js';
-import type { BoardPlay } from '../../src/board/board-play.js';
+import type { LatePlay } from '../../src/board/late-play.js';
 import { remarkAsks } from '../../src/board/remark-asks.js';
 import {
   clearOfBar,
@@ -62,7 +62,7 @@ function board() {
     focusBoard: vi.fn(),
   };
   const play = { get: () => ({ playing: state.playing }), subscribe: () => () => undefined };
-  const pins = new RemarkPins(host as unknown as RemarksHost, play as unknown as BoardPlay);
+  const pins = new RemarkPins(host as unknown as RemarksHost, play as unknown as LatePlay);
   const element = (id: number): HTMLElement => {
     const made = { style: {}, offsetHeight: 100 } as unknown as HTMLElement;
     pins.attach(id, made);

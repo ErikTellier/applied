@@ -42,6 +42,7 @@ import { loadedOnce } from '../ui/loaded.js';
 import { LayersFoot } from '../ui/shell/layers-foot.js';
 import { TryColourContext } from '../ui/inspector/try-colour.js';
 import { loadZoomMenu, ZoomMenu } from '../ui/zoom-menu.js';
+import type { BoardPlay } from './board-play.js';
 import { CARD_SIZE, startBoard, ZOOM_STEP, type BoardEngine } from './board-engine.js';
 import { settingsOf, type Notebook } from '../api/notebook.js';
 import { probe } from '../session/probe.js';
@@ -880,6 +881,9 @@ function Shell({
       case 'image':
         imagePicker?.click();
         return;
+      case 'table':
+        engine.addTable();
+        return;
       case 'recent':
         if (button?.path !== undefined) {
           command('recent', button.path);
@@ -1268,7 +1272,9 @@ function Shell({
             {cardDrop && <cardDropTile.Slot drop={cardDrop} />}
             {/* The bars above the screens (docs/specs/one-simple-app.md, C) */}
             {engine && !hidden && !variablesPage && (
-              <screenBars.Slot board={engine.screens} play={engine.play} />
+              <WithPlay late={engine.play}>
+                {(play) => play && <screenBars.Slot board={engine.screens} play={play} />}
+              </WithPlay>
             )}
             {engine && !hidden && !variablesPage && (
               <RemarkSlot board={engine.screens} play={engine.play} page={shell?.page} />
@@ -1339,6 +1345,13 @@ function Shell({
                   onImage={() => {
                     run('image');
                   }}
+                  onTable={
+                    database
+                      ? undefined
+                      : () => {
+                          run('table');
+                        }
+                  }
                   onIcons={() => {
                     engine.openLibrary('add');
                   }}
@@ -1382,126 +1395,130 @@ function Shell({
           <Suspense fallback={null}>
             <PageDesignContext value={design}>
               <TryColourContext value={engine.tryColour}>
-                <PlayContext value={engine.play}>
-                  <InspectorPanel
-                    key={inserting ? 'insert' : contextual}
-                    pageSettings={
-                      page && (
-                        <PageSettingsSections
-                          key={page.id}
-                          settings={settingsOf(page)}
-                          set={(settings) => {
-                            engine.notebook.setSettings(page.id, settings);
-                          }}
-                          light={database}
-                          agents={agents?.mode}
-                          onAgents={() => {
-                            setAgentsOpen(!agentsOpen);
-                          }}
-                          colours={<ColoursSection />}
-                        />
-                      )
-                    }
-                    insert={
-                      inserting
-                        ? {
-                            mode: shell.library === 'replace' ? 'replace' : 'add',
-                            onPick: (name) => {
-                              if (shell.library === 'replace') {
-                                engine.replaceIcon(name);
-                              } else {
-                                engine.placeIcon(name);
-                              }
-                            },
-                            onBack: () => {
-                              engine.prefabs.startPlacing(undefined);
-                              engine.blocks.startPlacing(undefined);
-                              engine.closeLibrary();
-                              engine.focus();
-                            },
-                            prefabs: {
-                              list: prefabs?.list,
-                              placing: prefabs?.placing,
-                              onPick: (prefab) => {
-                                engine.blocks.startPlacing(undefined);
-                                engine.prefabs.startPlacing(prefab);
-                              },
-                              calculations: {
-                                list: calculations,
-                                placing: inHand?.id,
-                                onPick: (section) => {
-                                  engine.prefabs.startPlacing(undefined);
-                                  engine.blocks.startPlacing(section);
+                <WithPlay late={engine.play}>
+                  {(play) => (
+                    <PlayContext value={play}>
+                      <InspectorPanel
+                        key={inserting ? 'insert' : contextual}
+                        pageSettings={
+                          page && (
+                            <PageSettingsSections
+                              key={page.id}
+                              settings={settingsOf(page)}
+                              set={(settings) => {
+                                engine.notebook.setSettings(page.id, settings);
+                              }}
+                              light={database}
+                              agents={agents?.mode}
+                              onAgents={() => {
+                                setAgentsOpen(!agentsOpen);
+                              }}
+                              colours={<ColoursSection />}
+                            />
+                          )
+                        }
+                        insert={
+                          inserting
+                            ? {
+                                mode: shell.library === 'replace' ? 'replace' : 'add',
+                                onPick: (name) => {
+                                  if (shell.library === 'replace') {
+                                    engine.replaceIcon(name);
+                                  } else {
+                                    engine.placeIcon(name);
+                                  }
                                 },
-                              },
-                            },
-                          }
-                        : undefined
-                    }
-                    prefab={
-                      prefabs?.info && prefabs.info.role !== 'none'
-                        ? {
-                            info: prefabs.info,
-                            onGoToOriginal: () => {
-                              engine.prefabs.goToOriginal();
-                            },
-                            onGiveBack: (field) => {
-                              engine.prefabs.giveBack(field);
-                            },
-                            onPush: () => {
-                              void engine.prefabs.push();
-                            },
-                            onDetach: () => {
-                              void engine.prefabs.detach();
-                            },
-                            onVariant: (property, value) => {
-                              void engine.prefabs.chooseVariant(property, value);
-                            },
-                            onChange: (prefab, change) => {
-                              void engine.prefabs.change(prefab, change);
-                            },
-                            onAddVariant: () => {
-                              void engine.prefabs.addVariant();
-                            },
-                          }
-                        : undefined
-                    }
-                    onHide={toggleInspector}
-                    hiddenCount={shell.hidden}
-                    onShowHidden={() => {
-                      engine.showHidden();
-                      engine.focus();
-                    }}
-                    selection={inspector}
-                    about={[...engine.selection.selected].join(' ')}
-                    desk={database ? shell.desk : undefined}
-                    selectionColours={<ColoursSection selection />}
-                    formula={
-                      // Waited for alone: the inspector stays, and the board beside it with it
-                      (calculates || engine.blocks.selected() !== undefined) && (
-                        <Suspense fallback={null}>
-                          <FormulaSection
-                            desk={engine.blocks}
-                            pages={shell.notebook.pages}
-                            page={shell.page}
-                            onUses={(uses) => {
-                              engine.notebook.find(uses.page, uses.box, uses.bricks.map(keyOf));
-                            }}
-                          />
-                        </Suspense>
-                      )
-                    }
-                    page={page}
-                    notebook={shell.notebook}
-                    onFrame={(frame) => {
-                      engine.showBlock(frame.key);
-                    }}
-                    onOpenPage={(id) => {
-                      engine.notebook.openPage(id);
-                    }}
-                    {...inspectorActions(engine)}
-                  />
-                </PlayContext>
+                                onBack: () => {
+                                  engine.prefabs.startPlacing(undefined);
+                                  engine.blocks.startPlacing(undefined);
+                                  engine.closeLibrary();
+                                  engine.focus();
+                                },
+                                prefabs: {
+                                  list: prefabs?.list,
+                                  placing: prefabs?.placing,
+                                  onPick: (prefab) => {
+                                    engine.blocks.startPlacing(undefined);
+                                    engine.prefabs.startPlacing(prefab);
+                                  },
+                                  calculations: {
+                                    list: calculations,
+                                    placing: inHand?.id,
+                                    onPick: (section) => {
+                                      engine.prefabs.startPlacing(undefined);
+                                      engine.blocks.startPlacing(section);
+                                    },
+                                  },
+                                },
+                              }
+                            : undefined
+                        }
+                        prefab={
+                          prefabs?.info && prefabs.info.role !== 'none'
+                            ? {
+                                info: prefabs.info,
+                                onGoToOriginal: () => {
+                                  engine.prefabs.goToOriginal();
+                                },
+                                onGiveBack: (field) => {
+                                  engine.prefabs.giveBack(field);
+                                },
+                                onPush: () => {
+                                  void engine.prefabs.push();
+                                },
+                                onDetach: () => {
+                                  void engine.prefabs.detach();
+                                },
+                                onVariant: (property, value) => {
+                                  void engine.prefabs.chooseVariant(property, value);
+                                },
+                                onChange: (prefab, change) => {
+                                  void engine.prefabs.change(prefab, change);
+                                },
+                                onAddVariant: () => {
+                                  void engine.prefabs.addVariant();
+                                },
+                              }
+                            : undefined
+                        }
+                        onHide={toggleInspector}
+                        hiddenCount={shell.hidden}
+                        onShowHidden={() => {
+                          engine.showHidden();
+                          engine.focus();
+                        }}
+                        selection={inspector}
+                        about={[...engine.selection.selected].join(' ')}
+                        desk={database ? shell.desk : undefined}
+                        selectionColours={<ColoursSection selection />}
+                        formula={
+                          // Waited for alone: the inspector stays, and the board beside it with it
+                          (calculates || engine.blocks.selected() !== undefined) && (
+                            <Suspense fallback={null}>
+                              <FormulaSection
+                                desk={engine.blocks}
+                                pages={shell.notebook.pages}
+                                page={shell.page}
+                                onUses={(uses) => {
+                                  engine.notebook.find(uses.page, uses.box, uses.bricks.map(keyOf));
+                                }}
+                              />
+                            </Suspense>
+                          )
+                        }
+                        page={page}
+                        notebook={shell.notebook}
+                        onFrame={(frame) => {
+                          engine.showBlock(frame.key);
+                        }}
+                        onOpenPage={(id) => {
+                          engine.notebook.openPage(id);
+                        }}
+                        {...inspectorActions(engine)}
+                      />
+                    </PlayContext>
+                  )}
+                </WithPlay>
               </TryColourContext>
             </PageDesignContext>
           </Suspense>
@@ -1574,4 +1591,15 @@ function Message({ title, children }: { title: string; children: ReactNode }): R
       <p>{children}</p>
     </div>
   );
+}
+
+// What needs the Play itself, drawn again once its code is there (late-play.ts)
+function WithPlay({
+  late,
+  children,
+}: {
+  late: BoardEngine['play'];
+  children: (play: BoardPlay | undefined) => ReactNode;
+}): ReactNode {
+  return children(useSyncExternalStore(late.subscribe, late.now));
 }
