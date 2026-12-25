@@ -1471,6 +1471,7 @@ const KEPT_TOOLS: ReadonlySet<Tool> = new Set<Tool>([
   'select',
   'hand',
   'pencil',
+  'eraser',
   'note',
   'text',
   'remark',

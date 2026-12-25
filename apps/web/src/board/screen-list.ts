@@ -5,10 +5,12 @@
 import { FRAME_TITLE_GAP } from '@applied/contracts/brick';
 import type { BoardPlay, PlayHost } from './board-play.js';
 import { firstLine } from './first-line.js';
+import { FRAME_LINE_PX, lineWidth } from './overlay-geometry.js';
 import type { LinkIndex } from './play.js';
 import type { Rect } from './rect.js';
 import {
   barPlace,
+  barred,
   isDeviceSize,
   leadsOn,
   nearest,
@@ -218,10 +220,12 @@ export class ScreenList {
 
     if (read || moved) {
       this.view = { ...view, ...viewport };
-      this.placed = nearest(
+      const shown = nearest(
         this.screens.filter(({ box }) => barPlace(box, view, viewport) !== undefined),
         view,
-      ).flatMap(({ key, box, title, titleSize }) => {
+      );
+      barred.frames = shown.map(({ box }) => box);
+      this.placed = shown.flatMap(({ key, box, title, titleSize }) => {
         const place = barPlace(box, view, viewport);
         const height = (box.maxY - box.minY) * view.scale;
         return place ? [{ key, place, height, title, titleSize }] : [];
@@ -234,6 +238,7 @@ export class ScreenList {
 
   /** The listeners and the style sheet taken away, with the bars. */
   dispose(): void {
+    barred.frames = [];
     this.stopDrawn();
     this.stopPlay();
     this.area.removeEventListener('pointermove', this.moved);
@@ -328,20 +333,24 @@ export class ScreenList {
   // The bars put where they stand
   private put(): void {
     const { scale } = this.view;
+    const ratio = window.devicePixelRatio;
+    const gap = Math.round(FRAME_TITLE_GAP * scale * ratio) / ratio;
+    const outline = lineWidth(FRAME_LINE_PX, ratio) / ratio;
 
     for (const { key, place, titleSize } of this.placed) {
       const element = this.elements.get(key);
 
       if (element) {
-        // On whole pixels, where its words are sharp
-        const left = Math.round(place.left);
-        const top = Math.round(place.top);
+        // On the screen's own pixels, where its words are sharp, as the frame's outline is
+        const left = Math.round(place.left * ratio) / ratio;
+        const top = Math.round(place.top * ratio) / ratio;
         element.style.transform = `translate(${String(left)}px, ${String(top)}px)`;
         element.style.width = `${String(Math.round(place.width))}px`;
         // Its frame's title, as large as the board draws it now and as far above the frame
         const size = textSizeOf(titleSize) * titleGrowth(titleSize, scale) * scale;
         element.style.setProperty('--title-size', `${String(size)}px`);
-        element.style.setProperty('--title-gap', `${String(FRAME_TITLE_GAP * scale)}px`);
+        element.style.setProperty('--outline', `${String(outline)}px`);
+        element.style.setProperty('--title-gap', `${String(gap)}px`);
       }
     }
   }

@@ -5,10 +5,11 @@
 // the next one is a press away. After Enter the keyboard stays in the field, for the same reason;
 // after a press it goes to the board, as for any press of the tree. Escape or the cross gives the
 // pages back. "To check" lists what may be wrong anywhere (to-check.ts). Loaded on first use (React.lazy), so the first script does not grow.
-import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import { DEFAULT_PAGE_TITLE } from '@applied/contracts/title';
 import type { Notebook } from '../../api/notebook.js';
 import { searchTree, type FoundInTree, type TreeFound } from '../../api/project.js';
+import type { ReplaceAsk } from '../../api/replace.js';
 import {
   besideText,
   lineWith,
@@ -23,6 +24,11 @@ import { findRemarks, type RemarkGroup } from '../remarks/remark-rows.js';
 import { askPicked } from '../inspector/database/open-line.js';
 import './tree-search.css';
 
+// Fetched the first time its button is pressed
+const ReplacePanel = lazy(() =>
+  import('./replace-panel.js').then((module) => ({ default: module.ReplacePanel })),
+);
+
 /**
  * TreeSearchProps
  *
@@ -31,6 +37,7 @@ import './tree-search.css';
  *   - asked:    how many times the search was asked for: asked again, its words are selected
  *   - onTyped:  called with whether something is typed (the pages then make room for the results)
  *   - onPick:   a result picked; onClose: Escape or the cross
+ *   - onReplace: words replaced (replace-panel.tsx), answering how many times
  *   - search:   the API's (a fake in the tests)
  */
 export interface TreeSearchProps {
@@ -40,6 +47,7 @@ export interface TreeSearchProps {
   onTyped: (typed: boolean) => void;
   onPick: (pick: Pick) => void;
   onClose: () => void;
+  onReplace: (ask: ReplaceAsk) => Promise<number>;
   search?: (words: string, page: number, signal?: AbortSignal) => Promise<TreeFound>;
 }
 
@@ -138,6 +146,7 @@ export function TreeSearch({
   onTyped,
   onPick: picked,
   onClose,
+  onReplace,
   search = searchTree,
 }: TreeSearchProps): ReactElement {
   const onPick = (pick: Pick): void => {
@@ -161,6 +170,11 @@ export function TreeSearch({
   // What is to check is read again each time one comes back to the field, or goes to one of them
   const [reads, setReads] = useState(0);
   const typed = words.trim();
+  const showReplace = (shown: boolean): void => {
+    setReplacing(shown);
+    onTyped(shown || typed !== '');
+  };
+  const [replacing, setReplacing] = useState(false);
 
   // Asked for, the first time or again: the keyboard in the field, its words selected
   useEffect(() => {
@@ -228,13 +242,17 @@ export function TreeSearch({
 
   // The answer before stays listed until the next one comes
   const groups = useMemo(
-    () => [
-      ...(checks?.words === typed ? checks.groups : []),
-      ...(answer && typed !== ''
-        ? [...answer.remarks, ...searchGroups(answer.found, answer.words, notebook)]
-        : []),
-    ],
-    [answer, checks, typed, notebook],
+    () =>
+      // While words are replaced, their places take the results' room: a remark, which is never replaced, is not there
+      replacing
+        ? []
+        : [
+            ...(checks?.words === typed ? checks.groups : []),
+            ...(answer && typed !== ''
+              ? [...answer.remarks, ...searchGroups(answer.found, answer.words, notebook)]
+              : []),
+          ],
+    [answer, checks, typed, notebook, replacing],
   );
   const rows = useMemo(() => groups.flatMap((group) => group.rows), [groups]);
   const at = Math.min(current, rows.length - 1);
@@ -286,7 +304,7 @@ export function TreeSearch({
             onChange={(event) => {
               setWords(event.target.value);
               setCurrent(0);
-              onTyped(event.target.value.trim() !== '');
+              onTyped(replacing || event.target.value.trim() !== '');
             }}
             onKeyDown={(event) => {
               const step = event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0;
@@ -310,6 +328,20 @@ export function TreeSearch({
         <button
           type="button"
           className="page-tree-action"
+          aria-label="Replace words"
+          title="Replace words"
+          aria-pressed={replacing}
+          onClick={() => {
+            showReplace(!replacing);
+          }}
+        >
+          <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24">
+            <path d="M4 8h13M13 4l4 4-4 4M20 16H7M11 12l-4 4 4 4" />
+          </svg>
+        </button>
+        <button
+          type="button"
+          className="page-tree-action"
           aria-label="Close the search"
           title="Close the search (Esc)"
           onClick={onClose}
@@ -319,7 +351,22 @@ export function TreeSearch({
           </svg>
         </button>
       </div>
-      {typed !== '' && (
+      {replacing && (
+        <Suspense fallback={null}>
+          <ReplacePanel
+            words={typed}
+            page={page}
+            notebook={notebook}
+            onPick={onPick}
+            onClose={() => {
+              showReplace(false);
+              input.current?.focus();
+            }}
+            onReplace={onReplace}
+          />
+        </Suspense>
+      )}
+      {!replacing && typed !== '' && (
         <div
           ref={list}
           id="tree-search-results"

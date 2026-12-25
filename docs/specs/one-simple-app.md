@@ -265,3 +265,21 @@ Approved by the user on 2026-12-24.
 - In a centred or right-aligned text, neighbouring checkboxes start together, the longest line placed by the alignment. In
   the open field, a text that holds other lines too shows it only once closed.
 - A value that is on no page is not offered by `@`.
+
+### Tidying (G, items 30 to 33)
+
+- **Tidy up** is a pure function (`tidy.ts`), also in the bar, the panel and Ctrl+K. The gap is the usual one of the
+  objects chosen; what is in a group or a frame moves with it; what is locked stays, and is not tidied around.
+- **Find and replace** opens from a button beside the tree's search. The server does it (`replace.rs`), as most pages are
+  not loaded: the same reading of the texts gives the list shown and does the change, a page at a time, in one transaction.
+- Capitals are ignored in what is looked for, accents are not. A word that starts with a capital, or is all capitals, keeps
+  that when nothing was typed with a capital. The labels of arrows and the titles of frames are words too.
+- Each page changed gets one step in its own history: Ctrl+Z undoes the page shown, and any other once it is opened. As all
+  the history, it lasts until the page is reloaded; after that, the project's versions are the way back.
+- Left as they are, and said: links, formulas, results, what is locked, and the names of databases, variables, layers and
+  pages. So is a text that the new words would make another (a line that would become a title, a text past its limit). A
+  prefab's copy that says what its original says follows it, so it is not counted.
+- **The eraser** takes whole strokes, never a part of one; a line drawn in several pieces goes whole. On a database page E
+  stays the key of a list of values: the eraser is under Ctrl+K there.
+- **The shortcuts** are read from the commands and the tools; the few keys that are no command (Space, Escape, the arrows)
+  are in a table beside. A unit test reads the sources for keys and fails on one the list does not show.

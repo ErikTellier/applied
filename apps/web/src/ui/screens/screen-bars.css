@@ -39,11 +39,12 @@
 }
 
 /* Under the bar, over its frame's own title where the graphics card draws it: the same words at the same
-   place and size, unseen on the page's colour. The outline of a chosen frame, 5 to 7 px above it, is seen through it */
+   place and size, unseen on the page's colour. The outline of a chosen frame, 4 px above it, is seen
+   through a slit of its width */
 .screen-bar-cover {
   position: absolute;
   /* The bar ends 4 px above the frame */
-  bottom: calc(var(--title-gap) - 5px);
+  bottom: calc(var(--title-gap) - 4px);
   left: 0;
   z-index: -1;
   max-width: 100%;
@@ -59,9 +60,9 @@
 .screen-bar[data-chosen] .screen-bar-cover {
   background: linear-gradient(
     to top,
-    var(--screen-ground, transparent) calc(5.5px - var(--title-gap)),
-    transparent calc(5.5px - var(--title-gap)) calc(7.5px - var(--title-gap)),
-    var(--screen-ground, transparent) calc(7.5px - var(--title-gap))
+    var(--screen-ground, transparent) calc(4px - var(--title-gap)),
+    transparent calc(4px - var(--title-gap)) calc(4px + var(--outline) - var(--title-gap)),
+    var(--screen-ground, transparent) calc(4px + var(--outline) - var(--title-gap))
   );
 }
 

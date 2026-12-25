@@ -71,6 +71,7 @@ import { createOverlayProgram, NONE, OverlayShapes, type Rgba } from './overlay-
 import { HANDLE_SIZE_PX, handleCentre, SIDES, showsHandles } from './quick-connect.js';
 import { turnedBox, turnPoint } from './rotation.js';
 import { TURN_HANDLE_PX, type Selection } from './selection.js';
+import { clearOfBars } from './screens.js';
 import { GUIDE_COLOR, type Guide } from './snap.js';
 import type { Distance } from './measure.js';
 
@@ -477,6 +478,8 @@ export class SelectionOverlay {
           `${name} · ${String(gapOf(layout, parseMore(single.layoutMore)))}`,
           alone.x + alone.width,
           alone.y - BADGE_GAP_PX,
+          view,
+          viewport,
         );
       }
     }
@@ -492,6 +495,8 @@ export class SelectionOverlay {
         `${mark === 'original' ? '◆' : '◇'} ${name ?? ''}`,
         corner.x,
         corner.y - BADGE_GAP_PX,
+        view,
+        viewport,
         PREFAB,
         mark === 'original',
       );
@@ -1182,8 +1187,16 @@ export class SelectionOverlay {
   // with its top-left at (x, bottom)
   // A frame's badge (its layout, its prefab's name): its text in `tone` on a white pill ringed in it,
   // or in white on `tone` when `full`, its right side at `right`, its bottom at `bottom`, in CSS
-  // pixels
-  private badge(text: string, right: number, bottom: number, tone = SELECTED, full = false): void {
+  // pixels, clear of the screens' bars
+  private badge(
+    text: string,
+    right: number,
+    bottom: number,
+    view: View,
+    viewport: Viewport,
+    tone = SELECTED,
+    full = false,
+  ): void {
     const ink = full ? WHITE : tone.color;
 
     if (this.badgeInk !== ink) {
@@ -1199,9 +1212,10 @@ export class SelectionOverlay {
     const onGrid = (css: number): number => Math.round(css * ratio) / ratio;
     const width = Math.ceil(this.badgeText.width) + 2 * LABEL_PADDING_PX;
     const left = onGrid(right - width);
-    const top = onGrid(bottom - LABEL_HEIGHT_PX);
+    const box = { x: left, y: bottom - LABEL_HEIGHT_PX, width, height: LABEL_HEIGHT_PX };
+    const top = onGrid(clearOfBars(box, view, viewport));
     this.shapes.rounded(
-      snappedBox({ x: left, y: top, width, height: LABEL_HEIGHT_PX }, ratio),
+      snappedBox({ ...box, y: top }, ratio),
       LABEL_RADIUS_PX * ratio,
       lineWidth(THIN_LINE_PX, ratio),
       tone,

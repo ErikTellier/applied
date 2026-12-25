@@ -7,8 +7,9 @@ import { SHAPE_FRAME } from '@applied/contracts/brick';
 import type { Page } from '@playwright/test';
 import { E2E } from '../servers.js';
 import { call, reset } from '../support/agents.js';
-import { savedChanges, viewAt } from '../support/board-view.js';
+import { boardFrame, savedChanges, viewAt } from '../support/board-view.js';
 import { ask, inspector } from '../support/inspector.js';
+import { readStats } from '../support/stats.js';
 import { brick, create, emptyCorner, fieldsOn, onScreen, remove } from '../support/test-bricks.js';
 import { expect, test } from '../support/test.js';
 import { tree } from '../support/tree.js';
@@ -57,7 +58,7 @@ test('tries a colour from the bar beside the object, then sets it in one step', 
     const screen = await viewAt(page, made.x + 88, made.y + 36);
     const centre = onScreen(screen, made.x + 88, made.y + 36);
     await page.mouse.click(centre.x, centre.y);
-    await expect(bar(page).getByRole('button')).toHaveCount(5);
+    await expect(bar(page).getByRole('button')).toHaveCount(6);
     await bar(page).getByRole('button', { name: 'Fill' }).click();
 
     const sent: string[] = [];
@@ -112,9 +113,11 @@ test('opens the panel by its key, adds a setting by a word, and keeps the panel'
 
     // Set, it is shown from then on; the panel is open again after a reload
     await savedChanges(page);
-    const again = await viewAt(page, made.x + 88, made.y + 36);
-    const there = onScreen(again, made.x + 88, made.y + 36);
+    await viewAt(page, made.x + 88, made.y + 36);
     await expect(panel).toBeVisible();
+    // Measured once the panel has taken its place: the board is narrower then
+    const again = { view: await readStats(page), size: await boardFrame(page) };
+    const there = onScreen(again, made.x + 88, made.y + 36);
     await page.mouse.click(there.x, there.y);
     await expect(angle).toHaveValue(/15/u);
     await page.keyboard.press('Control+i');

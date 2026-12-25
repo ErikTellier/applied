@@ -432,6 +432,26 @@ export class History implements SelectionEditor {
   }
 
   /**
+   * recordOn
+   *
+   * Args:    page: a page's key, as usePage takes it; done: a step done elsewhere on that page
+   * Purpose: undone from that page's own history, once it is shown
+   */
+  recordOn(page: string, done: Undoable): void {
+    if (page === this.page) {
+      this.record(done);
+      return;
+    }
+
+    const kept = this.pages.get(page) ?? { undoable: [], redoable: [] };
+    const step: Step = Object.assign([] as Entry[], { done });
+    this.pages.set(page, {
+      undoable: [...kept.undoable, step].slice(-HISTORY_DEPTH),
+      redoable: [],
+    });
+  }
+
+  /**
    * forget
    *
    * Args:    done: a step recorded before its answer, which was refused

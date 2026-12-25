@@ -59,7 +59,7 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/v1/pages/{id}/recolour", post(recolour_post))
 }
 
-fn ok(value: &Value) -> Answer {
+pub(crate) fn ok(value: &Value) -> Answer {
     Ok(json_response(
         StatusCode::OK,
         serde_json::to_vec(value).unwrap_or_default(),
@@ -76,7 +76,7 @@ fn refusal(error: DbError) -> HttpError {
 
 // A write in one transaction of the writer; the baker woken when a brick was logged or the
 // preview is to be painted again
-async fn write<T: Send + 'static>(
+pub(crate) async fn write<T: Send + 'static>(
     app: &Arc<App>,
     work: impl FnOnce(&Connection) -> Result<T, DbError> + Send + 'static,
 ) -> Result<T, HttpError> {

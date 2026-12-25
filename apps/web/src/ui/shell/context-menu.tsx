@@ -38,6 +38,7 @@ import {
   RulersIcon,
   SelectAllIcon,
   SendBackIcon,
+  TidyIcon,
   UngroupIcon,
   UnlockMenuIcon,
   ZoomFitIcon,
@@ -57,6 +58,7 @@ export type ContextMenuEngine = Pick<
   | 'stack'
   | 'stackable'
   | 'group'
+  | 'tidy'
   | 'ungroup'
   | 'toggleLock'
   | 'toggleHide'
@@ -269,6 +271,13 @@ function selectionEntries(
       submenu: [order('forward', <FrontIcon />), order('backward', <SendBackIcon />)],
     },
     { kind: 'separator' },
+    ...(state !== undefined && 'count' in state && state.count > 1
+      ? [
+          item('Tidy up', <TidyIcon />, '', () => {
+            void engine.tidy();
+          }),
+        ]
+      : []),
     grouping === 'ungroup'
       ? item('Ungroup', <UngroupIcon />, 'Ctrl+Shift+G', engine.ungroup)
       : item('Group', <GroupIcon />, 'Ctrl+G', engine.group, { disabled: grouping !== 'group' }),

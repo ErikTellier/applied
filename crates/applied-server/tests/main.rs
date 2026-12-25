@@ -54,6 +54,7 @@ mod prefabs;
 mod project;
 mod quick_writes;
 mod remarks;
+mod replace;
 mod rich_text;
 mod schema;
 mod sessions;

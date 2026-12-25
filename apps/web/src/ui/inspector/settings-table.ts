@@ -404,6 +404,28 @@ export const SELECTION_SETTINGS: readonly Setting<Selected>[] = [
     (state) => written(state) && state.lineStyles !== undefined,
     ({ lineStyles }) => lineStyles?.underline === true || lineStyles?.strike === true,
   ),
+  // Always in the panel, as is the link: found here too, by the words one would use
+  ...ofBricks(
+    'lines',
+    [
+      ['Checkboxes', 'text list task todo tick square done', 'Checkboxes'],
+      ['Numbered list', 'text numbers ordered steps lines', 'Numbers'],
+      ['Bullets', 'text list points dash lines', 'Bullets'],
+    ],
+    (state) => written(state) && state.lineStyles !== undefined,
+    always,
+  ),
+  ...ofBricks(
+    'copyLink',
+    [['Copy the link', 'address url share object text', 'Copy the link']],
+    (state, { actions }) => state.count === 1 && actions.onCopyLink !== undefined,
+    always,
+  ).map((one) => ({
+    ...one,
+    start: ({ actions }: Selected) => {
+      actions.onCopyLink?.();
+    },
+  })),
   ...ofBricks(
     'lettering',
     [

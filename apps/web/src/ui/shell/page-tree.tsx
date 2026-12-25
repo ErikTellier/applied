@@ -34,6 +34,7 @@ import {
 } from 'react';
 import { DEFAULT_PAGE_TITLE, MAX_TITLE_LENGTH } from '@applied/contracts/title';
 import type { Notebook, NotebookOrder, PageKind } from '../../api/notebook.js';
+import type { ReplaceAsk } from '../../api/replace.js';
 import type { NewPageOptions } from '../../board/board-engine.js';
 import { isVariablesPage, usesWords, variablesPages } from '../../board/variables-home.js';
 import type { ProjectCommand, ProjectInfo } from '../../api/project.js';
@@ -134,6 +135,7 @@ export interface PageTreeHandlers {
   deletePage: (id: number) => void;
   arrange: (order: NotebookOrder) => void;
   foldPage: (id: number, folded: boolean) => void;
+  replace: (ask: ReplaceAsk) => Promise<number>;
 }
 
 /**
@@ -1334,6 +1336,7 @@ export function PageTree({
           asked={searching}
           onTyped={setTyped}
           onPick={onPick}
+          onReplace={on.replace}
           onClose={() => {
             setTyped(false);
             onSearchClose();

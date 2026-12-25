@@ -103,6 +103,39 @@ export function barPlace(box: Rect, view: View, viewport: Viewport): BarPlace | 
   };
 }
 
+/** The frames of the screens whose bar is shown, in board units, for what is drawn beside them. */
+export const barred: { frames: readonly Rect[] } = { frames: [] };
+
+/**
+ * clearOfBars
+ *
+ * Args:    box: a label drawn over the board, in CSS pixels; view, viewport: what the board shows
+ * Returns: its top once off the screens' bars: above the bar it would cover, or under it where the board
+ *          ends
+ */
+export function clearOfBars(
+  box: { x: number; y: number; width: number; height: number },
+  view: View,
+  viewport: Viewport,
+): number {
+  for (const frame of barred.frames) {
+    const bar = barPlace(frame, view, viewport);
+
+    if (
+      bar &&
+      box.x < bar.left + bar.width &&
+      box.x + box.width > bar.left &&
+      box.y < bar.top + BAR_HEIGHT &&
+      box.y + box.height > bar.top
+    ) {
+      const above = bar.top - BAR_GAP - box.height;
+      return above >= 0 ? above : bar.top + BAR_HEIGHT + 2 * BAR_GAP;
+    }
+  }
+
+  return box.y;
+}
+
 /**
  * nearest
  *

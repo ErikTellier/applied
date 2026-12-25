@@ -142,6 +142,12 @@ test('pins a remark on an object, which it follows, leaves and comes back with',
     await page.getByRole('combobox', { name: /^Search the pages/ }).fill('remarks');
     const group = page.getByRole('group', { name: 'Settled remarks' });
     await expect(group).not.toContainText(/\d/u);
+    // Words are never replaced in a remark
+    const replace = page.getByRole('button', { name: 'Replace words' });
+    await replace.click();
+    await expect(page.getByText('Left out: remarks')).toBeVisible();
+    await expect(page.getByRole('group', { name: 'Settled remarks' })).toHaveCount(0);
+    await replace.click();
     await group.getByRole('option', { name: /Who judges it/ }).click();
     await expect(thread(page)).toContainText('Nobody yet');
     await thread(page).getByRole('button', { name: 'Open again' }).click();

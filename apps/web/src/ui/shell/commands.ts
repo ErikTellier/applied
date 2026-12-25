@@ -54,7 +54,9 @@ import {
   UndoIcon,
   ZoomActualIcon,
 } from '../icons.js';
+import { PATHS, PathIcon } from './dock-icons.js';
 import { PlayIcon } from './play-icons.js';
+import { TidyIcon } from './selection-icons.js';
 
 /** The tooltip of a button whose work is not there yet. */
 export const SOON = 'Coming soon';
@@ -81,6 +83,7 @@ export type RibbonAction =
   | 'cut'
   | 'copy'
   | 'duplicate'
+  | 'tidy'
   | `color:${number}`
   | `style:${LineStyle}`
   | 'library'
@@ -104,6 +107,7 @@ export type RibbonAction =
   | 'togglePanel'
   | 'play'
   | 'hideInterface'
+  | 'shortcuts'
   | 'checkUpdates'
   | 'installUpdate';
 
@@ -235,6 +239,7 @@ export const FIXED: readonly RibbonCommand[] = [
   fixed('Clipboard', 'cut', 'Cut (Ctrl+X)', CutIcon, { needs: 'selection' }),
   fixed('Clipboard', 'copy', 'Copy (Ctrl+C)', CopyIcon, { needs: 'selection' }),
   fixed('Clipboard', 'duplicate', 'Duplicate (Ctrl+D)', DuplicateIcon, { needs: 'selection' }),
+  fixed('Arrange', 'tidy', 'Tidy up', TidyIcon, { needs: 'selection' }),
 ];
 
 /** The tools, in their order: Home's first groups, and the tool button's menu. */
@@ -251,6 +256,7 @@ export const TOOLS: readonly RibbonCommand[] = [
   tool('Links', 'frame', 'Frame (F)', FrameIcon),
   tool('Draw', 'pencil', 'Pencil (P)', PencilIcon),
   tool('Draw', 'remark', 'Remark (C)', RemarkIcon),
+  tool('Draw', 'eraser', 'Eraser (E)', () => createElement(PathIcon, { d: PATHS.eraser })),
 ];
 
 /** Every fixed tab's buttons, in the order they show. */
@@ -332,6 +338,9 @@ export const RIBBON_COMMANDS: readonly RibbonCommand[] = [
   action('View', 'Focus', 'hideInterface', 'Hide interface (Ctrl+\\)', HideIcon, {
     text: 'Hide interface',
   }),
+  action('View', 'Focus', 'shortcuts', 'Keyboard shortcuts (Ctrl+/)', () =>
+    createElement(PathIcon, { d: 'M3 6h18v12H3zM7 10h.01M12 10h.01M17 10h.01M8 14h8' }),
+  ),
 ];
 
 /**
