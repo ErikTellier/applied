@@ -419,6 +419,7 @@ fn api_routes() -> Router<Arc<App>> {
         .route("/v1/agents/undo", post(agents_undo))
         // The variables (docs/specs/variables-and-prefabs.md, step 2)
         .merge(crate::variable_routes::routes())
+        .merge(crate::replace::routes())
         // Play's links and starts (docs/specs/variables-and-prefabs.md, step 5)
         .merge(crate::play::play_routes())
         // The recordings of a session (docs/specs/session-recorder.md)

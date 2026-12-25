@@ -43,6 +43,8 @@ export const AlignBottomsIcon = pathIcon('M4 20h16M8 6v10M16 10v6');
 export const DistributeAcrossIcon = pathIcon('M4 4v16M20 4v16M10 8h4v8h-4z');
 /** Distribute down. */
 export const DistributeDownIcon = pathIcon('M4 4h16M4 20h16M8 10h8v4H8z');
+/** Tidy up: four squares in rows and columns. */
+export const TidyIcon = pathIcon('M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z');
 /** Group. */
 export const GroupIcon = pathIcon('M4 4h7v7H4zM13 13h7v7h-7zM14 4h6v6M4 14v6h6');
 /** Ungroup: the two squares apart, no frame. */

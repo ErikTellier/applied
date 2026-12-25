@@ -43,6 +43,7 @@ export const PATHS = {
   select: 'M5 3l13 8-6 1.5L9 19z',
   hand: 'M8 12V5a2 2 0 014 0v6M12 11V4a2 2 0 014 0v8M16 12V7a2 2 0 014 0v7a7 7 0 01-14 0v-3a2 2 0 014 0',
   draw: 'M3 17c2-5 4.5-8 6.5-7s-.5 5.5 1.5 6.5 3.5-6 5.5-6.5 1.5 3 4.5 2',
+  eraser: 'M8 19h12M5 14L14 5l6 6-8 8H8zM9.5 9.5l6 6',
   arrow: 'M5 19L19 5M10 5h9v9',
   text: 'M5 5h14M12 5v14',
   frame: 'M7 3v18M17 3v18M3 7h18M3 17h18',

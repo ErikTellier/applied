@@ -92,6 +92,8 @@ export const BOX: InspectorState = {
     strike: false,
     mono: false,
     bullet: false,
+    number: false,
+    check: false,
   },
   lettering: { spacing: 0, case: 'typed', vertical: 'middle', lines: 0 },
   effects: { list: [], kinds: ['drop', 'inner', 'layer', 'background'] },

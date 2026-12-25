@@ -6,6 +6,8 @@ import {
   BAR_GAP,
   BAR_HEIGHT,
   barPlace,
+  barred,
+  clearOfBars,
   fileName,
   isDeviceSize,
   leadsOn,
@@ -65,6 +67,29 @@ describe('barPlace', () => {
   it('is not shown out of sight', () => {
     expect(barPlace(phone, { centerX: 2_000, centerY: 0, scale: 1 }, VIEWPORT)).toBeUndefined();
     expect(barPlace(phone, { centerX: 0, centerY: -500, scale: 1 }, VIEWPORT)).toBeUndefined();
+  });
+});
+
+describe('clearOfBars', () => {
+  const view = { centerX: 195, centerY: 300, scale: 1 };
+  // The bar is from 64 to 96, its frame's top at 100
+  const label = (x: number, y: number) => ({ x, y, width: 80, height: 20 });
+
+  afterEach(() => {
+    barred.frames = [];
+  });
+
+  it('puts a label over the bar it would cover, and leaves any other', () => {
+    barred.frames = [phone];
+    expect(clearOfBars(label(400, 74), view, VIEWPORT)).toBe(64 - BAR_GAP - 20);
+    expect(clearOfBars(label(400, 200), view, VIEWPORT)).toBe(200);
+    expect(clearOfBars(label(900, 74), view, VIEWPORT)).toBe(74);
+  });
+
+  it('puts it under the bar at the top of the board', () => {
+    barred.frames = [phone];
+    const low = { ...view, centerY: 360 };
+    expect(clearOfBars(label(400, 14), low, VIEWPORT)).toBe(4 + BAR_HEIGHT + 2 * BAR_GAP);
   });
 });
 

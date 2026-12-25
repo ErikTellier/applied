@@ -47,6 +47,13 @@ const DRAWN: readonly Tile[] = [
     run: tool('pencil'),
   },
   {
+    name: 'Eraser',
+    words: 'rub out delete pencil stroke rubber',
+    d: PATHS.eraser,
+    keys: 'E',
+    run: tool('eraser'),
+  },
+  {
     name: 'Ellipse',
     words: 'circle round oval shape',
     d: PATHS.ellipse,

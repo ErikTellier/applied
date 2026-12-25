@@ -120,3 +120,8 @@
   margin: 0;
   padding: 8px;
 }
+
+/* Words being replaced, under the field */
+.tree-search .page-tree-action[aria-pressed='true'] {
+  background: var(--tree-open);
+}

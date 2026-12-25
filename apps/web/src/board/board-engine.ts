@@ -217,6 +217,7 @@ import {
   type PageSettings,
   type PageTextStyle,
 } from '../api/notebook.js';
+import type { ReplaceAsk } from '../api/replace.js';
 import {
   arranged,
   boardNotebook,
@@ -241,6 +242,7 @@ import { textStyleEdits } from './text-style-edits.js';
 import { GroupIds } from './group-ids.js';
 import { grouped, remapped, ungrouped, unitsOf } from './groups.js';
 import type { AlignEdge, DistributeAxis } from './align.js';
+import type { Eraser, EraserHost } from './eraser.js';
 import { selectionTools } from './selection-tools.js';
 import { PrefabActions } from './prefab-actions.js';
 import { copySources } from './prefab-parts.js';
@@ -290,6 +292,8 @@ const REACH_EVERY_MS = 30;
 const SAVED_EVERY_MS = 30;
 const REACH_MS = 15_000;
 
+const eraserCode = (): Promise<typeof import('./eraser.js')> => import('./eraser.js');
+
 // The tools' shortcuts (letters, any case, without Ctrl)
 const TOOL_KEYS: Record<string, Tool> = {
   v: 'select',
@@ -303,6 +307,7 @@ const TOOL_KEYS: Record<string, Tool> = {
   a: 'arrow',
   l: 'line',
   p: 'pencil',
+  e: 'eraser',
 };
 
 // Those of a database page, whose shapes give way to its tables (docs/specs/database-diagram.md, item 4)
@@ -485,6 +490,7 @@ export interface BoardEngine {
    */
   align: (edge: AlignEdge) => void;
   distribute: (axis: DistributeAxis) => void;
+  tidy: () => Promise<void>;
   selectAll: () => void;
   openContextMenu: (
     x: number,
@@ -587,6 +593,8 @@ interface NotebookActions {
   moveLines: (from: number, to: number) => Promise<boolean>;
   arrange: (order: NotebookOrder) => void;
   foldPage: (id: number, folded: boolean) => void;
+  /** Words replaced on a page or on all (docs/specs/one-simple-app.md, item 31): how many times. */
+  replace: (ask: ReplaceAsk) => Promise<number>;
   /**
    * A page's settings set, those given alone (docs/specs/page-settings.md), as one step of the
    * history; nothing when each is so already.
@@ -2060,6 +2068,24 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
         },
       );
     },
+    replace: async (ask) =>
+      (await import('./replacing.js')).replaceOn(
+        {
+          saved,
+          sync: () => renderer.syncNow(),
+          idOf: (key) => {
+            const now = history.resolve(key);
+            return editor.arrowIdOf(now) ?? editor.idOf(now);
+          },
+          recordOn: (on, step) => {
+            history.recordOn(String(on), step);
+          },
+          refuse: (message) => {
+            renderer.uploads.notice(message);
+          },
+        },
+        ask,
+      ),
     foldPage: (id, folded) => {
       const now = notebook.pages.find((candidate) => candidate.id === id);
 
@@ -2271,6 +2297,26 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     }
   };
 
+  // The Eraser (docs/specs/one-simple-app.md, item 32), once its tool is taken
+  let eraser: Eraser | undefined;
+  const rubbed: EraserHost = {
+    source: renderer.live,
+    fieldsOf: (key) => editor.fieldsOf(key),
+    groupsOf: (key) => editor.groupsOf(key),
+    inGroup: (group) => editor.inGroup(group),
+    // A copy of a prefab keeps its strokes, as from the Delete key
+    kept: (key) => selection.isLocked(key) || selection.isHidden(key) || !selection.guard([key]),
+    begin: () => {
+      history.begin();
+    },
+    end: () => {
+      history.end();
+    },
+    remove: (keys) => {
+      history.apply(keys.map((key) => ({ op: 'delete', id: editor.idOf(key) ?? key })));
+    },
+  };
+
   const setTool = (tool: Tool): void => {
     if (tool === shell.get().tool) {
       return;
@@ -2280,6 +2326,14 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     arrowCreation.cancel();
     pencil.cancel();
     applyArrowStyle(tool);
+    eraser?.release();
+
+    if (tool === 'eraser') {
+      void eraserCode().then(({ eraserOf }) => {
+        eraser ??= eraserOf(rubbed);
+      });
+    }
+
     selection.connectable = tool === 'select';
     selection.leave();
     shell.set({ tool });
@@ -4845,7 +4899,9 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
         return;
       }
 
-      if (shell.get().tool === 'pencil') {
+      if (shell.get().tool === 'eraser') {
+        eraser?.press(input(point, shift).board, view.scale);
+      } else if (shell.get().tool === 'pencil') {
         pencil.press(inkOf(ink ?? { ...point, pressure: undefined, time: performance.now() }));
       } else if (drawsBricks(shell.get().tool)) {
         const drawing = shell.get().tool;
@@ -4874,7 +4930,9 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
         return;
       }
 
-      if (shell.get().tool === 'pencil') {
+      if (shell.get().tool === 'eraser') {
+        eraser?.move(input(point, shift).board, view.scale);
+      } else if (shell.get().tool === 'pencil') {
         if (pencil.busy) {
           pencil.add(
             (trail ?? [{ ...point, pressure: undefined, time: performance.now() }]).map(inkOf),
@@ -4894,7 +4952,9 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
         return;
       }
 
-      if (shell.get().tool === 'pencil') {
+      if (shell.get().tool === 'eraser') {
+        eraser?.release();
+      } else if (shell.get().tool === 'pencil') {
         draw();
       } else if (drawsBricks(shell.get().tool)) {
         create(input(point, shift, alt, ctrl));
@@ -5476,6 +5536,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     pageBounds: levelBounds,
     align: tools.align,
     distribute: tools.distribute,
+    tidy: tools.tidy,
     selectAll: tools.selectAll,
     openContextMenu: tools.openMenu,
     closeContextMenu: tools.closeMenu,

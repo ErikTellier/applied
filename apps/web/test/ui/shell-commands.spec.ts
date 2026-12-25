@@ -24,6 +24,7 @@ describe('the shell commands', () => {
       'cut',
       'copy',
       'duplicate',
+      'tidy',
     ]);
     expect(FIXED.every((command) => command.tab === undefined)).toBe(true);
   });
@@ -41,6 +42,7 @@ describe('the shell commands', () => {
       'line',
       'frame',
       'pencil',
+      'eraser',
     ]);
     expect(TOOLS.every((command) => command.tab === 'Home')).toBe(true);
   });
