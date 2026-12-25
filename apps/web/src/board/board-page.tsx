@@ -21,6 +21,7 @@ import {
 import { fetchDescription, type BoardDescription } from '../api/client.js';
 import {
   fetchProject,
+  makeProject,
   projectCommand,
   type ProjectCommand,
   type ProjectInfo,
@@ -87,6 +88,9 @@ const blocksCode = loadedOnce(() =>
 );
 const FormulaSection = lazy(() =>
   import('../ui/blocks/formula-section.js').then((module) => ({ default: module.FormulaSection })),
+);
+const NewProjectDialog = lazy(() =>
+  import('../ui/new-project.js').then((module) => ({ default: module.NewProjectDialog })),
 );
 // The agents' panel, loaded as it is opened
 const AgentsPanel = lazy(() =>
@@ -500,8 +504,16 @@ function Shell({
     };
   }, [loadProject]);
 
+  const [naming, setNaming] = useState(false);
+
   // A command handed to the app; a recent project taken off the list, the list read again
   const command = (name: ProjectCommand, path?: string): void => {
+    // Named, and what it starts from chosen, before the app asks where its file goes
+    if (name === 'new') {
+      setNaming(true);
+      return;
+    }
+
     // Made the first time, which takes a few seconds: said until the window loads it
     if (name === 'example') {
       setOpeningExample(true);
@@ -1266,8 +1278,8 @@ function Shell({
             {shell?.empty && !hidden && !variablesPage && (
               <p className="empty-hint">
                 {database
-                  ? 'An empty database. Press T for a table, then write: Enter gives the next column. Drag from a column to another table to relate them.'
-                  : 'An empty whiteboard. Draw with the tools below, paste an image or a text, or press + to insert a picture, an icon or a page card.'}
+                  ? 'An empty database. Click anywhere and write: the name of a table, Enter, then its columns. Tab goes on with a table linked to it.'
+                  : 'An empty whiteboard. Click anywhere and write: a few words make a box, a question makes a note, "Motor = 140 g" makes a value.'}
               </p>
             )}
             {engine && shell && !hidden && !variablesPage && (
@@ -1453,6 +1465,19 @@ function Shell({
           </Suspense>
         )}
       </div>
+      {naming && (
+        <Suspense fallback={null}>
+          <NewProjectDialog
+            onMake={(name, pages) => {
+              void makeProject(name, pages).catch(() => undefined);
+            }}
+            onClose={() => {
+              setNaming(false);
+              engine?.focus();
+            }}
+          />
+        </Suspense>
+      )}
       {/* Ctrl+K (docs/specs/whiteboard-shell.md, item 8), loaded on first use */}
       {engine && shell && paletteOpen && (
         <palette.Slot

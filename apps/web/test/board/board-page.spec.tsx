@@ -740,7 +740,9 @@ describe('BoardPage, the shell (whiteboard-shell.md)', () => {
       engine.shell.set({ empty: true });
     });
 
-    expect(await screen.findByText(/^An empty whiteboard\. Draw with /)).toBeDefined();
+    expect(
+      await screen.findByText(/^An empty whiteboard\. Click anywhere and write/),
+    ).toBeDefined();
     act(() => {
       engine.shell.set({ empty: false });
     });

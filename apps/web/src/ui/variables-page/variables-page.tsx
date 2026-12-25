@@ -880,16 +880,27 @@ export function VariablesPage({
     }
 
     const pasted = readPasted(event.clipboardData.getData('text/plain'));
+    const typedIn = Number(
+      (event.target as Element).closest<HTMLElement>('[data-adding]')?.dataset['adding'],
+    );
+
+    // The end of a line being typed: the field's own
+    if (typedIn > 0 && pasted.length === 1 && draftOf(typedIn) !== '') {
+      return;
+    }
 
     if (pasted.length === 0) {
       return;
     }
 
     event.preventDefault();
-    // In the section of the line selected, else the page's last; never in a copy, whose lines are the
+    // In the section whose last line is typed in, in that of the line selected, else the page's last; never in a copy, whose lines are the
     // calculation's
     const own = sections.filter(({ copyOf }) => copyOf === undefined);
-    const section = own.find(({ id }) => id === current?.section.id) ?? own.at(-1);
+    const section =
+      own.find(({ id }) => id === typedIn) ??
+      own.find(({ id }) => id === current?.section.id) ??
+      own.at(-1);
     const place = section ? { section: section.id } : { home: page.id };
     void save({
       lines: pasted.map((line) =>
@@ -1756,7 +1767,7 @@ export function VariablesPage({
                         setDragged(undefined);
                       }}
                     >
-                      <td colSpan={columns.length}>
+                      <td colSpan={columns.length} data-adding={section.id}>
                         <AddLine
                           trial={actions.trial}
                           page={page.id}
