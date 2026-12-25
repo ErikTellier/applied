@@ -22,8 +22,19 @@ use crate::agents::{AgentLink, AgentMode};
 use crate::database_search::{DatabaseHit, find_in_databases};
 use crate::db::{DbError, migrate, open};
 use crate::gallery::{GALLERY_TITLE, draw_new_project, holds_gallery, seed_gallery};
+use crate::notebook::create_page;
 use crate::rebake::bake_changes;
 use crate::store::{replace_bricks, write_title};
+
+/// NewProject
+///
+/// Usage:  a new project as it is asked for (docs/specs/one-simple-app.md, item 13): its name, empty when it
+/// is given with its file, and the pages it starts with, `{ title, kind }` each: none for the welcome page.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct NewProject {
+    pub name: String,
+    pub pages: Vec<Value>,
+}
 
 /// ProjectAction
 ///
@@ -33,7 +44,7 @@ use crate::store::{replace_bricks, write_title};
 /// app then starts again).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ProjectAction {
-    New,
+    New(NewProject),
     Open,
     Recent(PathBuf),
     SaveCopy,
@@ -140,6 +151,47 @@ pub fn write_new_project(connection: &mut Connection, name: &str) -> Result<(), 
     draw_new_project(connection)
 }
 
+/// write_started_project
+///
+/// Args:    connection: a new project's file, migrated; name: the project's; pages: `{ title, kind }` each,
+///          one at least
+/// Returns: once it holds these pages, empty, in their order; an error for one that is not a page
+/// Purpose: a project starts with the pages of what it is about (docs/specs/one-simple-app.md, item 13)
+pub fn write_started_project(
+    connection: &mut Connection,
+    name: &str,
+    pages: &[Value],
+) -> Result<(), DbError> {
+    replace_bricks(connection, &Bricks::default(), &[], &mut |_, _| {})?;
+    write_title(connection, name)?;
+    let (first, section): (i64, i64) =
+        connection.query_row("SELECT id, section FROM page WHERE region = 0", [], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })?;
+
+    for (at, page) in pages.iter().enumerate() {
+        let title = page.get("title").and_then(Value::as_str);
+        let kind = page.get("kind").and_then(Value::as_str);
+
+        // The page every file has is the first, a whiteboard
+        if at == 0 && matches!(kind, None | Some("whiteboard")) {
+            connection.execute(
+                "UPDATE page SET title = ?2 WHERE id = ?1",
+                rusqlite::params![
+                    first,
+                    title.unwrap_or(applied_contracts::title::DEFAULT_PAGE_TITLE)
+                ],
+            )?;
+            continue;
+        }
+
+        let asked = json!({ "section": section, "title": title, "kind": kind });
+        create_page(connection, &asked)?.map_err(|refused| refused.message)?;
+    }
+
+    Ok(())
+}
+
 /// bake_project
 ///
 /// Args:    path: a project's file just written, that no server holds
@@ -244,11 +296,24 @@ pub fn check_project_file(path: &Path) -> Result<(), DbError> {
 
 /// action_named
 ///
-/// Args:    name: the route's last part; body: its JSON (a recent project's `path`)
+/// Args:    name: the route's last part; body: its JSON (a recent project's `path`, a new one's `name`
+///          and `pages`)
 /// Returns: the action, None for a name the API does not know or a recent one with no path
 pub fn action_named(name: &str, body: &Value) -> Option<ProjectAction> {
     match name {
-        "new" => Some(ProjectAction::New),
+        "new" => Some(ProjectAction::New(NewProject {
+            name: body
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .trim()
+                .to_owned(),
+            pages: body
+                .get("pages")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default(),
+        })),
         "open" => Some(ProjectAction::Open),
         "copy" => Some(ProjectAction::SaveCopy),
         "example" => Some(ProjectAction::Example),

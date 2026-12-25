@@ -315,8 +315,10 @@ test('pastes a text from elsewhere as a brick, and into an open text as the fiel
 
     // Over the board, at (500, 200) from the corner: one brick of 176 × 72 centred there
     const empty = onScreen(screen, corner.x + 500, corner.y + 200);
+    // The click opened a line to write in (docs/specs/one-simple-app.md, item 9): the text goes in it
     await page.mouse.click(empty.x, empty.y);
     await page.keyboard.press('Control+v');
+    await page.keyboard.press('Escape');
     await savedChanges(page);
     const rows = await query<Row>(
       `SELECT id, x, y, width,
@@ -330,7 +332,7 @@ test('pastes a text from elsewhere as a brick, and into an open text as the fiel
       width: 176,
       height: 72,
     });
-    expect((await selectedOn(page)).map((fields) => fields.text)).toEqual([pastedText]);
+    expect(await selectedOn(page)).toHaveLength(0);
 
     // With a text open: pasted in the field, no brick made
     const centre = onScreen(screen, made.x + 20, made.y + 20);

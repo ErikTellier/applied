@@ -46,7 +46,7 @@ use applied_server::agents::{AgentLink, AgentMode};
 use applied_server::db::{migrate, open};
 use applied_server::project::{
     Desktop, ProjectAction, RecentProject, UpdateState, bake_project, check_project_file,
-    example_project, project_name, write_new_project,
+    example_project, project_name, write_new_project, write_started_project,
 };
 use applied_server::site::{OPEN_PATH, Server, ServerOptions, new_token, start};
 use tauri::webview::NewWindowResponse;
@@ -219,14 +219,17 @@ impl Desktop for Handle {
 impl Projects {
     fn act(self: &Arc<Self>, action: ProjectAction) -> Result<(), Failure> {
         match action {
-            ProjectAction::New => {
-                let Some(path) =
-                    self.ask_where("New project", &format!("{FIRST_PROJECT}.applied"))?
-                else {
+            ProjectAction::New(new) => {
+                let name = if new.name.is_empty() {
+                    FIRST_PROJECT.to_owned()
+                } else {
+                    file_name(&new.name)
+                };
+                let Some(path) = self.ask_where("New project", &format!("{name}.applied"))? else {
                     return Ok(());
                 };
                 remove_project(&path)?;
-                make_project(&path)?;
+                make_project(&path, &new.pages)?;
                 self.switch(&path)
             }
             ProjectAction::Open => {
@@ -735,18 +738,31 @@ fn first_project() -> Result<PathBuf, Failure> {
         .join(format!("{FIRST_PROJECT}.{EXTENSION}"));
 
     if !path.is_file() {
-        make_project(&path)?;
+        make_project(&path, &[])?;
     }
 
     Ok(path)
 }
 
-// A new project's file: migrated, holding a board named after the file, its first page the
-// welcome page
-fn make_project(path: &Path) -> Result<(), Failure> {
+// A project's name as a file may have it: what Windows refuses in one is left out
+fn file_name(name: &str) -> String {
+    name.replace(['<', '>', ':', '"', '/', '\\', '|', '?', '*'], " ")
+        .trim_end_matches(['.', ' '])
+        .to_owned()
+}
+
+// A new project's file: migrated, holding a board named after the file, and the pages it starts
+// with, the welcome page when none is given
+fn make_project(path: &Path, pages: &[serde_json::Value]) -> Result<(), Failure> {
     let mut connection = open(path)?;
     migrate(&mut connection)?;
-    write_new_project(&mut connection, &project_name(path))?;
+
+    if pages.is_empty() {
+        write_new_project(&mut connection, &project_name(path))?;
+    } else {
+        write_started_project(&mut connection, &project_name(path), pages)?;
+    }
+
     drop(connection);
 
     bake_project(path)

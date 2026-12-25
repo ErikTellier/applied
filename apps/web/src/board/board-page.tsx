@@ -21,6 +21,7 @@ import {
 import { fetchDescription, type BoardDescription } from '../api/client.js';
 import {
   fetchProject,
+  makeProject,
   projectCommand,
   type ProjectCommand,
   type ProjectInfo,
@@ -89,6 +90,9 @@ const blocksCode = loadedOnce(() =>
 const FormulaSection = lazy(() =>
   import('../ui/blocks/formula-section.js').then((module) => ({ default: module.FormulaSection })),
 );
+const NewProjectDialog = lazy(() =>
+  import('../ui/new-project.js').then((module) => ({ default: module.NewProjectDialog })),
+);
 // The agents' panel, loaded as it is opened
 const AgentsPanel = lazy(() =>
   import('../ui/agents-panel.js').then((module) => ({ default: module.AgentsPanel })),
@@ -111,11 +115,11 @@ const palette = loadedOnce(() =>
 const ContextMenu = lazy(() =>
   import('../ui/shell/context-menu.js').then((module) => ({ default: module.ContextMenu })),
 );
-// Play's bar, fetched as the board is shown, outside the first script, to be there when Play starts. Not by
+// The bars above the screens, fetched as the board is shown, outside the first script. Not by
 // React.lazy: React spaces out what it reveals, and this one, which shows nothing yet, would hold back
 // the inspector, whose arrival moves the board's middle
-const playBar = loadedOnce(() =>
-  import('../ui/shell/play-bar.js').then((module) => module.PlayBar),
+const screenBars = loadedOnce(() =>
+  import('../ui/screens/screen-bars.js').then((module) => module.ScreenBars),
 );
 // What is written and dragged on a database page (docs/specs/database-diagram.md, items 5 to 11), over its
 // board; not by React.lazy either, for the same reason
@@ -503,8 +507,16 @@ function Shell({
     };
   }, [loadProject]);
 
+  const [naming, setNaming] = useState(false);
+
   // A command handed to the app; a recent project taken off the list, the list read again
   const command = (name: ProjectCommand, path?: string): void => {
+    // Named, and what it starts from chosen, before the app asks where its file goes
+    if (name === 'new') {
+      setNaming(true);
+      return;
+    }
+
     // Made the first time, which takes a few seconds: said until the window loads it
     if (name === 'example') {
       setOpeningExample(true);
@@ -1229,8 +1241,10 @@ function Shell({
             )}
             {/* A page of the lists over the board: its card's tile where it would land */}
             {cardDrop && <cardDropTile.Slot drop={cardDrop} />}
-            {/* Play's bar (docs/specs/variables-and-prefabs.md, item 34) */}
-            {engine && <playBar.Slot play={engine.play} />}
+            {/* The bars above the screens (docs/specs/one-simple-app.md, C) */}
+            {engine && !hidden && !variablesPage && (
+              <screenBars.Slot board={engine.screens} play={engine.play} />
+            )}
             {/* The blocks that calculate (docs/specs/formulas.md, step 3): none over a
                 variables page, whose engine sleeps, so that no loop follows the board's view there */}
             {engine && (
@@ -1275,8 +1289,8 @@ function Shell({
             {shell?.empty && !hidden && !variablesPage && (
               <p className="empty-hint">
                 {database
-                  ? 'An empty database. Press T for a table, then write: Enter gives the next column. Drag from a column to another table to relate them.'
-                  : 'An empty whiteboard. Draw with the tools below, paste an image or a text, or press / for everything else.'}
+                  ? 'An empty database. Click anywhere and write: the name of a table, Enter, then its columns. Tab goes on with a table linked to it.'
+                  : 'An empty whiteboard. Click anywhere and write: a few words make a box, a question makes a note, "Motor = 140 g" makes a value.'}
               </p>
             )}
             {engine && shell && !hidden && !variablesPage && (
@@ -1465,6 +1479,19 @@ function Shell({
           </Suspense>
         )}
       </div>
+      {naming && (
+        <Suspense fallback={null}>
+          <NewProjectDialog
+            onMake={(name, pages) => {
+              void makeProject(name, pages).catch(() => undefined);
+            }}
+            onClose={() => {
+              setNaming(false);
+              engine?.focus();
+            }}
+          />
+        </Suspense>
+      )}
       {/* Ctrl+K (docs/specs/whiteboard-shell.md, item 8), loaded on first use */}
       {engine && shell && paletteOpen && (
         <palette.Slot

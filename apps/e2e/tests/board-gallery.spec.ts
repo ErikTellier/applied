@@ -6,6 +6,7 @@
 import { expect, test, type Page } from '../support/test.js';
 import { boardFrame, query } from '../support/board-view.js';
 import { readStats } from '../support/stats.js';
+import { playPress, playShows } from '../support/play.js';
 import { type Hooks, onScreen } from '../support/test-bricks.js';
 import { E2E, E2E_SQUARES, seedBoard, seedGallery } from '../servers.js';
 
@@ -85,28 +86,15 @@ async function play(page: Page, title: string): Promise<Played> {
   return { page, links, start };
 }
 
-// Waits for the view held on a screen, and for its transition's end
+// Waits for a screen shown, at rest
 async function shows(page: Page, screen: number): Promise<void> {
-  const box = await boxOf(page, screen);
   await expect
-    .poll(
-      async () => {
-        const view = await readStats(page);
-        return Math.hypot(
-          view.centerX - (box.x + box.width / 2),
-          view.centerY - (box.y + box.height / 2),
-        );
-      },
-      { message: `the screen ${String(screen)}` },
-    )
-    .toBeLessThan(2);
-  await page.waitForTimeout(TRANSITION_MS);
+    .poll(() => playShows(page, screen), { message: `the screen ${String(screen)}` })
+    .toBe(true);
 }
 
 async function press({ page }: Played, box: Box): Promise<void> {
-  const view = { view: await readStats(page), size: await boardFrame(page) };
-  const at = onScreen(view, box.x + box.width / 2, box.y + box.height / 2);
-  await page.mouse.click(at.x, at.y);
+  await playPress(page, box.x + box.width / 2, box.y + box.height / 2);
 }
 
 const within = (box: Box, screen: Box): boolean =>

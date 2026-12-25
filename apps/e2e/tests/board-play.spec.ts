@@ -7,25 +7,21 @@
 // another page: Play keeps the keyboard there, so its keys work and the board's do nothing.
 // The links are written through the API, then read again by a page loaded afresh. The tests work
 // left of the board, where it is empty, and delete what they made.
-import { BRICK_FILLS, insideOrigin, SHAPE_FRAME } from '@applied/contracts/brick';
+import { insideOrigin, SHAPE_FRAME } from '@applied/contracts/brick';
 import { expect, test, type Page } from '../support/test.js';
 import { ask } from '../support/inspector.js';
+import { query, savedChanges } from '../support/board-view.js';
 import {
-  boardFrame,
-  distance,
-  query,
-  rgb,
-  savedChanges,
-  TOLERANCE,
-} from '../support/board-view.js';
-import { readStats } from '../support/stats.js';
+  playFilled as filledWith,
+  playPoint as at,
+  playPress as press,
+  playShown,
+} from '../support/play.js';
 import {
   brick,
-  colourAt,
   create,
   emptyCorner,
   type Hooks,
-  onScreen,
   type Place,
   remove,
 } from '../support/test-bricks.js';
@@ -148,38 +144,10 @@ async function play(page: Page, frame: number | undefined): Promise<void> {
   await expect(page.locator('canvas.play-layer')).toBeVisible();
 }
 
-// The screen point of a board point, as Play shows the board now
-async function at(page: Page, x: number, y: number): Promise<Place> {
-  return onScreen({ view: await readStats(page), size: await boardFrame(page) }, x, y);
-}
-
-// The stats are read again every 250 ms: longer than that apart, two readings alike are a view at rest
-const AT_REST_MS = 300;
-
-// Whether the view is held on this frame, its middle in the middle of the window, and at rest: as Play
-// starts the panels go, and the frame is fitted again in the room they leave
-async function showing(
-  page: Page,
-  frame: Place & { width: number; height: number },
-): Promise<boolean> {
-  const before = await readStats(page);
-  await page.waitForTimeout(AT_REST_MS);
-  const view = await readStats(page);
-  return (
-    view.scale === before.scale &&
-    Math.abs(view.centerX - (frame.x + frame.width / 2)) < 2 &&
-    Math.abs(view.centerY - (frame.y + frame.height / 2)) < 2
-  );
-}
-
-async function press(page: Page, x: number, y: number): Promise<void> {
-  const point = await at(page, x, y);
-  await page.mouse.click(point.x, point.y);
-}
-
-async function filledWith(page: Page, x: number, y: number, fill: number): Promise<boolean> {
-  const colour = await colourAt(page, await at(page, x, y));
-  return distance(colour, rgb(BRICK_FILLS[fill] ?? 0)) <= TOLERANCE;
+// Whether Play shows this frame on top, at rest
+async function showing(page: Page, frame: Place): Promise<boolean> {
+  const shown = await playShown(page);
+  return shown?.rest === true && shown.origin?.x === frame.x && shown.origin.y === frame.y;
 }
 
 test('use case 10: an order placed, scrolled, a sheet opened, back, and nothing changed', async ({
@@ -251,8 +219,8 @@ test('use case 10: an order placed, scrolled, a sheet opened, back, and nothing 
 
     // A sheet opens over the summary, at its bottom, and closes
     await press(page, summary.x + 195, summary.y + 328);
-    // Its frame drawn where Play places it, at the screen's bottom: not in the view's middle
-    await expect.poll(() => filledWith(page, sheet.x + 20, sheet.y + 250, SHEET_FILL)).toBe(true);
+    await expect.poll(() => showing(page, sheet)).toBe(true);
+    expect(await filledWith(page, sheet.x + 20, sheet.y + 250, SHEET_FILL)).toBe(true);
     await press(page, sheet.x + 195, sheet.y + 128);
     await expect.poll(() => showing(page, summary)).toBe(true);
 
@@ -273,42 +241,38 @@ test('use case 10: an order placed, scrolled, a sheet opened, back, and nothing 
   }
 });
 
-// The browser draws the texts: they are placed again on the frame that draws the scroll, though no
-// brick was edited and the view did not move
-test('a list scrolled: its texts move with their boxes, at each turn of the wheel', async ({
-  page,
-}) => {
+// The screen is drawn again on the frame that follows the wheel, though no brick was edited and the
+// view did not move
+test('a list scrolled: its rows move at each turn of the wheel', async ({ page }) => {
   test.setTimeout(PLAYED_MS);
   const corner = await emptyCorner();
   const home = { x: corner.x, y: corner.y, ...PHONE };
   const ids = await create(page, [
-    phone(home.x, home.y, 'Texts home', 'scroll:y'),
+    phone(home.x, home.y, 'Rows home', 'scroll:y'),
     ...Array.from({ length: 20 }, (_, i) => ({
-      ...brick(home.x + 20, home.y + 20 + i * 100, 350, 80, `Texts row ${String(i)}`),
+      ...brick(home.x + 20, home.y + 20 + i * 100, 350, 80, `Rows row ${String(i)}`),
+      fill: LIST_FILL,
       parent: 'test-0',
     })),
   ]);
-  const top = async (row: number): Promise<number> =>
-    (
-      await page
-        .locator(`.brick-texts [data-key="#${String(ids.get(`Texts row ${String(row)}`))}"]`)
-        .boundingBox()
-    )?.y ?? NaN;
 
   try {
-    await play(page, ids.get('Texts home'));
+    await play(page, ids.get('Rows home'));
     await expect.poll(() => showing(page, home)).toBe(true);
     const middle = await at(page, home.x + 195, home.y + 400);
     await page.mouse.move(middle.x, middle.y);
-    await expect.poll(() => top(5)).toBeGreaterThan(0);
+    const { scale } = (await playShown(page)) ?? { scale: 1 };
+    // In the gap above the sixth row: 50 down it is in the row, 100 down in the next gap
+    const row = (): Promise<boolean> => filledWith(page, home.x + 40, home.y + 510, LIST_FILL);
+    expect(await row()).toBe(false);
 
-    for (const turn of [60, 60, -60]) {
-      const was = await top(5);
-      await page.mouse.wheel(0, turn);
-      // Soon: without it, they only caught up when something else changed the board
-      await expect
-        .poll(async () => Math.sign(was - (await top(5))), { timeout: 1_000 })
-        .toBe(Math.sign(turn));
+    for (const [turn, inRow] of [
+      [50, true],
+      [50, false],
+      [-50, true],
+    ] as const) {
+      await page.mouse.wheel(0, turn * scale);
+      await expect.poll(row, { timeout: 1_000 }).toBe(inRow);
     }
   } finally {
     await remove(page, [...ids.values()]);
@@ -357,9 +321,8 @@ test('use case 11: a drone remote of five screens, tried button by button', asyn
     await page.waitForTimeout(300);
     expect(await showing(page, home)).toBe(true);
 
-    // The bar's Close ends Play
-    await page.mouse.move(512, 10);
-    await page.getByRole('button', { name: /^Close/ }).click();
+    // The bar's Stop ends Play
+    await page.getByRole('button', { name: 'Stop (Escape)' }).click();
     await expect(page.locator('canvas.play-layer')).toHaveCount(0);
   } finally {
     await remove(page, [...ids.values()]);

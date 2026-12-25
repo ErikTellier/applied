@@ -144,6 +144,8 @@ test('selects a stroke on its line, turns it Thick and Highlighter, moves it, un
     // Its box's empty corner meets nothing; its line selects it
     const emptyPoint = onScreen(screen, corner.x + 280, corner.y + 120);
     await page.mouse.click(emptyPoint.x, emptyPoint.y);
+    // The line it opened to write in, left (docs/specs/one-simple-app.md, item 9)
+    await page.keyboard.press('Escape');
     await expect(inspector(page).getByRole('region', { name: 'Page' })).toBeVisible();
     const onLine = onScreen(screen, corner.x + 200, corner.y + 200);
     await page.mouse.click(onLine.x, onLine.y);

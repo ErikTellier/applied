@@ -361,7 +361,7 @@ test.describe('an empty board', () => {
     await page.waitForFunction(() => (window as unknown as Hooks).__board !== undefined);
     const size = await boardFrame(page);
 
-    await expect(page.getByText(/An empty whiteboard\. Draw with the tools below/)).toBeVisible();
+    await expect(page.getByText(/An empty whiteboard\. Click anywhere and write/)).toBeVisible();
     await expect(dockTool(page, 'Shape (R, O, D)')).toBeVisible();
     expect((await readStats(page)).scale).toBe(1);
 

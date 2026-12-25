@@ -48,6 +48,11 @@ export async function boardFrame(page: Page): Promise<BoardFrame> {
 export async function pressBoardCorner(page: Page): Promise<void> {
   const frame = await boardFrame(page);
   await page.mouse.click(frame.x + 5, frame.y + 5);
+
+  // With nothing chosen before, a click there opens a line to write in: left, empty
+  if ((await page.locator('.writing-line').count()) > 0) {
+    await page.keyboard.press('Escape');
+  }
 }
 
 // The zoom of a wheel with Ctrl: e^(0.002 × px), as board-controls.ts

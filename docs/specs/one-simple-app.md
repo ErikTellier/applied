@@ -174,3 +174,27 @@ eraser (neither is in the board's table of tool keys today).
 ## Validation
 
 Approved by the user on 2026-12-24.
+
+## As built
+
+### Writing first (B, items 9 to 13)
+
+- The object is made when the line is left, in one step of the history with its arrow. Nothing is chosen after, so that the
+  next click opens a line.
+- A line opened by a click moves the view only once something is typed. Copied objects, a picture, a long text or cells
+  pasted in a line still empty go to the board, where the click was; so does Ctrl+A.
+- An object below another keeps its link: it is joined to what the one above is joined to.
+- A table's type is read from the column's name, or typed after it (`price numeric(10,2)`). A table made with Tab is joined
+  through the column that names the other (`customer_id`), else through one of the same name, else a column is added.
+- A database page offers Table, Text and Note, not Value.
+- A variables page already had its open line; what is pasted in one now goes in its own section.
+- A new project's name fills in the desktop app's save dialog, which still asks where the file goes.
+
+### C. The bar above a drawn screen (2026-12-25)
+
+- A Play shows **pictures** of the screens, drawn off screen by the board's own renderer, in a canvas over the frame. The
+  board's view no longer moves with it, and the downloads are the same pictures, so a file shows what the board shows.
+- The key plays a screen out of sight, or under 90 px wide, after bringing it into the view.
+- The bar stands for the frame's title and hides it. Under 24 px wide a screen has no bar.
+- The page that plays does not carry the scrolls, the variants nor the links to a page: the menu says it of the first two.
+- The desktop app saves through the system's own dialog, with no permission added.
