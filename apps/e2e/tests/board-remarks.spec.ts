@@ -102,6 +102,9 @@ test('pins a remark on an object, which it follows, leaves and comes back with',
     await page.keyboard.type('Who judges it?');
     await page.keyboard.press('Enter');
     await expect(thread(page).getByRole('article')).toContainText('Who judges it?');
+    // Nothing to scroll sideways
+    const texts = thread(page).locator('.remark-texts');
+    expect(await texts.evaluate((list) => list.scrollWidth - list.clientWidth)).toBe(0);
     await page.keyboard.type('Nobody yet');
     const empty = onScreen(screen, corner.x + 20, corner.y + 300);
     await page.mouse.click(empty.x, empty.y);

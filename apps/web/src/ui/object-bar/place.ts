@@ -15,8 +15,8 @@ const EDGE_PX = 8;
 const DOCK_PX = 78;
 /** Between it and a screen's bar. */
 const GAP_PX = 4;
-/** How far from the object: under it, past the next one's button and the size; over it. */
-const UNDER_PX = 44;
+/** How far from the object: under it, past the next one's button and over the size, 44 px under it, whole; over it. */
+const UNDER_PX = 42;
 const OVER_PX = 12;
 
 /**

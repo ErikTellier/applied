@@ -82,10 +82,10 @@ describe('placeBar', () => {
     placeBar({ x: -100, y, width: 200, height }, view, viewport, size, over)?.top;
 
   it('goes under the object, over it when the dock is there, over a table first', () => {
-    expect(at(0)).toBe(400 + 80 + 44);
-    expect(at(200)).toBe(600 - 44 - 42);
+    expect(at(0)).toBe(400 + 80 + 42);
+    expect(at(200)).toBe(600 - 42 - 42);
     expect(at(0, true)).toBe(400 - 12 - 42);
-    expect(at(-395, true)).toBe(5 + 80 + 44);
+    expect(at(-395, true)).toBe(5 + 80 + 42);
   });
 
   it('stays whole in the board by an object larger than it, and goes with one out of sight', () => {
