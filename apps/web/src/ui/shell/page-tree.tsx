@@ -103,6 +103,12 @@ export const treeSearch = loadedOnce(
   () => import('./tree-search.js').then((module) => module.TreeSearch),
   // The title's room, kept until then
   <div className="page-tree-title" />,
+  {
+    into: '.tree-search-field input',
+    close: ({ onClose }) => {
+      onClose();
+    },
+  },
 );
 
 // How long a dragged page is held over a folded row before it unfolds, in ms
