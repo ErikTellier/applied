@@ -109,6 +109,7 @@ function fakeEngine(): BoardEngine {
     pencil: new Pencil(),
     toolSettings: new ToolSettingsStore(),
     setToolSetting: vi.fn(),
+    tryColour: vi.fn(),
     shell: new ShellStore({
       tool: 'select',
       zoom: 50,
@@ -317,9 +318,13 @@ beforeAll(async () => {
   ]);
 }, 60_000);
 
+beforeEach(() => {
+  // The inspector's being shown is remembered: each test starts with it shown
+  window.localStorage.setItem('applied.panel', 'shown');
+});
+
 afterEach(() => {
   cleanup();
-  // The inspector's being shown is remembered: each test starts with it shown
   window.localStorage.clear();
 });
 
@@ -534,13 +539,12 @@ describe('BoardPage, the shell (whiteboard-shell.md)', () => {
     expect(engine.notebook.deletePage).toHaveBeenCalledWith(3);
   });
 
-  it('has the tree, Back, Forward, Undo and Redo in the top bar; Alt+Left, Alt+Right, Ctrl+Alt+N and Ctrl+Shift+\\', async () => {
+  it('has the tree, Back and Undo in the top bar; Alt+Left, Alt+Right, Ctrl+Alt+N and Ctrl+Shift+\\', async () => {
     const engine = await shown();
     const back = topBar().getByRole('button', { name: 'Back (Alt+Left)' });
-    const forward = topBar().getByRole('button', { name: 'Forward (Alt+Right)' });
 
     expect(back.hasAttribute('disabled')).toBe(true);
-    expect(forward.hasAttribute('disabled')).toBe(true);
+    expect(topBar().queryByRole('button', { name: /^(Forward|Redo|Play|Advanced)/u })).toBeNull();
     act(() => {
       engine.shell.set({ canBack: true, canForward: true });
     });
@@ -549,17 +553,13 @@ describe('BoardPage, the shell (whiteboard-shell.md)', () => {
     });
     fireEvent.click(back);
     expect(engine.notebook.back).toHaveBeenCalledOnce();
-    fireEvent.click(forward);
-    expect(engine.notebook.forward).toHaveBeenCalledOnce();
     fireEvent.click(topBar().getByRole('button', { name: 'Undo (Ctrl+Z)' }));
     expect(engine.undo).toHaveBeenCalledOnce();
-    fireEvent.click(topBar().getByRole('button', { name: 'Redo (Ctrl+Y)' }));
-    expect(engine.redo).toHaveBeenCalledOnce();
 
     fireEvent.keyDown(window, { key: 'ArrowLeft', altKey: true });
     expect(engine.notebook.back).toHaveBeenCalledTimes(2);
     fireEvent.keyDown(window, { key: 'ArrowRight', altKey: true });
-    expect(engine.notebook.forward).toHaveBeenCalledTimes(2);
+    expect(engine.notebook.forward).toHaveBeenCalledOnce();
     fireEvent.keyDown(window, { key: 'n', code: 'KeyN', ctrlKey: true, altKey: true });
     expect(engine.notebook.addPage).toHaveBeenCalledWith(1, 1);
 
@@ -580,7 +580,7 @@ describe('BoardPage, the shell (whiteboard-shell.md)', () => {
     expect(screen.getByRole('button', { name: 'Select (V)' }).getAttribute('aria-pressed')).toBe(
       'true',
     );
-    fireEvent.click(screen.getByRole('button', { name: 'Shapes (R, O, D)' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Shape (R, O, D)' }));
 
     expect(engine.setTool).toHaveBeenCalledWith('rectangle');
     expect(engine.focus).toHaveBeenCalledOnce();
@@ -848,7 +848,7 @@ describe('BoardPage, the shell (whiteboard-shell.md)', () => {
     // Ctrl+I hides it, and shows it again, remembered
     fireEvent.keyDown(window, { key: 'i', code: 'KeyI', ctrlKey: true });
     expect(screen.queryByRole('complementary', { name: 'Inspector' })).toBeNull();
-    expect(window.localStorage.getItem('applied.inspector')).toBe('hidden');
+    expect(window.localStorage.getItem('applied.panel')).toBe('hidden');
     fireEvent.click(topBar().getByRole('button', { name: 'Show the inspector (Ctrl+I)' }));
     expect(await screen.findByRole('complementary', { name: 'Inspector' })).toBeDefined();
 
@@ -865,9 +865,9 @@ describe('BoardPage, the shell (whiteboard-shell.md)', () => {
     });
   });
 
-  it('opens Insert in the inspector from + › Icon, a hidden inspector shown for it and hidden again on back', async () => {
-    // The inspector hidden, as the person left it
-    window.localStorage.setItem('applied.inspector', 'hidden');
+  it('opens Insert in the inspector from Everything else, a hidden inspector shown for it and hidden again on back', async () => {
+    // The inspector hidden, as it is at first
+    window.localStorage.removeItem('applied.panel');
     const engine = await shown();
     engine.openLibrary = vi.fn(() => {
       engine.shell.set({ library: 'add' });
@@ -877,8 +877,8 @@ describe('BoardPage, the shell (whiteboard-shell.md)', () => {
     });
     expect(screen.queryByRole('complementary', { name: 'Inspector' })).toBeNull();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Insert' }));
-    fireEvent.click(screen.getByRole('menuitem', { name: /Icon/u }));
+    fireEvent.click(screen.getByRole('button', { name: 'Everything else (/)' }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Icon/u }));
     expect(engine.openLibrary).toHaveBeenCalledWith('add');
     const aside = await screen.findByRole('complementary', { name: 'Inspector' });
     expect(within(aside).getByRole('region', { name: 'Insert' })).toBeDefined();
@@ -891,7 +891,7 @@ describe('BoardPage, the shell (whiteboard-shell.md)', () => {
     await waitFor(() => {
       expect(screen.queryByRole('complementary', { name: 'Inspector' })).toBeNull();
     });
-    expect(window.localStorage.getItem('applied.inspector')).toBe('hidden');
+    expect(window.localStorage.getItem('applied.panel')).toBe('hidden');
   });
 
   it('shows Insert in a shown inspector, then the page again once it closes', async () => {

@@ -20,7 +20,6 @@ import {
   FormTerminalIcon,
   FormTriangleIcon,
 } from '../action-icons.js';
-import { useSimplified } from '../shell/mode.js';
 import { MenuField, Section } from './controls.js';
 import {
   CornerChoices,
@@ -56,12 +55,10 @@ export const FORM_ICONS = [
  *
  * Args:    state, edit: the panel's
  * Returns: the Shape picker: the shape's icon and name, the fifteen shapes in its menu ("Custom"
- *          for an outline of its own, "Mixed" for bricks that differ); in Simplified, a rectangle's
- *          corners under it, the Layout section being Advanced's
+ *          for an outline of its own, "Mixed" for bricks that differ), a rectangle's corners under it
  */
-function ShapeSection({ state, edit }: Omit<PanelProps, 'actions'>): ReactElement {
+export function ShapeSection({ state, edit }: Omit<PanelProps, 'actions'>): ReactElement {
   const form = state.form;
-  const simplified = useSimplified();
   const name =
     form === 'mixed' ? 'Mixed' : form < 0 ? 'Custom' : (SHAPE_FORMS[form]?.name ?? 'Custom');
   const Drawn = typeof form === 'number' && form >= 0 ? FORM_ICONS[form] : undefined;
@@ -94,7 +91,7 @@ function ShapeSection({ state, edit }: Omit<PanelProps, 'actions'>): ReactElemen
           };
         })}
       />
-      {simplified && <CornerChoices state={state} edit={edit} />}
+      <CornerChoices state={state} edit={edit} />
     </Section>
   );
 }

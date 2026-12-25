@@ -2,7 +2,7 @@
 // The inspector of a database page (docs/specs/database-diagram.md, item 8) over a real desk: the panels of
 // a table, a column, an enum, a named type and a relation in the place of the whiteboard's sections, each
 // text one step of the history once it is left, Escape giving back what it said.
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { SHAPE_FRAME } from '@applied/contracts/brick';
 import { newBrick } from '../../src/board/creation.js';
 import {
@@ -14,7 +14,9 @@ import {
   newTable,
 } from '../../src/database/table-edits.js';
 import { DatabasePageSections } from '../../src/ui/inspector/database/page.js';
+import { SlipLines } from '../../src/ui/inspector/database/slip-lines.js';
 import { opened } from '../database/open-desk.js';
+import { ask, askAll } from './ask-settings.js';
 import { press, shown, write } from './open-panel.js';
 
 afterEach(() => {
@@ -54,6 +56,45 @@ describe('the inspector of a database page', () => {
     press('button', /^placed_on/);
     expect(desk.get().column).toBe(2);
     expect(screen.getByText('Column of orders')).toBeTruthy();
+  });
+
+  it('shows at first what a table says, and each other section once it is asked for', async () => {
+    const { desk } = await shown(
+      (draft) => draft.addTable(orders(), { x: 0, y: 0 }),
+      undefined,
+      false,
+    );
+    const sections = (): (string | null)[] =>
+      screen.getAllByRole('region').map((one) => one.getAttribute('aria-label'));
+    expect(sections()).toEqual(['Columns', 'Description', 'Table', 'Arrange']);
+    expect(screen.queryByRole('textbox', { name: 'Schema' })).toBeNull();
+
+    ask('index');
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Add an index' }));
+    expect(sections()).toContain('Indexes');
+    act(() => {
+      desk.setNamed(desk.get().target?.key ?? '', { schema: 'shop' });
+    });
+    expect(screen.getByRole('textbox', { name: 'Schema' })).toBeTruthy();
+  });
+
+  it('says what is wrong with it in its own panel, and nothing of what is not described', async () => {
+    const { desk, tables } = await shown((draft) => draft.addTable(orders(), { x: 0, y: 0 }));
+    const key = desk.keyOf(desk.get().target?.key ?? '');
+    vi.spyOn(desk, 'placeOfMark').mockReturnValue({ key });
+    cleanup();
+    const state = {
+      ...desk.get(),
+      model: tables.model,
+      marks: [
+        { rule: 'noKey', text: 'orders has no key', underlined: true, brick: 1 },
+        { rule: 'noPurpose', text: 'orders is not described', underlined: false, brick: 1 },
+      ],
+    };
+    const { rerender } = render(<SlipLines desk={desk} state={state} />);
+    expect(screen.getByRole('list', { name: 'To check' }).textContent).toBe('orders has no key');
+    rerender(<SlipLines desk={desk} state={{ ...state, target: undefined }} />);
+    expect(screen.queryByRole('list')).toBeNull();
   });
 
   it('gives a table its indexes, their condition, and its rules', async () => {
@@ -103,6 +144,7 @@ describe('the inspector of a database page', () => {
     });
     expect(screen.getByRole('heading', { name: 'placed_on' })).toBeTruthy();
     expect(screen.getByText('Column of orders')).toBeTruthy();
+    askAll();
     write('Default', 'today');
     write('Check', 'not in the future');
     press('button', 'May be empty');
@@ -238,24 +280,14 @@ describe('the panel of the page', () => {
       draft.addTable({ ...keyless, state: 'planned' }, { x: 0, y: 0 });
       return true;
     });
-    const mark = { rule: 'noKey', text: 'events has no key', underlined: true, brick: 1 };
-    const more = {
-      rule: 'noPurpose',
-      text: 'events is not described',
-      underlined: false,
-      brick: 1,
-    };
-    const [setLevel, showOnly, arrange, goToMark] = [
+    const [setLevel, showOnly, arrange] = [
       vi.spyOn(desk, 'setLevel').mockReturnValue(undefined),
       vi.spyOn(desk, 'showOnly').mockReturnValue(undefined),
       vi.spyOn(desk, 'arrange').mockResolvedValue(undefined),
-      vi.spyOn(desk, 'goToMark').mockReturnValue(undefined),
     ];
-    vi.spyOn(desk, 'nameOfMark').mockReturnValue('events');
     const state = {
       ...desk.get(),
       model: tables.model,
-      marks: [mark, more],
       states: { planned: 1, remove: 0 },
     };
     render(<DatabasePageSections desk={desk} state={state} />);
@@ -273,23 +305,12 @@ describe('the panel of the page', () => {
         false,
       );
     });
-
-    // The slip in a line of its own, in a word; what is only not described is folded, counted
-    const line = screen.getByRole('button', { name: 'events has no key' });
-    expect(line.textContent).toBe('eventsno key');
-    fireEvent.click(line);
-    expect(goToMark).toHaveBeenCalledWith(mark);
-    expect(screen.queryByRole('button', { name: 'events is not described' })).toBeNull();
-    press('button', /^Not described/);
-    press('button', 'events is not described');
-    expect(goToMark).toHaveBeenLastCalledWith(more);
   });
 
   it('leaves out what a page has nothing of', async () => {
     const { desk } = await opened();
     render(<DatabasePageSections desk={desk} state={desk.get()} />);
     expect(screen.getByRole('region', { name: 'Tables' })).toBeTruthy();
-    expect(screen.queryByRole('region', { name: 'To check' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'What is planned' })).toBeNull();
   });
 });

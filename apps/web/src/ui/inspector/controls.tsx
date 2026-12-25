@@ -25,6 +25,8 @@ import { boardPaints, COLOR_ROW, FILL_ROW, TEXT_ROW } from '../../board/palette-
 import { CustomColours, PageColours } from '../colour-picker.js';
 import { isPicking } from '../pipette.js';
 import { SOON } from '../shell/commands.js';
+import type { TriedColour } from '../../board/colour-preview.js';
+import { useTryColour } from './try-colour.js';
 
 /** The suffix a control's name takes when the bricks selected differ. */
 const MIXED = ' (mixed)';
@@ -1025,6 +1027,7 @@ function Palette({
   value,
   choose,
   round = false,
+  tries,
 }: {
   label: string;
   prefix: string;
@@ -1032,7 +1035,10 @@ function Palette({
   value: Common<number>;
   choose: (index: number) => void;
   round?: boolean;
+  tries?: TriedColour | undefined;
 }): ReactElement {
+  const over = useTryColour(tries);
+
   return (
     <div role="group" aria-label={label} className={round ? 'insp-dots' : 'insp-swatches'}>
       {entries.map((entry, index) => (
@@ -1043,6 +1049,7 @@ function Palette({
           aria-pressed={value === index}
           title={`${entry.name[0]?.toUpperCase() ?? ''}${entry.name.slice(1)} · ${entry.color.slice(1)}`}
           style={{ background: entry.color, borderColor: entry.border }}
+          {...over(index)}
           onClick={() => {
             choose(index);
           }}
@@ -1077,7 +1084,7 @@ export const paintHex = (kind: PaintKind, value: number): string =>
 /**
  * ColourProps
  *
- * Usage:  a colour to choose, the same in Advanced's row and in Simplified's swatches:
+ * Usage:  a colour to choose, the same in a row with its code and in swatches:
  *   - label:   the colour's name ("Fill", "Colour", "Text colour")
  *   - field:   'fill' or 'color': which paints it takes
  *   - kind:    the palette's row it is drawn from, the field's by default ('text' for a text's)
@@ -1086,6 +1093,8 @@ export const paintHex = (kind: PaintKind, value: number): string =>
  *   - palette: the picker's group's name ("Fill colors", "Colours"), its colours named after
  *              `prefix` ("Fill purple", "Colour Red")
  *   - set:     called with a paint
+ *   - tries:   the property its colours are tried on as the pointer goes over them, none for a colour
+ *              that is not of the objects selected
  */
 export interface ColourProps {
   label: string;
@@ -1096,6 +1105,7 @@ export interface ColourProps {
   palette: string;
   prefix: string;
   set: (paint: number) => void;
+  tries?: TriedColour | undefined;
 }
 
 /**
@@ -1112,11 +1122,19 @@ export function ColourChoices({
   palette,
   prefix,
   set,
+  tries,
 }: ColourProps): ReactElement {
   return (
     <>
       <PageColours row={PAINT_ROWS[kind]} field={field} value={value} onPick={set} />
-      <Palette label={palette} prefix={prefix} entries={entries} value={value} choose={set} />
+      <Palette
+        label={palette}
+        prefix={prefix}
+        entries={entries}
+        value={value}
+        choose={set}
+        tries={tries}
+      />
       <CustomColours field={field} value={value} onPick={set} />
     </>
   );
@@ -1323,7 +1341,7 @@ function Glyph({ children, width = 1.4 }: { children: ReactNode; width?: number 
  * LineWeight
  *
  * Args:    width: the line's, in the icon's pixels
- * Returns: a line of that width: a stroke's width chosen by eye, in Simplified
+ * Returns: a line of that width: a stroke's width chosen by eye
  */
 export const LineWeight = ({ width }: { width: number }): ReactElement => (
   <Glyph width={width}>

@@ -17,6 +17,7 @@ import {
   type Transition,
 } from '../../board/play.js';
 import { FlagIcon, LinkIcon } from '../shell/play-icons.js';
+import { useShown } from './settings.js';
 import { MenuField, NumberField, Row, Section, Switch, type MenuEntry } from './controls.js';
 import { PlayContext } from './play-context.js';
 
@@ -81,24 +82,14 @@ const written = (link: PlayLink | undefined): Link | null =>
     : null;
 
 /**
- * usePlayInUse
+ * useSelectedLinks
  *
- * Returns: how many of Play's settings the object selected has (a link on press, one on hover, the
- *          first screen, a scroll, a stay), for Simplified's last line, which does not show them
+ * Returns: the links of the object selected alone, its scroll and its stay, as the settings' table reads
+ *          them; undefined without Play or without one
  */
-export function usePlayInUse(): number {
+export function useSelectedLinks(): SelectedLinks | undefined {
   const play = useContext(PlayContext);
-  const selected = useSyncExternalStore(play?.subscribe ?? nothing, play?.get ?? none)?.selected;
-
-  return selected
-    ? [
-        selected.press !== undefined,
-        selected.hover !== undefined,
-        selected.first,
-        (selected.scroll ?? 'none') !== 'none',
-        (selected.stay ?? 'none') !== 'none',
-      ].filter(Boolean).length
-    : 0;
+  return useSyncExternalStore(play?.subscribe ?? nothing, play?.get ?? none)?.selected;
 }
 
 /**
@@ -108,6 +99,7 @@ export function usePlayInUse(): number {
  *          without Play or without one saved object selected
  */
 export function PlaySections(): ReactElement | null {
+  const shows = useShown();
   const play = useContext(PlayContext);
   const state = useSyncExternalStore(play?.subscribe ?? nothing, play?.get ?? none);
   const selected = state?.selected;
@@ -118,22 +110,26 @@ export function PlaySections(): ReactElement | null {
 
   return (
     <>
-      {selected.scroll !== undefined && <ScrollRows play={play} selected={selected} />}
-      {selected.stay !== undefined && <StayRow play={play} selected={selected} />}
-      <Section title="Link" label="Link">
-        <LinkRows play={play} selected={selected} event="press" />
-        <LinkRows play={play} selected={selected} event="hover" />
-        {selected.frame && (
-          <Switch
-            label="First screen"
-            tip="Play starts from this screen when none is selected"
-            value={selected.first}
-            set={(first) => {
-              play.setFirst(first);
-            }}
-          />
-        )}
-      </Section>
+      {shows('scroll') && selected.scroll !== undefined && (
+        <ScrollRows play={play} selected={selected} />
+      )}
+      {shows('stay') && selected.stay !== undefined && <StayRow play={play} selected={selected} />}
+      {shows('link') && (
+        <Section title="Link" label="Link">
+          <LinkRows play={play} selected={selected} event="press" />
+          <LinkRows play={play} selected={selected} event="hover" />
+          {selected.frame && (
+            <Switch
+              label="First screen"
+              tip="Play starts from this screen when none is selected"
+              value={selected.first}
+              set={(first) => {
+                play.setFirst(first);
+              }}
+            />
+          )}
+        </Section>
+      )}
     </>
   );
 }

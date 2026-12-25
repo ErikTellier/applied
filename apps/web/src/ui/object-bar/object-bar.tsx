@@ -1,0 +1,333 @@
+// The bar of what is chosen on a board (docs/specs/one-simple-app.md, item 5): by its kind, the settings
+// everyone changes, drawn by the panel's own sections in a card, so that a colour is tried and set as there. A
+// database page's objects have theirs (database-bar.tsx), fetched with the first of them. Nothing while
+// something is moved, written or played: the bar is for what is chosen and at rest.
+import {
+  useCallback,
+  useMemo,
+  useSyncExternalStore,
+  type ReactElement,
+  type ReactNode,
+} from 'react';
+import { isArrowKey } from '../../board/arrows.js';
+import type { BoardEngine } from '../../board/board-engine.js';
+import type { Common, ShownInspector } from '../../board/inspector-state.js';
+import { boardPaints, COLOR_ROW, FILL_ROW } from '../../board/palette-glsl.js';
+import type { DatabaseDesk } from '../../database/editing/desk.js';
+import { LockIcon } from '../action-icons.js';
+import { cssOf } from '../colour-picker.js';
+import { ArrowPath, ArrowStroke } from '../inspector/arrow.js';
+import { ShapeSection } from '../inspector/box.js';
+import { ICONS } from '../inspector/controls.js';
+import { AutoLayoutSection } from '../inspector/frame.js';
+import { CropContext, EditEachContext, RestyleContext } from '../inspector/restyle.js';
+import {
+  AlignSection,
+  colourOf,
+  FillSection,
+  StrokeSection,
+  TextSection,
+  type InspectorActions,
+} from '../inspector/sections.js';
+import { Section } from '../inspector/controls.js';
+import { StrokePanel } from '../inspector/stroke.js';
+import { Swatches } from '../inspector/swatches.js';
+import { TryColourContext } from '../inspector/try-colour.js';
+import { loadedOnce } from '../loaded.js';
+import { PATHS, PathIcon } from '../shell/dock-icons.js';
+import { Bar, type BarItem } from './bar.js';
+import { boxAround, placeBar, type Box } from './place.js';
+
+const databaseBar = loadedOnce(() =>
+  import('./database-bar.js').then((module) => module.DatabaseBar),
+);
+const ignore = (): void => undefined;
+
+/** What the bar uses of the engine (the engine itself fits). */
+type BarEngine = Pick<
+  BoardEngine,
+  'inspector' | 'selection' | 'editor' | 'view' | 'viewport' | 'play' | 'blocks' | 'tryColour'
+>;
+
+/**
+ * ObjectBar
+ *
+ * Args:    engine; desk: a database page's; actions: the panel's; onSettings: opens the panel
+ * Returns: the bar of what is chosen, nothing when nothing is or while it is not at rest
+ */
+export function ObjectBar({
+  engine,
+  desk,
+  actions,
+  onSettings,
+}: {
+  engine: BarEngine;
+  desk: DatabaseDesk | undefined;
+  actions: InspectorActions;
+  onSettings: () => void;
+}): ReactElement | null {
+  const state = useSyncExternalStore(engine.inspector.subscribe, engine.inspector.get);
+  const { playing } = useSyncExternalStore(engine.play.subscribe, engine.play.get);
+  const draft = useSyncExternalStore(engine.blocks.subscribe, engine.blocks.get);
+
+  // Where what is chosen is, worked out again only when it changed: the view alone moves the bar then
+  const box = useMemo<Box | undefined>(
+    () => (state ? boxAround(boxesOf(engine)) : undefined),
+    [engine, state],
+  );
+  // Over a database's object, whose rows go down, and over a value whose slider is under it
+  const over = desk !== undefined || document.querySelector('[data-place="slider"]') !== null;
+  const place = useCallback(
+    (bar: HTMLElement): void => {
+      const at =
+        box && engine.selection.editing === undefined
+          ? placeBar(
+              box,
+              engine.view,
+              engine.viewport,
+              { width: bar.offsetWidth, height: bar.offsetHeight },
+              over,
+            )
+          : undefined;
+      const [left, top] = at ? [`${String(at.left)}px`, `${String(at.top)}px`] : ['-999px', '0'];
+
+      if (bar.style.left !== left || bar.style.top !== top) {
+        bar.style.left = left;
+        bar.style.top = top;
+      }
+    },
+    [box, engine, over],
+  );
+
+  if (!state || !box || playing || draft || ('kind' in state && state.kind === 'pencil')) {
+    return null;
+  }
+
+  return (
+    <TryColourContext value={engine.tryColour}>
+      <RestyleContext.Provider value={actions.onStyle ?? ignore}>
+        <EditEachContext.Provider value={actions.onEditEach}>
+          <CropContext.Provider value={actions.onCrop}>
+            {desk ? (
+              <databaseBar.Slot
+                desk={desk}
+                place={place}
+                selection={state}
+                actions={actions}
+                onSettings={onSettings}
+              />
+            ) : (
+              <Bar
+                key={[...engine.selection.selected].join(' ')}
+                items={itemsOf(state, actions)}
+                place={place}
+                onSettings={onSettings}
+              />
+            )}
+          </CropContext.Provider>
+        </EditEachContext.Provider>
+      </RestyleContext.Provider>
+    </TryColourContext>
+  );
+}
+
+// The boxes of what is chosen, an arrow's being that of its path
+function* boxesOf({ selection, editor }: BarEngine): Generator<Box & { angle?: number }> {
+  for (const key of selection.selected) {
+    if (!isArrowKey(key)) {
+      const fields = editor.fieldsOf(key);
+
+      if (fields) {
+        yield fields;
+      }
+
+      continue;
+    }
+
+    const path = editor.arrowRoute(key);
+
+    for (let at = 0; path && at < path.count; at += 1) {
+      yield { x: path.route[at * 2] ?? 0, y: path.route[at * 2 + 1] ?? 0, width: 0, height: 0 };
+    }
+  }
+}
+
+const Dot = ({ row, paint }: { row: number; paint: Common<number> }): ReactElement =>
+  paint === 'mixed' ? (
+    <span className="object-bar-dot mixed" />
+  ) : (
+    <span className="object-bar-dot" style={{ background: cssOf(boardPaints.rgba(row, paint)) }} />
+  );
+const Ring = ({ paint }: { paint: Common<number> }): ReactElement => (
+  <span
+    className="object-bar-dot ring"
+    style={
+      {
+        '--ring': paint === 'mixed' ? '#8a909b' : cssOf(boardPaints.rgba(COLOR_ROW, paint)),
+      } as object
+    }
+  />
+);
+const Path = ({ d }: { d: string }): ReactElement => <PathIcon d={d} size={18} />;
+
+/**
+ * itemsOf
+ *
+ * Args:    state: what is chosen; actions: the panel's
+ * Returns: its bar's settings, by its kind, five at most
+ */
+export function itemsOf(state: ShownInspector, actions: InspectorActions): BarItem[] {
+  const edit = actions.onEdit;
+
+  if ('locked' in state && state.locked === true) {
+    return [{ label: 'Unlock (Ctrl+Shift+L)', face: <LockIcon />, press: actions.onLock }];
+  }
+
+  const colour = (title: string, paint: Common<number>): ReactNode => (
+    <Section title={title}>
+      <Swatches {...colourOf(paint, edit)} />
+    </Section>
+  );
+
+  if ('kind' in state) {
+    return state.kind === 'pencil'
+      ? []
+      : [
+          {
+            label: 'Stroke',
+            face: <Ring paint={state.color} />,
+            card: <ArrowStroke state={state} edit={edit} />,
+          },
+          {
+            label: 'Path and ends',
+            face: <Path d={PATHS.elbow} />,
+            card: <ArrowPath state={state} edit={edit} />,
+          },
+        ];
+  }
+
+  if (state.strokes) {
+    return [
+      {
+        label: 'Stroke',
+        face: <Ring paint={state.color} />,
+        card: (
+          <StrokePanel
+            color={state.color}
+            width={state.strokeWidth}
+            kind={state.strokeKind}
+            edit={edit}
+          />
+        ),
+      },
+    ];
+  }
+
+  const fill: BarItem = {
+    label: 'Fill',
+    face: <Dot row={FILL_ROW} paint={state.fill} />,
+    card: <FillSection state={state} edit={edit} onPicture={actions.onPictureFill} />,
+  };
+  const stroke: BarItem = {
+    label: 'Stroke',
+    face: <Ring paint={state.strokeColor} />,
+    card: <StrokeSection state={state} edit={edit} />,
+  };
+  const text: BarItem = {
+    label: 'Text',
+    face: <Path d={PATHS.text} />,
+    card: <TextSection state={state} edit={edit} onStyle={actions.onStyle} />,
+  };
+  const align: BarItem[] =
+    state.count > 1
+      ? [
+          {
+            label: 'Align',
+            face: <Path d={PATHS.alignCentre} />,
+            card: <AlignSection actions={actions} />,
+          },
+        ]
+      : [];
+
+  if (state.images) {
+    return [
+      ...align,
+      ...(actions.onCrop && state.looks?.crop === 'yes'
+        ? [{ label: 'Crop', face: <Path d={PATHS.frame} />, press: actions.onCrop }]
+        : []),
+      stroke,
+    ];
+  }
+
+  if (state.icons) {
+    return [
+      ...align,
+      {
+        label: 'Colour',
+        face: <Dot row={COLOR_ROW} paint={state.color} />,
+        card: colour('Colour', state.color),
+      },
+      ...(state.count === 1
+        ? [{ label: 'Replace icon…', face: <ICONS.replace />, press: actions.onReplaceIcon }]
+        : []),
+    ];
+  }
+
+  if (state.cards) {
+    return [
+      ...align,
+      ...(state.portal > 0
+        ? [
+            {
+              label: 'Open page',
+              face: <ICONS.openPage />,
+              press: () => {
+                actions.onPortal?.('open');
+              },
+            },
+          ]
+        : []),
+      fill,
+    ];
+  }
+
+  if (state.texts) {
+    return [...align, text];
+  }
+
+  if (state.frames) {
+    return [
+      ...align,
+      fill,
+      stroke,
+      {
+        label: 'Layout',
+        face: <Path d={PATHS.pageCard} />,
+        card: (
+          <AutoLayoutSection
+            layout={state.layout}
+            more={state.layoutMore}
+            width={state.width}
+            edit={edit}
+          />
+        ),
+      },
+    ];
+  }
+
+  return [
+    ...align,
+    fill,
+    ...(state.notes ? [] : [stroke]),
+    text,
+    ...(state.boxes && state.count === 1
+      ? [
+          {
+            label: 'Shape',
+            face: <Path d={PATHS.rectangle} />,
+            card: <ShapeSection state={state} edit={edit} />,
+          },
+        ]
+      : []),
+  ];
+}

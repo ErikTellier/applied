@@ -31,7 +31,7 @@ import {
   Spacer,
   type MenuEntry,
 } from './controls.js';
-import { useSimplified } from '../shell/mode.js';
+import { useShown } from './settings.js';
 import { COLORS, type InspectorActions } from './shared.js';
 
 const NAMES: Record<EffectKind, string> = {
@@ -70,7 +70,7 @@ export function EffectsSection({
  * Args:    state: the panel's; set: gives the bricks selected a list
  * Returns: the effects: + in its title gives a drop shadow over the others, the Medium one, or alone
  *          in their place when the bricks differ; a row each. Nothing for bricks that take none, nor
- *          in Simplified
+ *          before one is asked for
  */
 export function EffectsList({
   state,
@@ -80,13 +80,13 @@ export function EffectsList({
   set: (list: readonly EffectItem[]) => void;
 }): ReactElement | null {
   const { effects } = state;
-  const simplified = useSimplified();
+  const shows = useShown();
   // The row whose settings are open, by its place in the list; one alone always is
   const [open, setOpen] = useState<number | undefined>(undefined);
   const rows = useRef<HTMLDivElement>(null);
   const [dragged, setDragged] = useState<{ from: number; to: number } | undefined>(undefined);
 
-  if (!effects || simplified) {
+  if (!effects || !shows('effects')) {
     return null;
   }
 

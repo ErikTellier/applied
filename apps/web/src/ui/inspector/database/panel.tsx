@@ -18,7 +18,13 @@ import { RelationPanel } from './relation.js';
 import { TablePanel } from './table.js';
 import { TypePanel } from './types.js';
 import { ViewPanel } from './view.js';
+import { WithSettings } from '../settings.js';
+import { DATABASE_SETTINGS, type DatabaseAbout } from './settings.js';
+import { SlipLines } from './slip-lines.js';
 import './panel.css';
+
+// What the table of settings is about when it has none to offer
+const NOTHING: DatabaseAbout = { kind: 'group', purpose: '', state: 'inPlace' };
 
 /**
  * DatabasePanel
@@ -55,6 +61,10 @@ export function DatabasePanel({
   const column = table?.def.columns.find(({ id }) => id === state.column);
   // The key it was selected by: saved, a block has another, and what is being written stays there
   const at = target?.key;
+
+  const about: DatabaseAbout | undefined = column
+    ? { ...column, kind: 'column' }
+    : (block?.def ?? relation?.def ?? group?.def);
 
   const head: { name: string; kind: string; icon?: IconName } = column
     ? {
@@ -103,32 +113,39 @@ export function DatabasePanel({
         kind={head.kind}
         onHide={onHide}
       />
-      {locked ? (
-        <LockedSection onLock={actions.onLock} />
-      ) : column && table ? (
-        <ColumnPanel
-          key={`${String(at)} ${String(column.id)}`}
-          desk={desk}
-          block={table}
-          column={column}
-          named={named}
-          model={model}
-        />
-      ) : table ? (
-        <TablePanel key={at} desk={desk} block={table} model={model} named={named} />
-      ) : type ? (
-        <TypePanel key={at} desk={desk} block={type} named={named} />
-      ) : view ? (
-        <ViewPanel key={at} desk={desk} block={view} model={model} named={named} />
-      ) : relation ? (
-        <RelationPanel desk={desk} relation={relation} model={model} />
-      ) : group ? (
-        <GroupPanel key={at} desk={desk} group={group} model={model} />
-      ) : (
-        <AlignSection actions={actions} />
-      )}
-      {/* A column is not on the board by itself: it has its own place, in its table */}
-      {!column && <ArrangeSection state={selection} locked={locked} actions={actions} />}
+      <SlipLines desk={desk} state={state} />
+      <WithSettings
+        about={`${at ?? ''} ${String(column?.id)}`}
+        settings={about && !locked ? DATABASE_SETTINGS : []}
+        of={about ?? NOTHING}
+      >
+        {locked ? (
+          <LockedSection onLock={actions.onLock} />
+        ) : column && table ? (
+          <ColumnPanel
+            key={`${String(at)} ${String(column.id)}`}
+            desk={desk}
+            block={table}
+            column={column}
+            named={named}
+            model={model}
+          />
+        ) : table ? (
+          <TablePanel key={at} desk={desk} block={table} model={model} named={named} />
+        ) : type ? (
+          <TypePanel key={at} desk={desk} block={type} named={named} />
+        ) : view ? (
+          <ViewPanel key={at} desk={desk} block={view} model={model} named={named} />
+        ) : relation ? (
+          <RelationPanel desk={desk} relation={relation} model={model} />
+        ) : group ? (
+          <GroupPanel key={at} desk={desk} group={group} model={model} />
+        ) : (
+          <AlignSection actions={actions} />
+        )}
+        {/* A column is not on the board by itself: it has its own place, in its table */}
+        {!column && <ArrangeSection state={selection} locked={locked} actions={actions} />}
+      </WithSettings>
     </div>
   );
 }

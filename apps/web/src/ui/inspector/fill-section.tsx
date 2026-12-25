@@ -1,6 +1,6 @@
 // The Fill section (docs/specs/inspector-figma.md): a box's fills laid one over another, each a colour,
 // a gradient (docs/specs/inspector-looks.md) or the picture that fills it
-// (docs/specs/shadow-and-image-fill.md); its first colour as swatches in Simplified.
+// (docs/specs/shadow-and-image-fill.md); its first colour as swatches until more is used or asked for.
 import { useCallback, useRef, useState, type ReactElement } from 'react';
 import type { Fill } from '@applied/contracts/style-more';
 import {
@@ -33,11 +33,11 @@ import {
 import { FILL_ROW } from '../../board/palette-glsl.js';
 import { PageColours } from '../colour-picker.js';
 import { loadedOnce } from '../loaded.js';
-import { useSimplified } from '../shell/mode.js';
 import { fillCss } from './fill-css.js';
 import { ColourKindIcon, CropIcon, LinearKindIcon, RadialKindIcon } from './look-icons.js';
 import { LookList } from './look-list.js';
 import { useCrop, useRestyle } from './restyle.js';
+import { useShown } from './settings.js';
 import { Swatches } from './swatches.js';
 import { type Edit, FILLS } from './shared.js';
 
@@ -64,7 +64,8 @@ const KINDS: readonly IconChoice<PaintedKind>[] = [
  *          its swatch opening what it is made of (a colour, a gradient, "Picture…"), its value, its
  *          opacity, an eye and a −; + lays one over them. Boxes whose one colour alone differs keep
  *          one row, its colour "Mixed"; lists that differ read "Mixed", + then replacing them. In
- *          Simplified, the first fill's colour as swatches, − in the title
+ *          short, as it is until more is used or asked for, the first fill's colour as swatches, − in
+ *          the title
  */
 export function FillSection({
   state,
@@ -76,8 +77,9 @@ export function FillSection({
   edit: Edit;
   dots?: boolean;
   onPicture?: ((file: File) => void) | undefined;
-}): ReactElement {
-  const simplified = useSimplified();
+}): ReactElement | null {
+  const shows = useShown();
+  const more = shows('fillMore');
   const restyle = useRestyle();
   const { opacity, looks } = state;
   // The boxes take one colour each, in their columns: set there, as they always were
@@ -90,7 +92,7 @@ export function FillSection({
   const choosePicture = (): void => {
     file.current?.click();
   };
-  // The first fill's colour, a gradient's being its first stop's: what Simplified and the dots set
+  // The first fill's colour, a gradient's being its first stop's: what the swatches and the dots set
   const [first] = fills ?? [];
   const firstColour = first && isGradient(first) ? (first.stops[0]?.color ?? 0) : state.fill;
   const setFirst = (paint: number): void => {
@@ -111,6 +113,11 @@ export function FillSection({
     icon: <PlusIcon />,
   };
 
+  // One taken away has no section: it is asked for
+  if (gone && !shows('fill')) {
+    return null;
+  }
+
   return (
     <Section
       title="Fill"
@@ -122,7 +129,7 @@ export function FillSection({
               edit('lookOpacity', 100);
             }}
           />
-        ) : simplified && opacity !== undefined ? (
+        ) : !more && opacity !== undefined ? (
           <IconButton
             label="Remove the fill"
             icon={<MinusIcon />}
@@ -134,7 +141,7 @@ export function FillSection({
               }
             }}
           />
-        ) : !simplified && looks && opacity !== undefined && (fills ?? apart) ? (
+        ) : looks && opacity !== undefined && (fills ?? apart) ? (
           <IconButton
             {...add}
             disabled={full ? `${String(MOST_FILLS)} fills at most` : undefined}
@@ -149,7 +156,7 @@ export function FillSection({
         ) : undefined
       }
     >
-      {simplified && !gone && (
+      {!more && !gone && (
         <Swatches
           label="Fill"
           field="fill"
@@ -157,13 +164,14 @@ export function FillSection({
           entries={FILLS}
           palette="Fill colors"
           prefix="Fill"
+          tries="fill"
           set={setFirst}
         />
       )}
-      {!simplified && dots && !gone && !apart && (
+      {more && dots && !gone && !apart && (
         <PageColours row={FILL_ROW} field="fill" value={firstColour} onPick={setFirst} />
       )}
-      {!simplified && dots && !gone && !apart && (
+      {more && dots && !gone && !apart && (
         <div role="group" aria-label="Note colours" className="insp-dots">
           {FILLS.map((entry, index) => (
             <button
@@ -180,7 +188,7 @@ export function FillSection({
           ))}
         </div>
       )}
-      {!simplified && onPicture && (
+      {more && onPicture && (
         <input
           ref={file}
           type="file"
@@ -197,8 +205,8 @@ export function FillSection({
           }}
         />
       )}
-      {!simplified && apart && <p className="insp-muted look-mixed">Mixed</p>}
-      {!simplified && !gone && fills && (
+      {more && apart && <p className="insp-muted look-mixed">Mixed</p>}
+      {more && !gone && fills && (
         <FillRows
           fills={fills}
           state={state}
@@ -206,10 +214,10 @@ export function FillSection({
           choosePicture={onPicture && choosePicture}
         />
       )}
-      {!simplified && !gone && !fills && !apart && state.picture && (
+      {more && !gone && !fills && !apart && state.picture && (
         <PictureRow picture={state.picture} edit={edit} choose={choosePicture} />
       )}
-      {!simplified && !gone && !fills && !apart && (
+      {more && !gone && !fills && !apart && (
         <ColourRow
           label="Fill"
           field="fill"

@@ -922,6 +922,27 @@ export class BoardEditor {
   }
 
   /**
+   * showArrow
+   *
+   * Args:    key: an arrow's; patch: fields shown otherwise
+   * Purpose: a colour tried on it, drawn at once: nothing is sent
+   */
+  showArrow(key: string, patch: Partial<PageArrow>): void {
+    const held = this.arrows.get(key)
+      ? key
+      : key.startsWith('a#')
+        ? this.arrows.byIdOf(Number(key.slice(2)))?.key
+        : undefined;
+    const entry = held === undefined ? undefined : this.arrows.get(held);
+
+    if (held !== undefined && entry?.fields) {
+      this.arrows.put(held, entry.id, { ...entry.fields, ...patch }, 0);
+      this.touch(held);
+      this.onChange();
+    }
+  }
+
+  /**
    * keep
    *
    * Args:    name: a brick's key, or an arrow's, that the server is about to write

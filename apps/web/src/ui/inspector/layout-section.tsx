@@ -1,6 +1,6 @@
 // The Layout section (docs/specs/inspector-figma.md): W, H, X, Y, the angle and a quarter turn, a
-// rectangle's corners, slant and points, and what a child asks of its frame's layout. Simplified keeps
-// the corners alone (CornerChoices; docs/specs/layers-and-modes.md, item 4).
+// rectangle's corners, slant and points, and what a child asks of its frame's layout. The size is always
+// there, the rest once used or asked for (settings.tsx).
 import { useState, type ReactElement } from 'react';
 import { MAX_BRICK_SIDE, SIZING_FILL, SIZING_FIXED, SIZING_HUG } from '@applied/contracts/brick';
 import {
@@ -11,13 +11,7 @@ import {
   ALIGN_START,
   MAX_GRID_COLUMNS,
 } from '@applied/contracts/layout-more';
-import {
-  FIGURE_NONE,
-  figureRounds,
-  MAX_POINTS,
-  MAX_SLANT,
-  PILL_RADIUS,
-} from '@applied/contracts/look';
+import { FIGURE_NONE, MAX_POINTS, MAX_SLANT, PILL_RADIUS } from '@applied/contracts/look';
 import type { BrickFields } from '@applied/contracts/change';
 import type { Corners } from '@applied/contracts/corners';
 import { FLIP_ACROSS, FLIP_DOWN, MAX_CORNER, type StyleMore } from '@applied/contracts/style-more';
@@ -43,10 +37,11 @@ import {
   type IconChoice,
   type MenuEntry,
 } from './controls.js';
-import { useSimplified } from '../shell/mode.js';
+import { rounds } from './corners.js';
 import { PinsRow } from './pins.js';
 import { CORNER_ICONS, CornersApartIcon, FlipAcrossIcon, FlipDownIcon } from './look-icons.js';
 import { eachOf, useEditEach, useRestyle, useRestyleEach } from './restyle.js';
+import { useShown } from './settings.js';
 import { type Edit, percents } from './shared.js';
 
 /** A rectangle's corners as icons, presets of their radius in units (docs/specs/shape-settings.md). */
@@ -149,33 +144,39 @@ const ALIGN_SELF = [
   { label: 'Fill', value: ALIGN_FILL, icon: <AlignStretchIcon /> },
 ];
 
-// The bounds that are set, under W and H: a row for the width's, one for the height's
-function BoundRows({ child, edit }: { child: ChildState; edit: Edit }): ReactElement {
+// The bounds, under W and H: a row for the width's, one for the height's; 0 reads None
+function BoundRows({
+  child,
+  state,
+  edit,
+}: {
+  child: ChildState;
+  state: InspectorState;
+  edit: Edit;
+}): ReactElement {
+  const sides = { Width: state.width, Height: state.height };
+
   return (
     <>
-      {(['Width', 'Height'] as const).map((side) => {
-        const set = BOUNDS[side].filter(({ property }) => child[property] !== 0);
-
-        return set.length === 0 ? null : (
-          <Row key={side}>
-            {set.map(({ property, label, icon }) => (
-              <NumberField
-                key={property}
-                label={label}
-                lead={icon}
-                value={child[property]}
-                min={0}
-                max={MAX_BRICK_SIDE}
-                set={(value) => {
-                  edit(property, value);
-                }}
-              />
-            ))}
-            {set.length === 1 && <span className="insp-grow" />}
-            <Spacer />
-          </Row>
-        );
-      })}
+      {(['Width', 'Height'] as const).map((side) => (
+        <Row key={side}>
+          {BOUNDS[side].map(({ property, label, icon }) => (
+            <NumberField
+              key={property}
+              label={label}
+              lead={icon}
+              value={child[property]}
+              min={0}
+              max={MAX_BRICK_SIDE}
+              auto={{ label: 'None', from: sides[side] === 'mixed' ? 0 : (sides[side] ?? 0) }}
+              set={(value) => {
+                edit(property, value);
+              }}
+            />
+          ))}
+          <Spacer />
+        </Row>
+      ))}
     </>
   );
 }
@@ -183,9 +184,11 @@ function BoundRows({ child, edit }: { child: ChildState; edit: Edit }): ReactEle
 // What a child asks of its frame's layout: the cells of a grid it takes, and where it lies apart from
 // the others
 function ChildRows({ child, edit }: { child: ChildState; edit: Edit }): ReactElement {
+  const shows = useShown();
+
   return (
     <>
-      {child.spanColumns !== undefined && child.spanRows !== undefined && (
+      {shows('span') && child.spanColumns !== undefined && child.spanRows !== undefined && (
         <Row>
           <NumberField
             label="Columns taken"
@@ -210,7 +213,7 @@ function ChildRows({ child, edit }: { child: ChildState; edit: Edit }): ReactEle
           <Spacer />
         </Row>
       )}
-      {child.align !== undefined && (
+      {shows('alignSelf') && child.align !== undefined && (
         <Row>
           <IconChoices
             label="Align in the frame"
@@ -225,15 +228,6 @@ function ChildRows({ child, edit }: { child: ChildState; edit: Edit }): ReactEle
       )}
     </>
   );
-}
-
-// Whether the bricks have corners to round: a rectangle's outline that has some, or a frame
-function rounds(state: InspectorState): boolean {
-  const form = typeof state.form === 'number' ? SHAPE_FORMS[state.form] : undefined;
-
-  return state.rectangles
-    ? state.form !== DOT_FORM && figureRounds(form?.figure ?? FIGURE_NONE)
-    : state.rounded;
 }
 
 /**
@@ -320,7 +314,8 @@ function CornerFields({ corners }: { corners: Common<Corners> }): ReactElement {
 
 // What applies to the whole object (docs/specs/inspector-looks.md, items 6 and 8): its opacity, with
 // what it holds, and its flips
-function WholeRow({ looks }: { looks: LookState }): ReactElement {
+function WholeRow({ looks }: { looks: LookState }): ReactElement | null {
+  const shows = useShown();
   const restyle = useRestyle();
   const opacityEach = useRestyleEach(
     (style) => style.opacity ?? 100,
@@ -328,23 +323,30 @@ function WholeRow({ looks }: { looks: LookState }): ReactElement {
       style: { ...style, opacity: Math.min(100, Math.max(0, Math.round(percent))) },
     }),
   );
-  const { flip, opacity } = looks;
+  const { opacity } = looks;
+  const flip = shows('flip') ? looks.flip : undefined;
+
+  if (!shows('opacity') && flip === undefined) {
+    return null;
+  }
 
   return (
     <Row>
-      <NumberField
-        label="Opacity"
-        lead={<ICONS.opacity />}
-        value={opacity}
-        unit=" %"
-        min={0}
-        max={100}
-        presets={percents([100, 75, 50, 25])}
-        set={(percent) => {
-          restyle((style) => ({ style: { ...style, opacity: percent } }));
-        }}
-        each={opacityEach}
-      />
+      {shows('opacity') && (
+        <NumberField
+          label="Opacity"
+          lead={<ICONS.opacity />}
+          value={opacity}
+          unit=" %"
+          min={0}
+          max={100}
+          presets={percents([100, 75, 50, 25])}
+          set={(percent) => {
+            restyle((style) => ({ style: { ...style, opacity: percent } }));
+          }}
+          each={opacityEach}
+        />
+      )}
       <span className="insp-whole">
         {(flip === undefined ? [] : FLIPS).map(({ label, value, icon }) => (
           <IconButton
@@ -375,7 +377,6 @@ const FLIPS = [
  *   - state, edit: the panel's
  *   - lock:        whether the ratio lock is offered (not for a free text)
  *   - turns:       whether the bricks turn (a frame does not): the angle's row
- *   - original:    a picture's Original proportions, pressed
  *   - corners:     whether a rectangle's corners, slant and points, or a frame's corners, are
  *                  offered here
  *
@@ -384,30 +385,28 @@ const FLIPS = [
  *          its menu: docs/specs/frame-sizing.md; the bounds set there under them, then the cells it
  *          takes and its own alignment: docs/specs/layouts-without-limits.md, step 4); the pins of
  *          a child no layout places (docs/specs/inspector-looks.md, item 18); the angle and a quarter turn; a rectangle's
- *          corners as a field and four icons, then its slant and points; beside a frame's corners,
+ *          corners as a field, then its slant and points; beside a frame's corners,
  *          whether it clips what it holds (docs/specs/layouts-without-limits.md, item 12); the
  *          corners one by one behind a button, the whole object's opacity and its flips
- *          (docs/specs/inspector-looks.md); nothing in Simplified
+ *          (docs/specs/inspector-looks.md). W and H alone are always shown, the rest as useShown says
  */
 export function LayoutSection({
   state,
   edit,
   lock = true,
   turns = true,
-  original,
   corners = false,
 }: {
   state: InspectorState;
   edit: Edit;
   lock?: boolean;
   turns?: boolean;
-  original?: (() => void) | undefined;
   corners?: boolean;
-}): ReactElement | null {
+}): ReactElement {
   // The lock's own state, its default by kind (a picture and an icon keep their ratio)
   const [ratio, setRatio] = useState(state.ratio);
   const editEach = useEditEach();
-  const simplified = useSimplified();
+  const shows = useShown();
   const { looks } = state;
   // Opened by its button, and from the start for corners set one by one
   const [byCorner, setByCorner] = useState<boolean | undefined>(undefined);
@@ -418,13 +417,10 @@ export function LayoutSection({
   const form = typeof state.form === 'number' ? SHAPE_FORMS[state.form] : undefined;
   const figure = form?.figure ?? FIGURE_NONE;
   const outlined = corners && state.rectangles && state.form !== DOT_FORM;
-  const rounded = corners && rounds(state);
-  const slanted = outlined && figure === FIGURE_NONE;
-
-  // Its settings are numbers: Simplified has none of them
-  if (simplified) {
-    return null;
-  }
+  const rounded = shows('radius') && corners && rounds(state);
+  const slanted = shows('slant') && outlined && figure === FIGURE_NONE;
+  const angled = shows('angle') && turns;
+  const clips = shows('clip') && !turns && state.clip !== undefined;
 
   return (
     <Section title="Layout">
@@ -476,50 +472,54 @@ export function LayoutSection({
           <Spacer />
         )}
       </Row>
-      {state.child && <BoundRows child={state.child} edit={edit} />}
-      <Row>
-        <NumberField
-          label="X"
-          lead="X"
-          value={state.x}
-          min={-1_000_000_000}
-          max={1_000_000_000}
-          set={(value) => {
-            edit('x', value);
-          }}
-          each={eachOf(editEach, 'x')}
-        />
-        <NumberField
-          label="Y"
-          lead="Y"
-          value={state.y}
-          min={-1_000_000_000}
-          max={1_000_000_000}
-          set={(value) => {
-            edit('y', value);
-          }}
-          each={eachOf(editEach, 'y')}
-        />
-        {state.absolute === undefined ? (
-          <Spacer />
-        ) : (
-          <IconButton
-            label="Absolute position"
-            icon={<ICONS.absolute />}
-            pressed={state.absolute === true}
-            press={() => {
-              edit('absolute', state.absolute !== true);
+      {shows('bounds') && state.child && (
+        <BoundRows child={state.child} state={state} edit={edit} />
+      )}
+      {shows('position') && (
+        <Row>
+          <NumberField
+            label="X"
+            lead="X"
+            value={state.x}
+            min={-1_000_000_000}
+            max={1_000_000_000}
+            set={(value) => {
+              edit('x', value);
             }}
+            each={eachOf(editEach, 'x')}
           />
-        )}
-      </Row>
+          <NumberField
+            label="Y"
+            lead="Y"
+            value={state.y}
+            min={-1_000_000_000}
+            max={1_000_000_000}
+            set={(value) => {
+              edit('y', value);
+            }}
+            each={eachOf(editEach, 'y')}
+          />
+          {state.absolute === undefined ? (
+            <Spacer />
+          ) : (
+            <IconButton
+              label="Absolute position"
+              icon={<ICONS.absolute />}
+              pressed={state.absolute === true}
+              press={() => {
+                edit('absolute', state.absolute !== true);
+              }}
+            />
+          )}
+        </Row>
+      )}
       {state.child && <ChildRows child={state.child} edit={edit} />}
-      {state.pinAcross !== undefined && state.pinDown !== undefined && (
+      {shows('pins') && state.pinAcross !== undefined && state.pinDown !== undefined && (
         <PinsRow across={state.pinAcross} down={state.pinDown} edit={edit} />
       )}
-      {(turns || rounded || original) && (
+      {(angled || rounded || clips) && (
         <Row>
-          {turns && (
+          {angled && (
             <NumberField
               label="Angle"
               lead={<ICONS.angle />}
@@ -553,21 +553,8 @@ export function LayoutSection({
               each={eachOf(editEach, 'lookCorners')}
             />
           )}
-          {original && (
-            <button
-              type="button"
-              className="insp-field insp-button-field"
-              aria-label="Original proportions"
-              title="Original proportions"
-              onClick={original}
-            >
-              <span className="insp-lead" aria-hidden="true">
-                <ICONS.original />
-              </span>
-              Original
-            </button>
-          )}
-          {turns ? (
+          {!angled && !rounded && <span className="insp-grow" />}
+          {angled ? (
             <IconButton
               label="Turn a quarter right"
               icon={<ICONS.turn />}
@@ -575,7 +562,7 @@ export function LayoutSection({
                 edit('turnBy', 0.25);
               }}
             />
-          ) : state.clip !== undefined ? (
+          ) : clips ? (
             <IconButton
               label="Clip content"
               icon={<ICONS.clip />}
@@ -589,21 +576,17 @@ export function LayoutSection({
           )}
         </Row>
       )}
-      {rounded && (
+      {rounded && looks?.corners && (
         <Row>
-          <CornerChoices state={state} edit={edit} />
-          {looks?.corners ? (
-            <IconButton
-              label="Corners one by one"
-              icon={<CornersApartIcon />}
-              pressed={apart}
-              press={() => {
-                setByCorner(!apart);
-              }}
-            />
-          ) : (
-            <Spacer />
-          )}
+          <span className="insp-grow" />
+          <IconButton
+            label="Corners one by one"
+            icon={<CornersApartIcon />}
+            pressed={apart}
+            press={() => {
+              setByCorner(!apart);
+            }}
+          />
         </Row>
       )}
       {rounded && apart && looks?.corners && <CornerFields corners={looks.corners} />}

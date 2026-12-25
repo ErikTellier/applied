@@ -15,6 +15,7 @@ import { IconButton, IconChoices, MinusIcon, PlusIcon, Section, Switch } from '.
 import { colourOf } from '../shared.js';
 import { Swatches } from '../swatches.js';
 import { AccessSection } from './access.js';
+import { Part } from '../settings.js';
 import { useOpenLine } from './open-line.js';
 import {
   Arrow,
@@ -24,6 +25,7 @@ import {
   Labelled,
   levels,
   None,
+  SchemaRow,
   StateRow,
   TextRow,
 } from './parts.js';
@@ -48,6 +50,7 @@ export function BlockColour({
   return (
     <Swatches
       {...colourOf(block.color, () => undefined)}
+      tries={undefined}
       set={(color) => {
         desk.setColour(block.key, color);
       }}
@@ -84,53 +87,65 @@ export function TablePanel({
         }}
       />
       <Section title="Table">
-        <TextRow
-          label="Schema"
+        <SchemaRow
           value={def.schema}
-          hint="None"
           set={(schema) => {
             desk.setNamed(key, { schema });
           }}
         />
-        <Labelled label="Shows">
-          <IconChoices
-            label="Shows"
-            value={def.level ?? model.level}
-            choices={LEVELS}
-            choose={(level) => {
-              desk.setTable(key, (now) => ({ ...now, level }));
-            }}
-          />
-          {def.level !== null && (
-            <IconButton
-              label="Shown as the page"
-              icon={<MinusIcon />}
-              press={() => {
-                desk.setTable(key, (now) => ({ ...now, level: null }));
+        <Part part="level">
+          <Labelled label="Shows">
+            <IconChoices
+              label="Shows"
+              value={def.level ?? model.level}
+              choices={LEVELS}
+              choose={(level) => {
+                desk.setTable(key, (now) => ({ ...now, level }));
               }}
             />
-          )}
-        </Labelled>
-        <StateRow
-          value={def.state}
-          set={(state) => {
-            desk.setNamed(key, { state });
-          }}
-        />
+            {def.level !== null && (
+              <IconButton
+                label="Shown as the page"
+                icon={<MinusIcon />}
+                press={() => {
+                  desk.setTable(key, (now) => ({ ...now, level: null }));
+                }}
+              />
+            )}
+          </Labelled>
+        </Part>
+        <Part part="state">
+          <StateRow
+            value={def.state}
+            set={(state) => {
+              desk.setNamed(key, { state });
+            }}
+          />
+        </Part>
         <BlockColour desk={desk} block={block} />
       </Section>
-      <Indexes desk={desk} table={key} def={def} />
-      <Rules desk={desk} table={key} def={def} />
-      <Triggers {...lines} />
-      <AccessSection
-        desk={desk}
-        of={{ block: key }}
-        rights={def.rights}
-        columns={def.columns.map(({ id, name }) => ({ value: id, name }))}
-        open={open}
-        toggle={toggle}
-      />
-      <Rows {...lines} />
+      <Part part="indexes">
+        <Indexes desk={desk} table={key} def={def} />
+      </Part>
+      <Part part="rules">
+        <Rules desk={desk} table={key} def={def} />
+      </Part>
+      <Part part="triggers">
+        <Triggers {...lines} />
+      </Part>
+      <Part part="access">
+        <AccessSection
+          desk={desk}
+          of={{ block: key }}
+          rights={def.rights}
+          columns={def.columns.map(({ id, name }) => ({ value: id, name }))}
+          open={open}
+          toggle={toggle}
+        />
+      </Part>
+      <Part part="rows">
+        <Rows {...lines} />
+      </Part>
     </>
   );
 }

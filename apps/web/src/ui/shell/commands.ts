@@ -49,10 +49,11 @@ import {
   HideIcon,
   ListsIcon,
   RedoIcon,
-  SlidersIcon,
+  InspectorIcon,
   UndoIcon,
   ZoomActualIcon,
 } from '../icons.js';
+import { PlayIcon } from './play-icons.js';
 
 /** The tooltip of a button whose work is not there yet. */
 export const SOON = 'Coming soon';
@@ -99,7 +100,8 @@ export type RibbonAction =
   | 'fitAll'
   | 'fitSelection'
   | 'toggleLists'
-  | 'toggleMode'
+  | 'togglePanel'
+  | 'play'
   | 'hideInterface'
   | 'checkUpdates'
   | 'installUpdate';
@@ -223,7 +225,8 @@ const WIDTH_NAMES = ['Fine', 'Medium', 'Bold'] as const;
  */
 export const FIXED: readonly RibbonCommand[] = [
   fixed('Pages', 'toggleLists', 'Hide the tree (Ctrl+Shift+\\)', ListsIcon),
-  fixed('Pages', 'toggleMode', 'Advanced mode (Ctrl+Shift+A)', SlidersIcon),
+  fixed('Pages', 'togglePanel', 'Show or hide the inspector (Ctrl+I)', InspectorIcon),
+  fixed('Pages', 'play', 'Play (Ctrl+Alt+P)', PlayIcon),
   fixed('Go', 'back', 'Back (Alt+Left)', BackIcon),
   fixed('Go', 'forward', 'Forward (Alt+Right)', ForwardIcon),
   fixed('History', 'undo', 'Undo (Ctrl+Z)', UndoIcon),

@@ -43,7 +43,6 @@ import {
   TRACK_SHARED,
 } from '@applied/contracts/layout-more';
 import type { Common } from '../../board/inspector-state.js';
-import { useSimplified } from '../shell/mode.js';
 import {
   AlignEndIcon,
   AlignMiddleIcon,
@@ -78,6 +77,7 @@ import {
   type Edit,
   type PanelProps,
 } from './sections.js';
+import { useShown } from './settings.js';
 
 /** A layout's modes, by value, drawn as what they do (docs/specs/container-layout.md). */
 const LAYOUT_MODES = [
@@ -141,10 +141,11 @@ const named = (names: readonly string[], values: readonly number[]): Preset[] =>
  * Returns: the modes as icons, and with one its settings: the gap, the padding (by side behind its
  *          button, as from the start when they differ); where a Row's or a Column's children are
  *          packed and whether it wraps, with the gap between its lines; a Grid's columns, their
- *          widths behind a button; a graph's direction; the children's alignment. In Simplified, the
- *          modes, the gap, the padding, a Grid's columns and a graph's direction
+ *          widths behind a button; a graph's direction; the children's alignment. The modes, the gap,
+ *          the padding, a Grid's columns and a graph's direction are always shown, the rest as useShown
+ *          says
  */
-function AutoLayoutSection({
+export function AutoLayoutSection({
   layout,
   more: moreText,
   width,
@@ -155,14 +156,13 @@ function AutoLayoutSection({
   width: Common<number>;
   edit: Edit;
 }): ReactElement {
-  const simplified = useSimplified();
-  const [bySide, setBySide] = useState<boolean | undefined>(undefined);
+  const shows = useShown();
   const shown = layout === 'mixed' || moreText === 'mixed' ? undefined : unpackLayout(layout);
   const mode = layout === 'mixed' ? 'mixed' : unpackLayout(layout).mode;
   const more = moreText === 'mixed' ? NO_MORE : parseMore(moreText);
   const graph = typeof mode === 'number' && isGraphMode(mode);
   const gaps = graph ? named(GRAPH_GAP_NAMES, GRAPH_GAPS) : named(GAP_NAMES, LAYOUT_GAPS);
-  const line = !simplified && (mode === LAYOUT_ROW || mode === LAYOUT_COLUMN);
+  const line = shows('distribute') && (mode === LAYOUT_ROW || mode === LAYOUT_COLUMN);
   const lineGap = shown && (
     <NumberField
       label="Line gap"
@@ -179,7 +179,6 @@ function AutoLayoutSection({
   const pads = shown && paddingsOf(shown, more);
   const even =
     pads && pads.left === pads.right && pads.left === pads.top && pads.left === pads.bottom;
-  const sides = !simplified && (bySide ?? even === false);
 
   return (
     <Section title="Auto layout">
@@ -218,18 +217,8 @@ function AutoLayoutSection({
                 edit('layoutPadding', padding);
               }}
             />
-            {!simplified && (
-              <IconButton
-                label="Padding by side"
-                icon={<ICONS.padSides />}
-                pressed={sides}
-                press={() => {
-                  setBySide(!sides);
-                }}
-              />
-            )}
           </Row>
-          {sides &&
+          {shows('padSides') &&
             PAD_ROWS.map((row) => (
               <Row key={row[0].side}>
                 {row.map(({ label, side, property, icon }) => (
@@ -287,8 +276,10 @@ function AutoLayoutSection({
                   edit('layoutColumns', columns);
                 }}
               />
-              {simplified ? <span className="insp-grow" /> : lineGap}
-              {!simplified && <ColumnWidths layout={shown} more={more} width={width} edit={edit} />}
+              {shows('lineGap') ? lineGap : <span className="insp-grow" />}
+              {shows('tracks') && (
+                <ColumnWidths layout={shown} more={more} width={width} edit={edit} />
+              )}
             </Row>
           )}
           {(shown.mode === LAYOUT_TREE || shown.mode === LAYOUT_LAYERS) && (
@@ -301,10 +292,9 @@ function AutoLayoutSection({
                   edit('layoutDirection', direction);
                 }}
               />
-              {!simplified && <Spacer />}
             </Row>
           )}
-          {!graph && !simplified && (
+          {!graph && shows('children') && (
             <Row>
               <IconChoices
                 label="Children"
@@ -415,12 +405,9 @@ function ColumnWidths({
  * FramePanel
  *
  * Args:    see PanelProps
- * Returns: a frame's sections in the canvas's order; in Simplified, its corners in place of its
- *          Layout
+ * Returns: a frame's sections in the canvas's order
  */
 export function FramePanel({ state, edit, actions }: PanelProps): ReactElement {
-  const simplified = useSimplified();
-
   return (
     <>
       <AutoLayoutSection
@@ -429,11 +416,9 @@ export function FramePanel({ state, edit, actions }: PanelProps): ReactElement {
         width={state.width}
         edit={edit}
       />
-      {simplified && (
-        <Section title="Shape">
-          <CornerChoices state={state} edit={edit} />
-        </Section>
-      )}
+      <Section title="Shape">
+        <CornerChoices state={state} edit={edit} />
+      </Section>
       <LayoutSection state={state} edit={edit} turns={false} corners />
       <FillSection state={state} edit={edit} />
       <StrokeSection state={state} edit={edit} />

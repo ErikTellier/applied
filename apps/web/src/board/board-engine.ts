@@ -158,7 +158,7 @@ import { type Restyle, styleEdits } from './style-edits.js';
 import { isPinProperty, pinEdits } from './pin-edits.js';
 import { BoardPlay } from './board-play.js';
 import { lookStateOf } from './look-state.js';
-import { mode } from '../ui/shell/mode.js';
+import { ColourPreview, type TriedColour } from './colour-preview.js';
 import { newPageTarget } from '../ui/shell/page-tree-rows.js';
 import { setPipetteBoard } from '../ui/pipette-board.js';
 import { arrowKeyOf, arrowTarget, isArrowKey } from './arrows.js';
@@ -414,6 +414,9 @@ export interface BoardEngine {
   setUiHidden: (hidden: boolean) => void;
   rename: (title: string) => Promise<void>;
   edit: (property: InspectorProperty, value: number | boolean) => void;
+  /** A colour property tried on the objects selected, given back without a paint: nothing is sent
+   * (docs/specs/one-simple-app.md, item 5). */
+  tryColour: (property: TriedColour, paint?: number) => void;
   /** Ctrl+Alt+C: the look of the object selected alone copied, false when there is none;
    * Ctrl+Alt+V: that look put on every brick selected, one step; whether a look is held
    * (docs/specs/variables-and-prefabs.md, item 7). */
@@ -826,8 +829,18 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   // brick is), hidden while they move
   // Whether an undo is being applied: it selects its bricks next, which refreshes the inspector
   let reverting = false;
+  const preview = new ColourPreview({
+    fieldsOf: (key) => editor.fieldsOf(editor.keyNow(key)),
+    arrowOf: (key) => editor.arrowOf(key),
+    show: (key, fields) => {
+      editor.show(key, fields);
+    },
+    showArrow: (key, fields) => {
+      editor.showArrow(key, fields);
+    },
+  });
   const refreshInspector = (): void => {
-    if (reverting) {
+    if (reverting || preview.on) {
       return;
     }
 
@@ -2434,6 +2447,8 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   };
 
   const edit = (property: InspectorProperty, value: number | boolean): void => {
+    preview.clear();
+
     // The Pencil's card sets what its next line takes
     if (shell.get().tool === 'pencil') {
       const settings = pencil.settings;
@@ -2648,6 +2663,20 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     if (changes.length > 0) {
       history.apply(changes);
     }
+  };
+
+  // A colour tried while the pointer is over it, given back without one (colour-preview.ts)
+  const tryColour = (property: TriedColour, paint?: number): void => {
+    if (paint === undefined) {
+      preview.clear();
+      refreshInspector();
+      return;
+    }
+
+    preview.show([
+      ...inspectorEdits(picked(), property, paint, renderer.measure),
+      ...arrowInspectorEdits(pickedArrows(), property, paint),
+    ]);
   };
 
   // A text style's values copied into the texts selected, in one step
@@ -4287,15 +4316,9 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
         return true;
       }
 
-      // Ctrl+Alt+P: Play, in Advanced alone as its button is (docs/specs/variables-and-prefabs.md,
-      // item 34); elsewhere it says so
+      // Ctrl+Alt+P: Play (docs/specs/variables-and-prefabs.md, item 34)
       if (pressed.alt && (letter === 'p' || pressed.code === 'KeyP')) {
-        if (mode() === 'advanced') {
-          play.start();
-        } else {
-          renderer.uploads.notice('Play is in Advanced: press Ctrl+Shift+A first.');
-        }
-
+        play.start();
         return true;
       }
 
@@ -4761,7 +4784,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
 
       // A picture is cropped where a box's text is written, and a box it fills that has no text yet;
       // Enter writes there still (docs/specs/inspector-looks.md, item 5)
-      const [under] = mode() === 'advanced' ? picked() : [];
+      const [under] = picked();
 
       if (
         under &&
@@ -5236,6 +5259,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       }
     },
     edit,
+    tryColour,
     editEach,
     copyLook: copyLookOf,
     pasteLook,

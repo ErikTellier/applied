@@ -1,0 +1,93 @@
+/* The bar beside what is chosen, and the cards it opens (bar.tsx). */
+.object-bar {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  box-sizing: border-box;
+  height: 42px;
+  padding: 4px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-xl);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-float);
+  color: var(--color-text);
+  font-family: var(--font-ui);
+  font-size: var(--text-xs);
+}
+
+.object-bar.over-board {
+  position: absolute;
+  z-index: 5;
+  /* Until it is placed */
+  left: -999px;
+  top: 0;
+}
+
+.object-bar-button {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: none;
+  color: var(--color-text);
+  cursor: pointer;
+}
+
+.object-bar-button:hover,
+.object-bar-button[aria-expanded='true'] {
+  background: var(--color-field);
+}
+
+.object-bar-button[aria-pressed='true'] {
+  background: var(--color-accent-soft);
+  color: var(--color-accent-strong);
+}
+
+.object-bar-button.danger:hover {
+  color: var(--color-danger);
+}
+
+.object-bar-button:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: -1px;
+}
+
+.object-bar-parting {
+  width: 1px;
+  height: 16px;
+  margin: 0 4px;
+  background: var(--color-line);
+}
+
+.object-bar-dot {
+  box-sizing: border-box;
+  width: 18px;
+  height: 18px;
+  border: 1px solid rgb(0 0 0 / 16%);
+  border-radius: 50%;
+}
+
+/* A stroke's colour, a ring; a text's, a letter over it */
+.object-bar-dot.ring {
+  border: 3px solid var(--ring);
+  background: none;
+}
+
+.object-bar-dot.mixed {
+  background: conic-gradient(#dbeafe, #dcfce7, #fef3c7, #fee2e2, #dbeafe);
+}
+
+.insp-popover.object-bar-card {
+  width: 248px;
+  padding: 4px 0;
+  gap: 0;
+}
+
+.object-bar-card .insp-section {
+  border: 0;
+}

@@ -97,7 +97,7 @@ import { UnitField } from './unit-field.js';
 import { LineInspector, type LineInspectorProps } from './line-inspector.js';
 import { literalList, listInput, pastedColumn } from './list-column.js';
 import { ListEditor, ListValue, Spark } from './list-view.js';
-import { PageCheck } from './page-check.js';
+import { InspectorButton } from '../shell/panel-buttons.js';
 import { MoveToIcon, PlaceIcon, SectionPrefabs } from './section-prefabs.js';
 import './variables-page.css';
 
@@ -110,7 +110,8 @@ import './variables-page.css';
  * onSelectUses: the objects that follow a line opened on their page and selected; hand: the calculation
  * in hand, a copy of it placed on the next whiteboard or here, and how it is taken, or lines put on the last
  * whiteboard; prefabs: the
- * project's, the one in hand, how one is taken and how its original is shown.
+ * project's, the one in hand, how one is taken and how its original is shown; panel: that of the line
+ * selected, closed until it is asked for (docs/specs/one-simple-app.md, item 6).
  */
 export interface VariablesPageProps {
   page: NotebookPage;
@@ -125,6 +126,8 @@ export interface VariablesPageProps {
     take: (section: VariableSection | undefined) => void;
     takeLines: (lines: readonly Variable[], move: boolean) => void;
   };
+  /** The panel of the line selected: whether it is shown, and what hides it. */
+  panel: { shown: boolean; onHide: () => void };
   prefabs: {
     list: PrefabList | undefined;
     placing: number | undefined;
@@ -231,6 +234,7 @@ export function VariablesPage({
   onSelectUses,
   onGoLine,
   hand,
+  panel,
   prefabs,
 }: VariablesPageProps): ReactElement {
   const lines = useSyncExternalStore(subscribeLines, () => boardVariables.all());
@@ -1818,37 +1822,39 @@ export function VariablesPage({
           )}
         </div>
       </div>
-      <div className="vp-inspector">
-        <PageCheck lines={rows.map((row) => row.line)} onGo={onGo} />
-        {current ? (
-          inspecting && (
-            <LineInspector
-              line={shown ?? current.line}
-              lines={lines}
-              sections={allSections}
-              pages={pages}
-              onGo={onGo}
-              onSet={onSet}
-              onUnit={(id, unit) => {
-                void save({ lines: [{ id, unit }] });
-              }}
-              onChange={(change) => {
-                void save({ lines: [change] });
-              }}
-              onSelectUses={onSelectUses}
-              onPut={
-                movable([shown ?? current.line]).length === 0
-                  ? undefined
-                  : () => {
-                      hand.takeLines([shown ?? current.line], false);
-                    }
-              }
-            />
-          )
-        ) : (
-          <p className="vp-muted">Select a line to see what it depends on and what uses it.</p>
-        )}
-      </div>
+      {panel.shown && (
+        <div className="vp-inspector">
+          <InspectorButton className="insp-icon-button vp-hide" shown press={panel.onHide} />
+          {current ? (
+            inspecting && (
+              <LineInspector
+                line={shown ?? current.line}
+                lines={lines}
+                sections={allSections}
+                pages={pages}
+                onGo={onGo}
+                onSet={onSet}
+                onUnit={(id, unit) => {
+                  void save({ lines: [{ id, unit }] });
+                }}
+                onChange={(change) => {
+                  void save({ lines: [change] });
+                }}
+                onSelectUses={onSelectUses}
+                onPut={
+                  movable([shown ?? current.line]).length === 0
+                    ? undefined
+                    : () => {
+                        hand.takeLines([shown ?? current.line], false);
+                      }
+                }
+              />
+            )
+          ) : (
+            <p className="vp-muted">Select a line to see what it depends on and what uses it.</p>
+          )}
+        </div>
+      )}
       {menu &&
         createPortal(
           <ListMenu
