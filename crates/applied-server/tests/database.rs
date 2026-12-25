@@ -134,7 +134,7 @@ fn opens_a_project_of_before_unchanged() {
         assert!(connection.execute("UPDATE page SET kind = 3", []).is_err());
         assert!(
             connection
-                .execute("UPDATE brick SET shape = 12", [])
+                .execute("UPDATE brick SET shape = 13", [])
                 .is_err()
         );
     }

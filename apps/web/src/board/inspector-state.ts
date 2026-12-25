@@ -4,6 +4,7 @@
 // alone (docs/specs/inspector-figma.md, item 2: W, H, X and Y). The
 // strokes selected show their width and kind (docs/specs/pencil.md), and the Pencil's own card its
 // settings while the tool is on.
+import type { CellsState } from './grid-desk.js';
 import { firstLine } from './first-line.js';
 import { lookStateOf, type LookState } from './look-state.js';
 import { HEAD_NONE, ROUTE_CURVED, ROUTE_ELBOW } from '@applied/contracts/arrow';
@@ -27,6 +28,7 @@ import {
   SIZING_FILL,
   SIZING_FIXED,
   SIZING_HUG,
+  SHAPE_GRID,
 } from '@applied/contracts/brick';
 import { isGraphMode, LAYOUT_GRID, type Sizes } from '@applied/contracts/layout';
 import { formatMore, parseMore, type Pin } from '@applied/contracts/layout-more';
@@ -84,6 +86,8 @@ export type Common<T> = T | 'mixed';
  *   - image:     the picture's hash when one picture alone is selected
  *   - icons:     whether every brick is an icon, which has a colour alone; its name is `name`
  *                (docs/specs/icon-library.md: its own sections then)
+ *   - tables:    whether every brick is a small table (docs/specs/one-simple-app.md, item 21)
+ *   - cells:     what the cells chosen of one table alone have, of all of them when none is
  *   - cards:     whether every brick is a page card, which has a fill alone (its colour) and
  *                opens its page (docs/specs/page-cards-tile.md)
  *   - angle:     the common angle of the bricks other than frames, in turns, or 'mixed'
@@ -124,6 +128,8 @@ export interface InspectorState {
   images: boolean;
   image: string | undefined;
   icons: boolean;
+  tables?: boolean;
+  cells?: CellsState | undefined;
   cards: boolean;
   portal: number;
   /** The frames' layout, packed (docs/specs/container-layout.md, item 9): 0 for none, or for
@@ -438,6 +444,7 @@ export function inspectorStateOf(
     images: bricks.every((brick) => brick.shape === SHAPE_IMAGE),
     image: bricks.length === 1 && bricks[0]?.shape === SHAPE_IMAGE ? bricks[0].image : undefined,
     icons: bricks.every((brick) => brick.shape === SHAPE_ICON),
+    ...(bricks.every((brick) => brick.shape === SHAPE_GRID) ? { tables: true } : {}),
     cards: bricks.every((brick) => brick.shape === SHAPE_CARD),
     layout: bricks.every((brick) => brick.shape === SHAPE_FRAME && (brick.inside ?? 0) === 0)
       ? common(bricks.map((brick) => brick.layout ?? 0))
@@ -506,7 +513,7 @@ function boxesOf(bricks: readonly BrickFields[]): {
 }
 
 // The shapes with no text to style
-const TEXTLESS: ReadonlySet<number> = new Set([SHAPE_STROKE, SHAPE_IMAGE, SHAPE_ICON]);
+const TEXTLESS: ReadonlySet<number> = new Set([SHAPE_STROKE, SHAPE_IMAGE, SHAPE_ICON, SHAPE_GRID]);
 
 // What the texts have past their font, none when some brick has none of it
 function letteringOf(bricks: readonly BrickFields[]): LetteringState | undefined {

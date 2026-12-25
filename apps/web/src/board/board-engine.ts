@@ -26,6 +26,7 @@ import {
   SHAPE_NOTE,
   SHAPE_RECTANGLE,
   SHAPE_FRAME,
+  SHAPE_GRID,
   SHAPE_STROKE,
   SHAPE_TEXT,
 } from '@applied/contracts/brick';
@@ -154,12 +155,14 @@ import {
 import { ownNumber } from './count.js';
 import { copyLook, pasteLookEdits, type CopiedLook } from './look-copy.js';
 import type { RulerLayer } from './ruler-layer.js';
+import type { GridDesk } from './grid-desk.js';
 import type { WritingLine } from './writing-line.js';
 import { guideLines } from './rulers.js';
 import { childEdits, isChildProperty, isLayoutProperty, layoutEdits } from './layout-edits.js';
 import { type Restyle, styleEdits } from './style-edits.js';
 import { isPinProperty, pinEdits } from './pin-edits.js';
-import { BoardPlay } from './board-play.js';
+import { AwaitedField } from './awaited-field.js';
+import { LatePlay } from './late-play.js';
 import { keepKeys } from './kept-keys.js';
 import { remarkAsks } from './remark-asks.js';
 import type { RemarksHost } from './remark-pins.js';
@@ -182,7 +185,13 @@ import {
   quickConnectChanges,
   type Place as QuickPlace,
 } from './quick-connect.js';
-import { movedArrow, target, type PointerInput, type Selection } from './selection.js';
+import {
+  DRAG_THRESHOLD_PX,
+  movedArrow,
+  target,
+  type PointerInput,
+  type Selection,
+} from './selection.js';
 import { newBrick } from './creation.js';
 import { contentsIn } from './containers.js';
 import { arrowPlace, crosses, stackOrders, type StackCommand, type Stacked } from './stacking.js';
@@ -520,6 +529,10 @@ export interface BoardEngine {
    * selected; closed.
    */
   openLibrary: (mode: 'add' | 'replace') => void;
+  /** The cells chosen of the small table worked on, 'writing' while one is; undefined for none. */
+  readonly cells: string | undefined;
+  /** A small table added at the view's centre, its first cell opened. */
+  addTable: () => void;
   closeLibrary: () => void;
   /** An icon placed at a point of the screen (a drop), or the view's centre; selected. */
   placeIcon: (name: string, point?: Point) => void;
@@ -540,7 +553,7 @@ export interface BoardEngine {
    * (docs/specs/variables-and-prefabs.md, steps 3 and 4). */
   readonly prefabs: PrefabActions;
   /** Play and the links (docs/specs/variables-and-prefabs.md, step 5). */
-  readonly play: BoardPlay;
+  readonly play: LatePlay;
   /** What the bars above the screens ask of the board (docs/specs/one-simple-app.md, C). */
   readonly screens: RemarksHost;
   focus: () => void;
@@ -866,6 +879,8 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       return;
     }
 
+    grids?.follow();
+
     // The Pencil's card shows its settings while it is on (docs/specs/pencil.md)
     if (shell.get().tool === 'pencil') {
       inspector.set({
@@ -903,6 +918,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
         ...(child ? { child } : {}),
         ...(covered && 'lineStyles' in shown && shown.lineStyles ? { lineStyles: covered } : {}),
         ...grouping(bricks),
+        ...(grids && 'tables' in shown && shown.tables ? { cells: grids.look() } : {}),
         ...(selection.locked ? { locked: true } : {}),
         ...(selection.hidden ? { hidden: true } : {}),
       },
@@ -1170,6 +1186,16 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
 
   // The line written on the empty board (docs/specs/one-simple-app.md, items 9 to 12), once its code is there
   let writing: WritingLine | undefined;
+  // The small table worked on (docs/specs/one-simple-app.md, item 21), once its code is there
+  let grids: GridDesk | undefined;
+  let stopped = false;
+  // What was asked of them before that
+  const lineAwaited = new AwaitedField<WritingLine>('.writing-line input');
+  const cellAwaited = new AwaitedField<GridDesk>('.grid-field');
+  // A press on the empty board, before the line's code is there
+  let pressedEarly: PointerInput | undefined;
+  // Gives the keys back to the board, while they wait for the field of the text opened
+  let giveTextKeys: (() => void) | undefined;
 
   // The view set, kept within its level, the zoom and the path shown
   const setView = (next: View): void => {
@@ -1179,6 +1205,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     shell.set({ zoom: zoomPercent(view.scale) });
     showRulers();
     writing?.place();
+    grids?.place();
   };
 
   // What the page shown holds: the board's bounds for the board's page, else its region's, which the
@@ -1431,6 +1458,8 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   };
   const onLeave = (): void => {
     writing?.end();
+    // The cell written, in a step of its own
+    grids?.end();
     renderer.leave();
   };
   // Shown again as it was left (Back), it would neither save nor know what was saved: it starts over
@@ -1469,6 +1498,9 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     }
 
     writing?.end();
+    grids?.end();
+    lineAwaited.forget();
+    cellAwaited.forget();
 
     if (flight !== undefined) {
       cancelAnimationFrame(flight);
@@ -2288,6 +2320,16 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     prefabs.selectionChanged();
     refreshInspector();
     tellObjects();
+
+    // A text opened before its field's code is there: what is typed is for it
+    if (selection.editing === undefined) {
+      giveTextKeys?.();
+      giveTextKeys = undefined;
+    } else if (!renderer.textField) {
+      giveTextKeys ??= keepKeys('.brick-text-field', () => {
+        selection.close();
+      });
+    }
   };
 
   // A pointer's place, as the tools read it
@@ -2736,6 +2778,11 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
         history.apply(changes);
       }
 
+      return;
+    }
+
+    if (property === 'cellFill' || property === 'cellAlign') {
+      grids?.set(property, Number(value));
       return;
     }
 
@@ -4039,6 +4086,11 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
         : { x: view.centerX, y: view.centerY });
     const clipped = readClipboard(text);
 
+    // The cells of a spreadsheet: a small table (item 21)
+    if (!clipped && grids?.paste(text, at)) {
+      return true;
+    }
+
     // Several short lines: an object each (docs/specs/one-simple-app.md, item 12)
     if (!clipped && writing?.paste(text, at)) {
       return true;
@@ -4646,12 +4698,31 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     // Tab on an object of the page writes the next one, linked (docs/specs/one-simple-app.md, item 11)
     return (
       selectionKey(pressed) ||
-      (pressed.key === 'Tab' && !pressed.shift && !selection.busy && writing?.next() === true)
+      (pressed.key === 'Tab' && !pressed.shift && !selection.busy && nextLine())
     );
   };
 
+  const nextLine = (): boolean => {
+    if (writing || selection.alone === undefined) {
+      return writing?.next() === true;
+    }
+
+    lineAwaited.ask((line) => line.next());
+    return true;
+  };
+
   // A key the selection takes
-  const selectionKey = (pressed: KeyInput): boolean => selection.key(pressed.key, pressed.shift);
+  const aloneIsTable = (): boolean =>
+    selection.alone !== undefined && editor.fieldsOf(selection.alone)?.shape === SHAPE_GRID;
+
+  const selectionKey = (pressed: KeyInput): boolean => {
+    if (!grids && (pressed.key === 'Enter' || pressed.key === 'F2') && aloneIsTable()) {
+      cellAwaited.ask((cells) => cells.key('Enter'));
+      return true;
+    }
+
+    return grids?.key(pressed.key) === true || selection.key(pressed.key, pressed.shift);
+  };
 
   const zoomTo = (scale: number): void => {
     zoomCentred(scale / view.scale);
@@ -4821,7 +4892,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     saved: () => editor.seq,
     go: goTo,
   };
-  const play = new BoardPlay(screensHost);
+  const play = new LatePlay(screensHost);
   renderer.onDrawn = () => {
     play.drawn();
 
@@ -4925,13 +4996,12 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     },
   });
 
-  if (renderer.textField) {
-    renderer.textField.links.pages = {
-      page: () => page.id,
-      pages: () => notebook.pages,
-      written: () => (selection.editing === undefined ? undefined : editor.idOf(selection.editing)),
-    };
-  }
+  // Before the text field's code can come, which is not in this turn
+  renderer.linkPages = {
+    page: () => page.id,
+    pages: () => notebook.pages,
+    written: () => (selection.editing === undefined ? undefined : editor.idOf(selection.editing)),
+  };
 
   const detach = attachControls(renderer.canvas, {
     pan: (dx, dy) => {
@@ -4971,6 +5041,10 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       } else {
         const at = input(point, shift, false, ctrl);
         writing?.press(at);
+        pressedEarly =
+          !writing && selection.selected.size === 0 && selection.editing === undefined
+            ? at
+            : undefined;
         selection.press(at);
       }
     },
@@ -5023,6 +5097,21 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
         const at = input(point, shift, alt, ctrl);
         selection.release(at);
         writing?.release(at);
+        const from = pressedEarly;
+        pressedEarly = undefined;
+
+        if (
+          from &&
+          !writing &&
+          selection.selected.size === 0 &&
+          selection.hovered === undefined &&
+          Math.hypot(at.screen.x - from.screen.x, at.screen.y - from.screen.y) <= DRAG_THRESHOLD_PX
+        ) {
+          lineAwaited.ask((line) => {
+            line.press(from);
+            line.release(at);
+          });
+        }
       }
     },
     doubleClick: (point) => {
@@ -5045,6 +5134,17 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       }
 
       selection.doubleClick(input(point, false));
+
+      const { board } = input(point, false);
+
+      if (!grids && aloneIsTable()) {
+        cellAwaited.ask((cells) => cells.open(board));
+        return;
+      }
+
+      if (grids?.open(board)) {
+        return;
+      }
 
       // A picture is cropped where a box's text is written, and a box it fills that has no text yet;
       // Enter writes there still (docs/specs/inspector-looks.md, item 5)
@@ -5397,7 +5497,11 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     lastStep: () => history.last,
   });
   renderer.blocks = blocks;
-  void untilLoaded(() => import('./writing-line.js')).then((code) => {
+  void untilLoaded(() => import('./writing-line.js'), lineAwaited.forget).then((code) => {
+    if (stopped) {
+      return;
+    }
+
     writing = new code.WritingLine({
       element: host,
       view: () => view,
@@ -5429,6 +5533,55 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
         renderer.uploads.notice(message);
       },
     });
+    lineAwaited.come(writing);
+  });
+  void untilLoaded(() => import('./grid-desk.js'), cellAwaited.forget).then((code) => {
+    // The board gone meanwhile
+    if (stopped) {
+      return;
+    }
+
+    grids = new code.GridDesk({
+      element: host,
+      canvas: renderer.canvas,
+      view: () => view,
+      viewport: () => renderer.viewport,
+      writes: () =>
+        shell.get().tool === 'select' &&
+        (page.kind ?? 'whiteboard') === 'whiteboard' &&
+        viewedVersion() === undefined &&
+        !play.get().playing,
+      selection,
+      fieldsOf: (key) => editor.fieldsOf(key),
+      keyNow: (key) => editor.keyNow(key),
+      apply: (changes) => {
+        history.apply(changes);
+      },
+      begin: () => {
+        history.begin();
+      },
+      end: () => {
+        history.end();
+      },
+      undo: () => {
+        revert('undo');
+      },
+      redo: () => {
+        revert('redo');
+      },
+      ref: nextRef,
+      measure: () => renderer.measure,
+      select: (keys) => {
+        setTool('select');
+        selection.selectOnly(keys);
+      },
+      focus: focusBoard,
+      shown: refreshInspector,
+      notice: (message) => {
+        renderer.uploads.notice(message);
+      },
+    });
+    cellAwaited.come(grids);
   });
   void blocks.spell(board.variableComma === true);
 
@@ -5608,6 +5761,21 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     redo: () => {
       revert('redo');
     },
+    get cells() {
+      return grids?.chosen;
+    },
+    addTable: () => {
+      setTool('select');
+      const middle = { x: view.centerX, y: view.centerY };
+
+      if (grids) {
+        grids.add(middle);
+      } else {
+        cellAwaited.ask((cells) => {
+          cells.add(middle);
+        });
+      }
+    },
     addImages: (files) => {
       addFiles(files);
     },
@@ -5634,6 +5802,11 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     focus: focusBoard,
     stop: () => {
       writing?.end();
+      stopped = true;
+      lineAwaited.forget();
+      cellAwaited.forget();
+      giveTextKeys?.();
+      grids?.destroy();
       play.dispose();
       desk?.destroy();
       keepPageView();

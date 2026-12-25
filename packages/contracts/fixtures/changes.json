@@ -1875,7 +1875,7 @@
         }
       ]
     },
-    "error": "0.fields.shape: not an integer from 0 to 11"
+    "error": "0.fields.shape: not an integer from 0 to 12"
   },
   {
     "body": {
@@ -5678,13 +5678,172 @@
             "dashed": false,
             "text": "",
             "textSize": 0,
-            "shape": 12,
+            "shape": 13,
             "definition": "{\"kind\":\"table\",\"name\":\"customers\",\"purpose\":\"Whoever ordered once: \\\"guests\\\" too.\\nNever deleted.\",\"next\":9,\"columns\":[{\"id\":1,\"name\":\"id\",\"type\":\"bigint\",\"key\":true,\"increment\":true},{\"id\":2,\"name\":\"email\",\"type\":\"varchar\",\"size\":\"320\",\"unique\":true,\"purpose\":\"Where invoices go\"},{\"id\":7,\"name\":\"referred_by\",\"type\":\"bigint\",\"empty\":true},{\"id\":4,\"name\":\"nickname\",\"type\":\"text\",\"empty\":true,\"unique\":true,\"state\":\"remove\"}]}"
           }
         }
       ]
     },
-    "error": "0.brick.shape: not an integer from 0 to 11"
+    "error": "0.brick.shape: not an integer from 0 to 12"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "create",
+          "ref": "t",
+          "brick": {
+            "x": 100.01,
+            "y": -50,
+            "width": 431,
+            "height": 175,
+            "fill": 0,
+            "border": 1,
+            "dashed": false,
+            "text": "Part",
+            "textSize": 0,
+            "shape": 12
+          }
+        }
+      ]
+    },
+    "error": "0.brick: a grid's text is its cells, no other brick's is"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "create",
+          "ref": "t",
+          "brick": {
+            "x": 100.01,
+            "y": -50,
+            "width": 431,
+            "height": 175,
+            "fill": 0,
+            "border": 1,
+            "dashed": false,
+            "text": "191\nPart\tPrice",
+            "textSize": 0,
+            "shape": 12
+          }
+        }
+      ]
+    },
+    "error": "0.brick.text: not a grid"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "create",
+          "ref": "t",
+          "brick": {
+            "x": 100.01,
+            "y": -50,
+            "width": 431,
+            "height": 175,
+            "fill": 0,
+            "border": 1,
+            "dashed": false,
+            "text": "191 130 110;4.0=4\nPart\tSupplier\tPrice\n4 motors\tTurnigy\t96 €\nCamera\tSony\t410 €\nBattery\tTattu\t148 €\nTotal\t\t654 €",
+            "textSize": 0,
+            "shape": 12,
+            "angle": 0.25
+          }
+        }
+      ]
+    },
+    "error": "0.brick: a grid is not turned"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "create",
+          "ref": "t",
+          "brick": {
+            "x": 100.01,
+            "y": -50,
+            "width": 120,
+            "height": 60,
+            "fill": 2,
+            "border": 1,
+            "dashed": false,
+            "text": "191 130 110;4.0=4\nPart\tSupplier\tPrice\n4 motors\tTurnigy\t96 €\nCamera\tSony\t410 €\nBattery\tTattu\t148 €\nTotal\t\t654 €",
+            "textSize": 0
+          }
+        }
+      ]
+    },
+    "error": "0.brick: a grid's text is its cells, no other brick's is"
+  },
+  {
+    "body": {
+      "changes": [
+        {
+          "op": "create",
+          "ref": "g",
+          "brick": {
+            "x": 100.01,
+            "y": -50,
+            "width": 431,
+            "height": 175,
+            "fill": 0,
+            "border": 1,
+            "dashed": false,
+            "text": "191 130 110;4.0=4\nPart\tSupplier\tPrice\n4 motors\tTurnigy\t96 €\nCamera\tSony\t410 €\nBattery\tTattu\t148 €\nTotal\t\t654 €",
+            "textSize": 0,
+            "shape": 12,
+            "strokeColor": 1,
+            "name": "Costs"
+          }
+        },
+        {
+          "op": "update",
+          "id": 9,
+          "fields": {
+            "text": "191\n"
+          }
+        }
+      ]
+    },
+    "result": [
+      {
+        "op": "create",
+        "ref": "g",
+        "brick": {
+          "x": 100,
+          "y": -50,
+          "width": 431,
+          "height": 175,
+          "fill": 0,
+          "border": 1,
+          "dashed": false,
+          "text": "191 130 110;4.0=4\nPart\tSupplier\tPrice\n4 motors\tTurnigy\t96 €\nCamera\tSony\t410 €\nBattery\tTattu\t148 €\nTotal\t\t654 €",
+          "textSize": 0,
+          "align": 0,
+          "shape": 12,
+          "color": 0,
+          "handSized": false,
+          "points": "",
+          "order": -1,
+          "groups": [],
+          "angle": 0,
+          "locked": false,
+          "image": "",
+          "strokeColor": 1,
+          "name": "Costs"
+        }
+      },
+      {
+        "op": "update",
+        "id": 9,
+        "fields": {
+          "text": "191\n"
+        }
+      }
+    ]
   },
   {
     "body": {

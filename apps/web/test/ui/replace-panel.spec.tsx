@@ -34,6 +34,7 @@ const answer = (ask: ReplaceAsk): ReplacePreview => ({
   ],
   times: ask.page === undefined ? 3 : 2,
   objects: ask.page === undefined ? 2 : 1,
+  listed: ask.page === undefined ? 2 : 1,
   pages: ask.page === undefined ? 2 : 1,
   locked: 1,
   kept: 0,
@@ -100,6 +101,42 @@ describe('ReplacePanel', () => {
     await wait();
     expect(onReplace).toHaveBeenCalledExactlyOnceWith({ find: 'cart', with: 'basket' });
     expect(screen.getByRole('status').textContent).toContain('Replaced 3 times');
+  });
+});
+
+describe('ReplacePanel on a small table', () => {
+  afterEach(cleanup);
+
+  it('lists each cell, and counts those it does not list', async () => {
+    const cell = { ...PLACE, page: 1, kind: 'brick' as const, id: 7, times: 1, with: 'x' };
+    const preview = (): Promise<ReplacePreview> =>
+      Promise.resolve({
+        places: [cell, { ...cell, before: 'a ' }],
+        times: 3,
+        objects: 1,
+        listed: 3,
+        pages: 1,
+        locked: 0,
+        kept: 1,
+      });
+    render(
+      <ReplacePanel
+        words="cart"
+        page={1}
+        notebook={NOTEBOOK}
+        onPick={vi.fn()}
+        onClose={vi.fn()}
+        onReplace={vi.fn()}
+        preview={preview}
+      />,
+    );
+    expect(await screen.findByText('And 1 more, replaced too')).toBeDefined();
+    expect(screen.getByRole('group', { name: 'Checkout' }).querySelectorAll('button')).toHaveLength(
+      2,
+    );
+    expect(screen.getByRole('status').textContent).toBe(
+      '3 places in 1 object (left as they are: 1 text it would break)',
+    );
   });
 });
 

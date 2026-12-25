@@ -15,7 +15,7 @@ import {
 import { splitRuns, webAddress } from '@applied/contracts/rich-text';
 import { readTarget } from '../../api/links.js';
 import type { Remark, RemarkText } from '../../api/remarks.js';
-import type { BoardPlay } from '../../board/board-play.js';
+import type { LatePlay } from '../../board/late-play.js';
 import {
   NEW_PIN,
   PIN_PX,
@@ -57,7 +57,7 @@ export function RemarkLayer(props: RemarksShown): ReactElement | null {
 // The page's remarks, followed from the time the layer is shown until it goes
 function pinsWhileShown(
   board: RemarksHost,
-  play: BoardPlay,
+  play: LatePlay,
 ): { subscribe: (listener: () => void) => () => void; get: () => RemarkPins | undefined } {
   let pins: RemarkPins | undefined;
 

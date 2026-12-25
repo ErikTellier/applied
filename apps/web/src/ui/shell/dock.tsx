@@ -23,6 +23,7 @@ import './dock.css';
  *   - onTool:     a tool made the one in use (engine.setTool)
  *   - onImage:    a picture: the image file picker opened
  *   - onIcons:    the icon library opened
+ *   - onTable:    a small table added, its first cell opened; left out where there is none
  *   - onDone:     the keyboard given back to the board once the card is closed
  */
 export interface DockProps {
@@ -32,6 +33,7 @@ export interface DockProps {
   onTool: (tool: Tool) => void;
   onImage: () => void;
   onIcons: () => void;
+  onTable?: (() => void) | undefined;
   onDone?: (() => void) | undefined;
 }
 
@@ -85,6 +87,7 @@ export function Dock({
   onTool,
   onImage,
   onIcons,
+  onTable,
   onDone,
 }: DockProps): ReactElement {
   const [open, setOpen] = useState(false);
@@ -105,23 +108,29 @@ export function Dock({
     [onDone],
   );
 
-  // The / key, but in a text being written
+  // The / key, but in a text being written: a line nothing is written in yet is none
   useEffect(() => {
     const onKey = (event: KeyboardEvent): void => {
       const { target } = event;
       const typing =
         target instanceof HTMLElement &&
-        (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/u.test(target.tagName));
+        (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/u.test(target.tagName)) &&
+        !(
+          target instanceof HTMLInputElement &&
+          target.value === '' &&
+          target.closest('.writing-line')
+        );
 
       if (event.key === '/' && !event.ctrlKey && !event.metaKey && !typing) {
         event.preventDefault();
+        event.stopPropagation();
         setOpen(true);
       }
     };
 
-    window.addEventListener('keydown', onKey);
+    window.addEventListener('keydown', onKey, true);
     return () => {
-      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('keydown', onKey, true);
     };
   }, []);
 
@@ -160,6 +169,7 @@ export function Dock({
             onTool={onTool}
             onImage={onImage}
             onIcons={onIcons}
+            onTable={onTable}
           />
         )}
       </div>

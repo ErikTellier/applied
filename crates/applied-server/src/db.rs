@@ -257,6 +257,10 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
         include_str!("../migrations/20270301000000_database_behaviour.sql"),
     ),
     (
+        "20270302000000_grids.sql",
+        include_str!("../migrations/20270302000000_grids.sql"),
+    ),
+    (
         "20270303000000_remark_pins.sql",
         include_str!("../migrations/20270303000000_remark_pins.sql"),
     ),

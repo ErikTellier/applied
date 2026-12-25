@@ -8,6 +8,7 @@ import {
   SHAPE_NOTE,
   SHAPE_TEXT,
   textSizeCode,
+  SHAPE_GRID,
 } from '@applied/contracts/brick';
 import type { BrickFields } from '@applied/contracts/change';
 import { parseStyle } from '@applied/contracts/style-more';
@@ -40,6 +41,11 @@ export function refitted(
   const font = after.font ?? 0;
   const line = after.lineHeight ?? 0;
   const style = parseStyle(after.styleMore);
+
+  // A small table is as tall as its rows, always
+  if (shape === SHAPE_GRID) {
+    return { height: textHeight(text, code, width, measure, shape, false, 0, font, line) };
+  }
 
   if (shape === SHAPE_TEXT) {
     return fitFreeText(text, code, width, after.handSized, measure, rich, font, line, style);

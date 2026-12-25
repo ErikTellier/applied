@@ -4,7 +4,7 @@
 // of the board, which is drawn only when something changed, and only when the view, the board or the list did: a view
 // that moves only moves the elements given to attach(). A page without an open remark follows no frame at all. Fetched
 // with the first remark.
-import { SHAPE_FRAME } from '@applied/contracts/brick';
+import { SHAPE_FRAME, SHAPE_GRID } from '@applied/contracts/brick';
 import {
   answerRemark,
   deleteRemarkText,
@@ -17,7 +17,7 @@ import {
   type RemarkList,
 } from '../api/remarks.js';
 import type { LinkPlace } from '../api/links.js';
-import type { BoardPlay } from './board-play.js';
+import type { LatePlay } from './late-play.js';
 import { boardToScreen, type Point } from './camera.js';
 import { type RemarkAsk, remarkAsks, type RemarkPlace } from './remark-asks.js';
 import { type Box, turnPoint } from './rotation.js';
@@ -30,6 +30,8 @@ export const NEW_PIN = 0;
 export const PIN_PX = 28;
 // How far a pin lies over its object, from its corner
 const OVER_PX = 10;
+// Right of a small table rather than over it: half a grip of its last column, at its narrowest (grid-desk.css)
+const GRIP_PX = 12;
 // The thread's width, and the room between it and its pin
 const THREAD_PX = 320;
 const GAP_PX = 12;
@@ -135,7 +137,7 @@ export class RemarkPins {
 
   constructor(
     readonly board: RemarksHost,
-    private readonly play: BoardPlay,
+    private readonly play: LatePlay,
   ) {
     this.stops = [
       play.subscribe(() => {
@@ -346,6 +348,10 @@ export class RemarkPins {
 
     if (key === undefined || !fields) {
       return place;
+    }
+
+    if (fields.shape === SHAPE_GRID) {
+      place.x += OVER_PX + GRIP_PX;
     }
 
     const around = fields.shape === SHAPE_FRAME ? key : board.frameOf(key);

@@ -4,9 +4,11 @@
 // its own, so the change in flight waits in SQLite, and is written once the lock is let go. A request held by
 // Playwright instead would never reach the server, which is not what happens to a person.
 import { DatabaseSync } from 'node:sqlite';
+import { SHAPE_GRID } from '@applied/contracts/brick';
 import type { BrickFields } from '@applied/contracts/change';
+import { GRID_MARK } from '@applied/contracts/grid';
 import { query, savedChanges, viewAt } from '../support/board-view.js';
-import { brick, emptyCorner, fieldsOn, onScreen, remove } from '../support/test-bricks.js';
+import { brick, create, emptyCorner, fieldsOn, onScreen, remove } from '../support/test-bricks.js';
 import { expect, test, type Page } from '../support/test.js';
 import { E2E } from '../servers.js';
 
@@ -185,6 +187,31 @@ test('asks before the page goes when what waits is too large for its last reques
     );
   }
 });
+
+for (const [how, go] of Object.entries(GOING)) {
+  test(`keeps the cell of a small table being written, the page ${how}`, async ({ page }) => {
+    const corner = await emptyCorner();
+    const text = (cell: string): string => `${GRID_MARK}100 100\nPart\t${cell}\nCamera\t`;
+    const ids = await create(page, [brick(corner.x, corner.y, 200, 70, text(''), SHAPE_GRID)]);
+    let back = page;
+
+    try {
+      const screen = await viewAt(page, corner.x + 100, corner.y + 35);
+      const at = onScreen(screen, corner.x + 150, corner.y + 17);
+      page.on('dialog', (dialog) => void dialog.accept());
+      await page.mouse.dblclick(at.x, at.y);
+      await expect(page.locator('.grid-field')).toBeFocused();
+      await page.keyboard.type('410 euros');
+      back = await go(page);
+      const id = [...ids.values()][0];
+      await expect
+        .poll(() => query('SELECT text FROM brick WHERE id = ?', [id]))
+        .toEqual([{ text: text('410 euros') }]);
+    } finally {
+      await remove(back, [...ids.values()]);
+    }
+  });
+}
 
 test("keeps a box's text still being typed when the page is closed", async ({ page }) => {
   const corner = await emptyCorner();

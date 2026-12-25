@@ -24,8 +24,8 @@ use crate::text_marks::{
 use ab_glyph::{Font, FontRef, GlyphId, PxScale, ScaleFont, point};
 use applied_contracts::brick::{
     ALIGN_CENTER, ALIGN_LEFT, ALIGN_RIGHT, FRAME_TITLE_GAP, MAX_BRICK_SIDE, MIN_BRICK_SIDE,
-    MIN_TEXT_SIDE, SHAPE_DIAMOND, SHAPE_ELLIPSE, SHAPE_FRAME, SHAPE_NOTE, SHAPE_RECTANGLE,
-    SHAPE_TEXT, font_of, text_size_up, text_units,
+    MIN_TEXT_SIDE, SHAPE_DIAMOND, SHAPE_ELLIPSE, SHAPE_FRAME, SHAPE_GRID, SHAPE_NOTE,
+    SHAPE_RECTANGLE, SHAPE_TEXT, font_of, text_size_up, text_units,
 };
 use applied_contracts::look::{figure_text_shares, free_look_of};
 use applied_contracts::rich_text::{
@@ -35,6 +35,7 @@ use applied_contracts::rich_text::{
 };
 use applied_contracts::set_formula::{SET_LEAST, SetFormula, fit_set, read_set};
 
+use crate::grid_paint::grid_height;
 use crate::text_looks::TextLooks;
 
 // The twenty faces that have a font of their own, in their indexes' order (docs/specs/typography.md):
@@ -584,6 +585,11 @@ pub struct Lettered<'a> {
 ///          (text-layout.ts, textHeight), so that what an agent lays out does not move when it is
 ///          next edited
 pub fn text_height(lettered: &Lettered, width: f64) -> Option<f64> {
+    // A small table's rows (docs/specs/one-simple-app.md, item 21)
+    if lettered.shape == SHAPE_GRID {
+        return grid_height(lettered.text, lettered.size, lettered.font, width);
+    }
+
     let free = lettered.shape == SHAPE_TEXT;
     let font_size = text_units(lettered.size);
     let line_height = font_size * line_ratio(lettered.font.line_height);
@@ -773,6 +779,14 @@ fn words_of(line: &str) -> Vec<&str> {
 
     words.extend(from.map(|start| &line[start..]));
     words
+}
+
+/// wrapped
+///
+/// Args:    face: a face's index (face_of); text; room: a line's, at a size of 1
+/// Returns: its lines wrapped in it, none for an empty text; None when the face cannot be read
+pub fn wrapped(face: usize, text: &str, room: f64) -> Option<Vec<String>> {
+    wrap(Hand::new(face, 0.0), text, room, usize::MAX)
 }
 
 // A text's paragraphs wrapped at their words in the room (at a size of 1, by the hand given), a

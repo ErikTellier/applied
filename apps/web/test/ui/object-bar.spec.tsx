@@ -6,7 +6,13 @@ import type { InspectorActions } from '../../src/ui/inspector/sections.js';
 import { TryColourContext } from '../../src/ui/inspector/try-colour.js';
 import { Bar } from '../../src/ui/object-bar/bar.js';
 import { itemsOf } from '../../src/ui/object-bar/object-bar.js';
-import { besidePins, boxAround, clearOf, placeBar } from '../../src/ui/object-bar/place.js';
+import {
+  apartFrom,
+  besidePins,
+  boxAround,
+  clearOf,
+  placeBar,
+} from '../../src/ui/object-bar/place.js';
 import { ARROW, BOX, STATES } from './inspector-states.js';
 
 const actions = (): InspectorActions =>
@@ -95,6 +101,14 @@ describe('placeBar', () => {
     ];
     expect(clearOf({ left: 100, top: 110 }, size, bars)).toBe(160 + 32 + 4);
     expect(clearOf({ left: 100, top: 300 }, size, bars)).toBe(300);
+  });
+
+  it('leaves the cells chosen and their grips seen: at the top of the board, or nowhere', () => {
+    const ring = { x: 100, y: 300, width: 140, height: 35 };
+    const grip = { x: 94, y: 305, width: 12, height: 24 };
+    expect(apartFrom({ left: 90, top: 400 }, size, [ring, grip])).toBe(400);
+    expect(apartFrom({ left: 90, top: 310 }, size, [ring, grip])).toBe(8);
+    expect(apartFrom({ left: 90, top: 310 }, size, [ring, { ...grip, y: 10 }])).toBeUndefined();
   });
 
   it('goes beside the pins of the remarks, at their left when there is room', () => {

@@ -88,6 +88,14 @@ export const GLYPH_CLIP = 12;
 /** The step of the colour in a glyph's u0. */
 export const COLOR_STEP = 2;
 
+/** What is added to a glyph's colour for a fill's paint, and for a line's drawn lighter, in place of a
+ * text's shade: a small table's (docs/specs/one-simple-app.md, item 21). */
+export const FILLS_INK = 1024;
+export const LINES_INK = 1280;
+
+/** How much of its colour a small table's line between its cells keeps. */
+export const LINES_FADE = 0.4;
+
 /** The step of the atlas's page in a glyph's v0 (docs/specs/typography.md): PAGE_STEP times its page
  * above its coordinate on it, which lies from 0 to 1. */
 export const PAGE_STEP = 2;
@@ -135,6 +143,8 @@ export function titleTurn(title: TitleAnchor): number {
  *   - angle:    how far the brick is turned about its centre, in turns (docs/specs/rotation.md)
  *   - title:    a frame's title: its glyphs carry its anchor, grown by the shader
  *   - clip:     the slot of the frame the brick is drawn within (clips.ts), 0 for none
+ *   - lines:    the colour of a small table's lines, its text's when left out
+ *   - border:   the width of its border, in board units
  *
  * Returns: the glyphs written
  */
@@ -149,6 +159,8 @@ export function writeGlyphs(
   angle = 0,
   title?: TitleAnchor,
   clip = 0,
+  lines = color,
+  border = 0,
 ): number {
   if (layout.rows) {
     return writeRows(
@@ -163,10 +175,12 @@ export function writeGlyphs(
       angle,
       title,
       clip,
+      lines,
+      border,
     );
   }
 
-  const { lines, fontSize, lineHeight } = layout;
+  const { fontSize, lineHeight } = layout;
   // A plain text's lines are in one face, its brick's font (docs/specs/typography.md)
   const face = layout.face ?? 0;
   const spacing = layout.spacing ?? 0;
@@ -175,11 +189,11 @@ export function writeGlyphs(
   let baseline =
     centreY +
     layout.offsetY -
-    (lines.length * lineHeight) / 2 +
+    (layout.lines.length * lineHeight) / 2 +
     (lineHeight + centring(font, face) * fontSize) / 2;
   let written = 0;
 
-  for (const line of lines) {
+  for (const line of layout.lines) {
     const characters = Array.from(line);
     const width =
       (characters.reduce((sum, c) => sum + (font.glyphOf(c, face)?.advance ?? 0), 0) +
@@ -245,6 +259,8 @@ function writeRows(
   angle: number,
   title: TitleAnchor | undefined,
   clip: number,
+  lines: number,
+  border: number,
 ): number {
   const last = rows[rows.length - 1];
   // The block's height: the layout's, or its last row's bottom
@@ -269,6 +285,13 @@ function writeRows(
     out.push(anchorX, anchorY, turn, clip);
     written += 1;
   };
+
+  // A small table's fills and lines, under its words (grid-layout.ts)
+  for (const rect of font.solid ? (layout.rects?.(border) ?? []) : []) {
+    ink = rect.line ? LINES_INK + lines : FILLS_INK + rect.paint;
+    /* v8 ignore next */
+    quad(centreX + rect.x, centreY + rect.y, rect.width, rect.height, font.solid ?? NONE);
+  }
 
   // A formula set as on paper: each letter at its place, its rules of the solid patch
   const writeSet = (set: SetFormula, size: number, start: number, baseline: number): void => {

@@ -189,7 +189,10 @@ Approved by the user on 2026-12-24.
 - Ctrl+K finds, under Settings, those of what is chosen, once words are typed; choosing one opens the panel on it. A
   variables line's settings are not in the table: the bar and the panel have them all.
 - What was asked for by "Add a setting" is forgotten when something else is chosen.
-- The settings of the tool in use load after the first script, which is smaller than before this step.
+- The settings of the tool in use load after the first script, which is smaller than before this step. The text field and
+  Play (`late-play.ts`) are fetched as the board starts too: a Play asked for before its code is there waits for it.
+  So do a text, a cell of a small table and the line of the empty board (`awaited-field.ts`): what is typed before their
+  field is there is typed in it.
 
 ### Writing first (B, items 9 to 13)
 
@@ -212,6 +215,23 @@ Approved by the user on 2026-12-24.
 - The bar stands for the frame's title and hides it. Under 24 px wide a screen has no bar.
 - The page that plays does not carry the scrolls, the variants nor the links to a page: the menu says it of the first two.
 - The desktop app saves through the system's own dialog, with no permission added.
+
+### D. A small table (2026-12-25)
+
+- It is a new kind of brick, a **grid** (shape 12, apart from a database's table), whose text holds everything: a line of
+  column widths, alignments and cell fills, then a line a row, its cells parted by tabs. 50 columns, 500 rows, 1,000
+  characters a cell and 100,000 in all. A migration widens the two limits of the board's file; no brick is written again.
+- Its height is always its rows', so it is resized by its width alone. It does not turn.
+- "Table" is behind the dock's plus and in Ctrl+K. `/` opens the plus, on the board or in a line nothing is written in yet.
+- Its bar has the fill of the cells chosen with their columns' alignment, the size and colour of its text, and the colour
+  of its lines. It hides while a cell is written, and never covers the cells chosen nor the grips. "Add a setting" and
+  Ctrl+K find the same settings.
+- The cell chosen stays open to the keyboard: typing replaces its text, Enter or a double click opens it, the arrows move
+  between cells. A grip above the column and one beside the row open their menus.
+- Cells hold plain words on one line, wrapped to their column: a line break pasted in one becomes a space.
+- Agents add one with `kind: "table"` and its `rows`, `columns` and `cells`, and read it back under the same names.
+- `@`, checkboxes and web addresses stay plain words in a cell, which refuses the characters that mark a link. A renaming
+  never rewrites a table.
 
 ### Text that links (E, items 23 to 26)
 
@@ -283,6 +303,9 @@ Approved by the user on 2026-12-24.
 - Left as they are, and said: links, formulas, results, what is locked, and the names of databases, variables, layers and
   pages. So is a text that the new words would make another (a line that would become a title, a text past its limit). A
   prefab's copy that says what its original says follows it, so it is not counted.
+- **A small table** is replaced cell by cell, each cell a place listed; a cell that would pass its limit is left out and
+  counted. Search and replace read its words, never its stored widths and fills. Tidied up, it moves whole, its size kept.
+  A remark pinned on it stands beside its corner, not over it, so that the grip of its last column stays free.
 - **The eraser** takes whole strokes, never a part of one; a line drawn in several pieces goes whole. On a database page E
   stays the key of a list of values: the eraser is under Ctrl+K there.
 - **The shortcuts** are read from the commands and the tools; the few keys that are no command (Space, Escape, the arrows)

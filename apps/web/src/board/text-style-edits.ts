@@ -10,6 +10,7 @@ import {
   SHAPE_ICON,
   SHAPE_IMAGE,
   SHAPE_STROKE,
+  SHAPE_GRID,
 } from '@applied/contracts/brick';
 import type { BrickFields } from '@applied/contracts/change';
 import type { PageTextStyle } from '../api/notebook.js';
@@ -19,7 +20,13 @@ import { target } from './selection.js';
 import type { Measure } from './text-layout.js';
 
 // The bricks without a text of a style: a frame's title is its name, not a text of the page
-const WITHOUT_TEXT: readonly number[] = [SHAPE_FRAME, SHAPE_ICON, SHAPE_IMAGE, SHAPE_STROKE];
+const WITHOUT_TEXT: readonly number[] = [
+  SHAPE_FRAME,
+  SHAPE_GRID,
+  SHAPE_ICON,
+  SHAPE_IMAGE,
+  SHAPE_STROKE,
+];
 
 /**
  * textStyleEdits

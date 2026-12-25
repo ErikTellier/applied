@@ -85,6 +85,51 @@
               "draw": { "shape": "star", "fill": "#FEF3C7", "x": 60, "width": 110 }
             }
           ]
+        },
+        {
+          "title": "A small table",
+          "column": 0,
+          "columns": 2,
+          "cell": [480, 264],
+          "samples": [
+            {
+              "name": "One object",
+              "try": "Double-click a cell and type, Tab for the next one. Tab in the last cell adds a row.",
+              "see": "The table grows with its texts, and its arrows follow it.",
+              "draw": {
+                "kind": "table",
+                "name": "What it costs",
+                "rows": [
+                  ["Part", "From", "Price"],
+                  ["4 motors", "Hobby shop", "96"],
+                  ["Battery", "Hobby shop", "74"],
+                  ["Camera", "Second hand", "410"]
+                ],
+                "columns": [{ "width": 150 }, { "width": 150 }, { "width": 110 }]
+              }
+            },
+            {
+              "name": "Its cells and columns",
+              "try": "Press a cell, then change its fill and its column's alignment in the bar beside the table. Drag a column's edge.",
+              "see": "One cell filled, one column aligned, one column wider.",
+              "draw": {
+                "kind": "table",
+                "name": "Plan",
+                "rows": [
+                  ["Week", "Done"],
+                  ["1", "yes"],
+                  ["2", "late"],
+                  ["3", ""]
+                ],
+                "columns": [{ "width": 140 }, { "width": 160, "align": "center" }],
+                "cells": [
+                  { "row": 1, "column": 1, "fill": "green" },
+                  { "row": 2, "column": 1, "fill": "yellow" }
+                ],
+                "stroke": { "color": "blue" }
+              }
+            }
+          ]
         }
       ]
     }

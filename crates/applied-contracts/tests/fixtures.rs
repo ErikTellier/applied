@@ -16,6 +16,9 @@ use applied_contracts::database_layout::{
 };
 use applied_contracts::fold::fold;
 use applied_contracts::graph::{GraphLink, arrange_graph};
+use applied_contracts::grid::{
+    cell_text, column_align, grid_plain, is_number_cell, read_grid, write_grid,
+};
 use applied_contracts::layout::{
     Flow, LayoutBox, LayoutChild, SizedChild, Spacing, hidden_places, hidden_slots, pack_layout,
     place_children, place_sized, read_order, sizes_of, slot_at, unpack_layout, with_spacing,
@@ -1167,6 +1170,51 @@ fn reads_each_rich_text_as_recorded_and_writes_its_lines_back() {
         assert_eq!(parse_lines(text), lines, "{name}");
         assert_eq!(written, text, "{name}");
         assert_eq!(rich_plain(text), case["plain"].as_str().unwrap(), "{name}");
+    }
+}
+
+#[test]
+fn reads_and_writes_each_grid_as_recorded() {
+    let cases = read("grids");
+    assert!(cases.len() >= 40);
+
+    for case in cases {
+        let text = case["text"].as_str().expect("text");
+
+        // What is typed in a cell
+        if let Some(typed) = case["typed"].as_str() {
+            assert_eq!(cell_text(typed), text);
+            assert_eq!(json!(is_number_cell(text)), case["number"], "{text}");
+            continue;
+        }
+
+        let grid = read_grid(text);
+        assert_eq!(grid.is_some(), case["grid"].is_object(), "{text}");
+        assert_eq!(json!(grid_plain(text)), case["plain"]);
+
+        let Some(grid) = grid else { continue };
+        let columns: Vec<Value> = (grid.columns.iter())
+            .map(|column| match column.align {
+                Some(align) => json!({ "width": column.width, "align": align }),
+                None => json!({ "width": column.width }),
+            })
+            .collect();
+        let rows: Vec<Vec<Value>> = (grid.rows.iter())
+            .map(|row| {
+                row.iter()
+                    .map(|cell| match cell.fill {
+                        Some(fill) => json!({ "text": cell.text, "fill": fill }),
+                        None => json!({ "text": cell.text }),
+                    })
+                    .collect()
+            })
+            .collect();
+        let aligns: Vec<u8> = (0..columns.len())
+            .map(|column| column_align(&grid, column))
+            .collect();
+        assert_eq!(json!({ "columns": columns, "rows": rows }), case["grid"]);
+        assert_eq!(json!(write_grid(&grid)), case["written"]);
+        assert_eq!(json!(aligns), case["aligns"], "{text}");
     }
 }
 

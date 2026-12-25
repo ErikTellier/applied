@@ -1,7 +1,7 @@
 // The remarks over the board (docs/specs/one-simple-app.md, items 27 to 29), in the first script: nothing at all while
 // the project has none and none is asked for; their code is fetched with the first.
 import { useSyncExternalStore, type ReactElement } from 'react';
-import type { BoardPlay } from '../../board/board-play.js';
+import type { LatePlay } from '../../board/late-play.js';
 import { untilLoaded } from '../../board/plot-code.js';
 import { remarkAsks } from '../../board/remark-asks.js';
 import type { RemarksHost } from '../../board/remark-pins.js';
@@ -17,7 +17,7 @@ const layer = loadedOnce(() =>
 /** What the remarks are drawn from. */
 export interface RemarksShown {
   board: RemarksHost;
-  play: BoardPlay;
+  play: LatePlay;
   page: number | undefined;
 }
 

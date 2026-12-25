@@ -5,7 +5,8 @@
 //
 // The words alone are read: a link, a formula among them and a line a calculation writes are never touched, and a line
 // keeps its kind and its style. Left out: the names of a database (its tables, its relations, its groups), those of the
-// variables, the titles of the pages, and what is locked. A copy of a prefab follows its original.
+// variables, the titles of the pages, and what is locked. A copy of a prefab follows its original. A small table is
+// changed cell by cell, each cell a place: its widths, its alignments and its fills are never read as words.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -13,6 +14,7 @@ use std::sync::Arc;
 use applied_contracts::brick::{MAX_TEXT_LENGTH, SHAPE_FRAME, SHAPE_TEXT, SIZING_HUG, inside_at};
 use applied_contracts::change::BrickFields;
 use applied_contracts::fold::fold;
+use applied_contracts::grid::{GRID_MARK, MAX_CELL_LENGTH, cell_text, read_grid, write_grid};
 use applied_contracts::layout::{Sizes, sizes_of};
 use applied_contracts::rich_text::{
     LINE_DIVIDER, LINE_NAME, LINE_PLOT, RichLine, RunPart, parse_lines, split_runs, untoned,
@@ -134,8 +136,14 @@ struct Place {
     at: [f64; 4],
     was: String,
     text: String,
-    times: usize,
-    shown: Shown,
+    // Where the words are in it, and how many times: once for a text, once a cell for a small table
+    found: Vec<(Shown, usize)>,
+}
+
+impl Place {
+    fn times(&self) -> usize {
+        self.found.iter().map(|(_, times)| times).sum()
+    }
 }
 
 // What a replacement does: the texts it changes, in the order of the pages, and how many it leaves as they are:
@@ -248,6 +256,40 @@ fn changed(ask: &Ask, text: &str, rich: bool) -> Result<Option<(String, usize, S
     }
 }
 
+// A small table once changed, cell by cell, as `changed` says it, with where; and how many of its cells are left as they
+// are, being too long
+type Changed = Result<Option<(String, Vec<(Shown, usize)>)>, ()>;
+
+fn changed_cells(ask: &Ask, text: &str) -> (Changed, usize) {
+    let Some(mut grid) = read_grid(text) else {
+        return (Ok(None), 0);
+    };
+    let mut found = Vec::new();
+    let mut left = 0;
+
+    for cell in grid.rows.iter_mut().flatten() {
+        match changed(ask, &cell.text, false) {
+            Ok(None) => {}
+            Ok(Some((now, times, shown))) if now.chars().count() <= MAX_CELL_LENGTH => {
+                cell.text = cell_text(&now);
+                found.push((shown, times));
+            }
+            _ => left += 1,
+        }
+    }
+
+    if found.is_empty() {
+        return (Ok(None), left);
+    }
+
+    // Too long as a whole, it is left whole
+    let now = write_grid(&grid);
+    match read_grid(&now) {
+        Some(_) => (Ok(Some((now, found))), left),
+        None => (Err(()), 0),
+    }
+}
+
 // What a replacement does, nothing written
 fn plan(connection: &Connection, ask: &Ask) -> Result<Plan, DbError> {
     let mut plan = Plan::default();
@@ -288,9 +330,17 @@ fn plan(connection: &Connection, ask: &Ask) -> Result<Plan, DbError> {
             }
 
             let was: String = row.get(1)?;
-            let now = changed(ask, &was, row.get::<_, i64>(7)? != 0);
+            let (now, left) = if was.starts_with(GRID_MARK) {
+                changed_cells(ask, &was)
+            } else {
+                let now = changed(ask, &was, row.get::<_, i64>(7)? != 0);
+                (
+                    now.map(|now| now.map(|(text, times, shown)| (text, vec![(shown, times)]))),
+                    0,
+                )
+            };
 
-            if matches!(now, Ok(None)) {
+            if matches!(now, Ok(None)) && left == 0 {
                 continue;
             }
 
@@ -326,20 +376,23 @@ fn plan(connection: &Connection, ask: &Ask) -> Result<Plan, DbError> {
 
             match now {
                 _ if locked => plan.locked += 1,
-                Ok(Some((text, times, shown))) => ordered.push((
-                    place,
-                    Place {
-                        page,
-                        arrow,
-                        id,
-                        at,
-                        was,
-                        text,
-                        times,
-                        shown,
-                    },
-                )),
-                _ => plan.kept += 1,
+                Ok(Some((text, found))) => {
+                    plan.kept += left;
+                    ordered.push((
+                        place,
+                        Place {
+                            page,
+                            arrow,
+                            id,
+                            at,
+                            was,
+                            text,
+                            found,
+                        },
+                    ));
+                }
+                Ok(None) => plan.kept += left,
+                Err(()) => plan.kept += 1,
             }
         }
     }
@@ -449,8 +502,9 @@ fn preview(plan: &Plan) -> Value {
     let places: Vec<Value> = plan
         .places
         .iter()
+        .flat_map(|place| place.found.iter().map(move |found| (place, found)))
         .take(PLACES_SHOWN)
-        .map(|place| {
+        .map(|(place, (shown, times))| {
             json!({
                 "page": place.page,
                 "kind": if place.arrow { "arrow" } else { "brick" },
@@ -459,11 +513,11 @@ fn preview(plan: &Plan) -> Value {
                 "y": place.at[1],
                 "width": place.at[2],
                 "height": place.at[3],
-                "times": place.times,
-                "before": place.shown.before,
-                "found": place.shown.found,
-                "with": place.shown.with,
-                "after": place.shown.after,
+                "times": times,
+                "before": shown.before,
+                "found": shown.found,
+                "with": shown.with,
+                "after": shown.after,
             })
         })
         .collect();
@@ -471,8 +525,9 @@ fn preview(plan: &Plan) -> Value {
 
     json!({
         "places": places,
-        "times": plan.places.iter().map(|place| place.times).sum::<usize>(),
+        "times": plan.places.iter().map(Place::times).sum::<usize>(),
         "objects": plan.places.len(),
+        "listed": plan.places.iter().map(|place| place.found.len()).sum::<usize>(),
         "pages": pages.len(),
         "locked": plan.locked,
         "kept": plan.kept,
@@ -547,7 +602,7 @@ async fn replace_post(State(app): State<Arc<App>>, body: Bytes) -> Answer {
         }
 
         Ok(json!({
-            "times": plan.places.iter().map(|place| place.times).sum::<usize>(),
+            "times": plan.places.iter().map(Place::times).sum::<usize>(),
             "pages": pages,
         }))
     })

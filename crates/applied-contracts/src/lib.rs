@@ -15,6 +15,7 @@ pub mod database;
 pub mod database_layout;
 pub mod fold;
 pub mod graph;
+pub mod grid;
 pub mod layout;
 pub mod layout_more;
 pub mod look;

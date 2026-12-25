@@ -59,6 +59,14 @@ const OTHERS: Readonly<Record<string, readonly Shortcut[]>> = {
     { name: 'A formula in the text', keys: ['Alt+='] },
     { name: 'A new line where Enter ends', keys: ['Shift+Enter'] },
   ],
+  'In a small table': [
+    { name: 'Next cell, the one before', keys: ['Tab', 'Shift+Tab'] },
+    { name: 'Write in the cell, then go down', keys: ['Enter'] },
+    { name: 'Go to another cell, choose several', keys: ['Arrow', 'Shift+Arrow'] },
+    { name: 'Choose all the cells', keys: ['Ctrl+A'] },
+    { name: 'Empty the cells', keys: ['Delete'] },
+    { name: 'Leave the cell, then the table', keys: ['Escape'] },
+  ],
   'On a database page': [
     { name: 'Table, relation', keys: ['T', 'R'] },
     { name: 'Enum, named type', keys: ['E', 'Y'] },
