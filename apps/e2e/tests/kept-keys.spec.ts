@@ -134,6 +134,10 @@ for (const { name, file, keys, into } of [
 ]) {
   test(`types in ${name} what was typed before its field was there`, async ({ page }) => {
     const go = await held(page, file);
+    // The panel closed, as a person first finds it: it is the icons' own code that is waited for
+    await page.addInitScript(() => {
+      localStorage.setItem('applied.panel', 'hidden');
+    });
     const { id } = await chosen(page);
 
     try {

@@ -29,6 +29,7 @@ import {
 import { fetchAgents, type AgentsState } from '../api/agents.js';
 import type { InspectorActions } from '../ui/inspector/index.js';
 import { selectionTab } from '../ui/inspector/selection-tab.js';
+import { chosenName } from '../ui/inspector/chosen-name.js';
 import { RemarkSlot } from '../ui/remarks/remark-slot.js';
 import { PageTree, treeSearch } from '../ui/shell/page-tree.js';
 import { pagePath } from '../ui/shell/page-tree-rows.js';
@@ -1488,7 +1489,9 @@ function Shell({
                           engine.focus();
                         }}
                         selection={inspector}
-                        about={[...engine.selection.selected].join(' ')}
+                        about={chosenName([...engine.selection.selected], (key) =>
+                          engine.editor.keyNow(key),
+                        )}
                         desk={database ? shell.desk : undefined}
                         selectionColours={<ColoursSection selection />}
                         formula={

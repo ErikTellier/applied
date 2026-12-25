@@ -188,7 +188,8 @@ Approved by the user on 2026-12-24.
 - "To check" lists what may be wrong, then apart what is not described. It is read again at each return to the search.
 - Ctrl+K finds, under Settings, those of what is chosen, once words are typed; choosing one opens the panel on it. A
   variables line's settings are not in the table: the bar and the panel have them all.
-- What was asked for by "Add a setting" is forgotten when something else is chosen.
+- What was asked for by "Add a setting" is forgotten when something else is chosen. It stays when an object
+  just drawn gets its id, some two seconds after.
 - The settings of the tool in use load after the first script, which is smaller than before this step. The text field and
   Play (`late-play.ts`) are fetched as the board starts too: a Play asked for before its code is there waits for it.
   So do a text, a cell of a small table and the line of the empty board (`awaited-field.ts`): what is typed before their

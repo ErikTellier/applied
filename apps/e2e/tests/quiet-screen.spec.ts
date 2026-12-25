@@ -7,7 +7,7 @@ import { SHAPE_FRAME } from '@applied/contracts/brick';
 import type { Page } from '@playwright/test';
 import { E2E } from '../servers.js';
 import { call, reset } from '../support/agents.js';
-import { boardFrame, savedChanges, viewAt } from '../support/board-view.js';
+import { boardFrame, query, savedChanges, viewAt } from '../support/board-view.js';
 import { ask, inspector } from '../support/inspector.js';
 import { readStats } from '../support/stats.js';
 import { brick, create, emptyCorner, fieldsOn, onScreen, remove } from '../support/test-bricks.js';
@@ -127,6 +127,53 @@ test('opens the panel by its key, adds a setting by a word, and keeps the panel'
     await expect(panel).toHaveCount(0);
   } finally {
     await remove(page, ids);
+  }
+});
+
+test('keeps the setting asked for while the object just drawn is being saved', async ({ page }) => {
+  const corner = await emptyCorner();
+  const screen = await viewAt(page, corner.x, corner.y, { texts: false });
+  const from = onScreen(screen, corner.x - 60, corner.y - 40);
+  const made = () => query<{ id: number }>("SELECT id FROM brick WHERE text = 'Just drawn'", []);
+  let save = (): void => undefined;
+  const held = new Promise<void>((resolve) => {
+    save = resolve;
+  });
+
+  try {
+    await page.keyboard.press('Control+i');
+    await expect(inspector(page)).toBeVisible();
+    await page.route('**/changes', async (route) => {
+      await held;
+      await route.continue();
+    });
+    await page.locator('canvas').first().focus();
+    await page.keyboard.press('r');
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    await page.mouse.move(from.x + 120, from.y + 80, { steps: 4 });
+    await page.mouse.up();
+    await page.keyboard.type('Just drawn');
+    await page.keyboard.press('Escape');
+    const angle = inspector(page).getByRole('textbox', { name: 'Angle', exact: true });
+    await expect(inspector(page).getByRole('region', { name: 'Fill' })).toBeVisible();
+    await ask(page, 'rotate');
+    await expect(angle).toBeFocused();
+    save();
+    await savedChanges(page);
+    expect(await made()).toHaveLength(1);
+    // Its id is the board's own once it is read again from there
+    await expect
+      .poll(() =>
+        page.evaluate(() => (window as unknown as { __board: { live: number } }).__board.live),
+      )
+      .toBe(0);
+    await expect(angle).toBeVisible();
+  } finally {
+    await remove(
+      page,
+      (await made()).map(({ id }) => id),
+    );
   }
 });
 
