@@ -1,7 +1,7 @@
 // Saving the page's changes (docs/specs/live-layer.md, Front): each changed brick's last state,
 // gathered for SEND_EVERY_MS then sent, one request every SEND_EVERY_MS at most, one in flight at a time, MAX_BATCH changes a request
 // at most: a brick moved every frame sends ten states a second, not sixty. A batch the API
-// refuses is undone; one that cannot reach it is tried again after 1, 2 then 4 s, then undone.
+// refuses is undone; one that cannot reach it is tried again as it was after 1, 2 then 4 s, then undone.
 // A change carries its brick whole, so one saved after the server wrote the brick itself (a formula's block, fitted to
 // its result) would write over it: whoever asks the server for that keeps the brick meanwhile (keep), and its
 // changes go before or after, never across.
@@ -115,6 +115,12 @@ export interface Keeping {
   free: () => void;
 }
 
+// A request: the bricks it holds by key, their changes, and what is said of those it creates
+interface Request extends Pick<Leaving, 'parts' | 'links' | 'arrows'> {
+  keys: string[];
+  changes: BoardChange[];
+}
+
 // A brick kept: whether its changes so far are still to send, its fields as they were last sent, and what is told
 // once they are saved
 interface Kept {
@@ -138,6 +144,8 @@ export class ChangeQueue {
   private sending: string[] = [];
   // Those of the last request while nothing says whether it was written: in flight, or to be tried again
   private unanswered = new Set<string>();
+  // The last request, when it is to be tried again
+  private again: Request | undefined;
   private lastSent = -Infinity;
   private scheduled = false;
   private attempt = 0;
@@ -153,7 +161,7 @@ export class ChangeQueue {
 
   /** The bricks whose last change is not saved yet. */
   get pending(): number {
-    return new Set([...this.waiting, ...this.sending]).size;
+    return new Set([...this.waiting, ...this.unanswered]).size;
   }
 
   /** Whether a request is in flight. */
@@ -185,7 +193,7 @@ export class ChangeQueue {
 
   /** Whether this brick has a change not saved yet. */
   has(key: string): boolean {
-    return this.waiting.has(key) || this.sending.includes(key);
+    return this.waiting.has(key) || this.unanswered.has(key);
   }
 
   /** A brick changed: its state now is sent with the next request, SEND_EVERY_MS from now at
@@ -342,7 +350,7 @@ export class ChangeQueue {
 
   // The next request, no sooner than SEND_EVERY_MS after the last, and `delay` from now
   private schedule(delay: number): void {
-    if (this.scheduled || this.busy || this.stopped || this.waiting.size === 0) {
+    if (this.scheduled || this.busy || this.stopped || (this.waiting.size === 0 && !this.again)) {
       return;
     }
 
@@ -354,12 +362,23 @@ export class ChangeQueue {
     }, wait);
   }
 
-  // One request: the waiting bricks' states now, MAX_BATCH at most
+  // The next request: the last one again as it was, if nothing said whether it was written, so that the server knows it
+  // and writes it once; else the waiting bricks' states now
   private async flush(): Promise<void> {
     if (this.busy || this.stopped) {
       return;
     }
 
+    const request = this.again ?? this.gathered();
+    this.again = undefined;
+
+    if (request) {
+      await this.sendOne(request);
+    }
+  }
+
+  // The waiting bricks' states now, MAX_BATCH at most; undefined when there is nothing to send
+  private gathered(): Request | undefined {
     const changes: BoardChange[] = [];
     const keys: string[] = [];
 
@@ -386,11 +405,11 @@ export class ChangeQueue {
       }
     }
 
-    if (changes.length === 0) {
-      return;
-    }
+    return changes.length === 0 ? undefined : { keys, changes, ...this.saidOf(changes) };
+  }
 
-    const { parts, links, arrows } = this.saidOf(changes);
+  private async sendOne(request: Request): Promise<void> {
+    const { keys, changes, parts, links, arrows } = request;
     this.sending = keys;
     this.unanswered = new Set(keys);
     this.lastSent = this.timers.now();
@@ -416,16 +435,7 @@ export class ChangeQueue {
         const delay = RETRY_DELAYS_MS[this.attempt] ?? 0;
         this.attempt += 1;
         this.nextTry = this.timers.now() + delay;
-
-        for (const key of keys) {
-          this.waiting.add(key);
-          const kept = this.kept.get(key);
-
-          if (kept) {
-            kept.due = true;
-          }
-        }
-
+        this.again = request;
         this.host.sending?.();
         this.schedule(delay);
         return;

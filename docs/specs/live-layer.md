@@ -136,7 +136,7 @@ through a development hook.
   as now), and a moved brick's old place may show in the preview for up to 10 s, one 64-unit
   pixel.
 - **Saving** (`change-queue.ts`): each brick's last state since the last request, gathered for
-  100 ms, a request at most every 100 ms, one in flight; a network failure is retried after 1, 2 then 4 s, then the
+  100 ms, a request at most every 100 ms, one in flight; a network failure is retried as it was after 1, 2 then 4 s, then the
   changes are undone and the failure logged (telling the person comes with the editing
   interface); a 409 reloads the board.
 - **The page goes** (`leaving.ts`, `saving.rs`): reloaded, closed or left with changes not saved, it sends one last request, which
@@ -146,6 +146,13 @@ through a development hook.
   created. Nothing is kept on the PC to be sent later, so nothing can go over newer work.
   The browser asks before leaving only when that request may not save it all: over 30 000 bytes, the server out of reach, or a
   brick the server is writing (a formula's block).
+- **The desktop app's window closes, or shows another project** (`main.rs`, `leave_page`; `writes.rs`): the app tells the page that it
+  goes while it is still there, and counts the requests that write it sends then. None: the window goes at once. Else it waits for
+  the server to have written them, 800 ms at most (`LEAVE_WAIT`); the cross pressed again closes it at once. The window gone, the
+  app still ends the writes its server was given, 10 s at most (`LAST_WRITES`), then stops: what is not written by then is lost, the
+  file sound. Nothing is asked: the page stays while it sends, so no request is too large.
+- **A request that writes is ended even though its page is gone** (`writes.rs`), rather than dropped with its connection.
+- **A request tried again** is the same batch by the same name: one whose answer was lost is not written twice.
 - **The others' changes:** a description that brings changes the page did not make applies them
   to the live layer as its own are, except that they are not sent.
 - No JavaScript a brick and a frame, and no allocation in the draw loop, as now: a frame without
@@ -173,8 +180,10 @@ departures in short:
   than kept in memory: a whole bake on a million bricks took about 20 s and stopped the API.
 - The board's `count` may be 0.
 - **What was made just before the page went was lost** (2026-12-25): all that waited behind the request in flight, and any change
-  made less than 100 ms before, even with a fast server. See "The page goes". Two limits. The desktop app's window closes without
-  telling its page, so nothing is sent there yet. The server's memory of the batches does not outlive it.
+  made less than 100 ms before, even with a fast server. See "The page goes". In the desktop app the change in
+  flight was lost too, the app ending with its window.
+  What is left: a save held more than 10 s as the app closes, a brick the server is writing (a formula's block) as the desktop
+  window closes, and a server ended between a write and its answer, as its memory of the batches does not outlive it.
 
 ## Acceptance criteria
 

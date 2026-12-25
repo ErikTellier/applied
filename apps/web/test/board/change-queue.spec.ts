@@ -335,10 +335,7 @@ describe('ChangeQueue', () => {
     queue.mark('new-1');
     await vi.advanceTimersByTimeAsync(SEND_EVERY_MS);
     // To be tried again: nothing says whether it was written
-    expect(queue.leaving()).toMatchObject({
-      unanswered: true,
-      changes: [{ op: 'update', ref: 'new-1' }],
-    });
+    expect(queue.leaving()).toMatchObject({ unanswered: true, changes: [] });
     await vi.advanceTimersByTimeAsync(10_000);
     expect(page.failedKeys).toEqual([['new-1']]);
     expect(queue.leaving()).toBeUndefined();
@@ -351,5 +348,30 @@ describe('ChangeQueue', () => {
     queue.keep('#1');
     queue.mark('#1');
     expect(queue.leaving()).toMatchObject({ changes: [], held: true });
+  });
+
+  it('tries the same request again, what changed meanwhile after it, so a brick is created once', async () => {
+    const page = host();
+    page.states.set('new-1', { id: undefined, fields: brick(5) });
+    const sent: BoardChange[][] = [];
+    const send = vi.fn((changes: BoardChange[]) => {
+      sent.push(changes);
+      return sent.length === 1
+        ? Promise.reject(new Error('cut'))
+        : Promise.resolve({ seq: sent.length, ids: sent.length === 2 ? { 'new-1': 40 } : {} });
+    });
+    const queue = new ChangeQueue(send, page, timers);
+
+    queue.mark('new-1');
+    await vi.advanceTimersByTimeAsync(SEND_EVERY_MS);
+    expect(queue.pending).toBe(1);
+    page.states.set('new-1', { id: undefined, fields: brick(6) });
+    queue.mark('new-1');
+    await vi.advanceTimersByTimeAsync((RETRY_DELAYS_MS[0] ?? 0) + SEND_EVERY_MS);
+
+    expect(sent[1]).toBe(sent[0]);
+    expect(sent[1]).toEqual([{ op: 'create', ref: 'new-1', brick: brick(5) }]);
+    expect(sent[2]).toEqual([{ op: 'update', id: 40, fields: brick(6) }]);
+    expect(queue.pending).toBe(0);
   });
 });
