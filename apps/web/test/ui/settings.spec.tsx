@@ -76,6 +76,7 @@ function panel(state: InspectorState | ArrowInspectorState, about = '#1'): React
         onOriginalProportions={vi.fn()}
         onReplaceIcon={vi.fn()}
         onPortal={vi.fn()}
+        onCopyLink={vi.fn()}
         onCrop={vi.fn()}
         orderable={() => ({ front: true, forward: true, backward: true, back: true })}
         onDone={vi.fn()}
@@ -135,7 +136,7 @@ describe('every setting of the Advanced mode', () => {
     for (const state of [...Object.values(STATES), BARE]) {
       const of = {
         state,
-        actions: { onStyle: vi.fn(), onCrop: vi.fn() } as never,
+        actions: { onStyle: vi.fn(), onCrop: vi.fn(), onCopyLink: vi.fn() } as never,
         links: LINKED.selected as never,
       };
 

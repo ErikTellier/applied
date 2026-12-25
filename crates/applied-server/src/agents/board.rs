@@ -1667,7 +1667,7 @@ fn sides_of(
 }
 
 // How tall a brick must be for its text wrapped in its width
-fn wrapped_height(brick: &BrickFields) -> f64 {
+pub(crate) fn wrapped_height(brick: &BrickFields) -> f64 {
     let sizes = Sizes {
         width: SIZING_FIXED,
         height: SIZING_HUG,
@@ -2677,7 +2677,10 @@ fn frame_of(
 }
 
 // Whether a frame around a brick is locked: what it holds is locked with it (docs/specs/lock.md)
-fn locked_around(connection: &Connection, brick: &BrickFields) -> Result<bool, ToolError> {
+pub(crate) fn locked_around(
+    connection: &Connection,
+    brick: &BrickFields,
+) -> Result<bool, ToolError> {
     let mut at = brick.parent_id();
 
     for _ in 0..MAX_FRAME_DEPTH {
@@ -2699,7 +2702,7 @@ fn locked_around(connection: &Connection, brick: &BrickFields) -> Result<bool, T
 }
 
 // Whether both ends of an arrow are on bricks locked frames hold
-fn arrow_held(connection: &Connection, arrow: &ArrowFields) -> Result<bool, ToolError> {
+pub(crate) fn arrow_held(connection: &Connection, arrow: &ArrowFields) -> Result<bool, ToolError> {
     for end in [arrow.start.brick, arrow.end.brick] {
         let held = match end {
             Some(id) => match read_brick(connection, id as i64)? {

@@ -166,6 +166,7 @@ const TOOLS: Record<Tool, string> = {
   arrow: 'Elbow arrow',
   line: 'Line',
   pencil: 'Pencil',
+  eraser: 'Eraser',
   table: 'Table',
   relation: 'Relation',
   enum: 'Enum',

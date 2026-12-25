@@ -6,7 +6,8 @@
 //   are the same cells; the table copied whole, and locked;
 // - in a screen played, and in its picture downloaded, it is drawn as on the board;
 // - its fills and alignments set in its bar, which leaves its cells and grips seen, and all of it kept on a reload;
-// - in a frame and in a group, it moves and is copied with them; "@" and an address stay plain words in a cell.
+// - in a frame and in a group, it moves and is copied with them; "@" and an address stay plain words in a cell;
+// - tidied up with others, it moves whole and keeps its size.
 import { readFile } from 'node:fs/promises';
 import type { Page } from '@playwright/test';
 import { BRICK_FILLS, SHAPE_FRAME } from '@applied/contracts/brick';
@@ -425,5 +426,44 @@ test('its bar leaves the cells seen, and what is a link in a text is plain in a 
       over.x >= box.x + box.width ||
       over.x + over.width <= box.x;
     expect(apart, part).toBe(true);
+  }
+});
+
+test('tidied up, it moves whole and keeps its size', async ({ page }) => {
+  const { x, y } = await emptyCorner();
+  const text = (name: string): string => `${GRID_MARK}100 60\n${name}\tPrice\nCamera\t410`;
+  const ids = await create(page, [
+    brick(x, y, 160, 70, text('Tidy a'), SHAPE_GRID),
+    brick(x + 190, y + 14, 160, 70, text('Tidy b'), SHAPE_GRID),
+    brick(x + 12, y + 110, 160, 70, text('Tidy c'), SHAPE_GRID),
+    brick(x + 205, y + 98, 160, 70, 'A box beside'),
+  ]);
+  const read = () =>
+    query<Row>(
+      'SELECT id, text, x, y, width, height FROM brick WHERE id IN (SELECT value FROM json_each(?1)) ORDER BY id',
+      [[...ids.values()]],
+    );
+
+  try {
+    const before = await read();
+    const screen = await viewAt(page, x + 180, y + 90);
+    const from = onScreen(screen, x - 30, y - 30);
+    const to = onScreen(screen, x + 395, y + 210);
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    await page.mouse.move(to.x, to.y, { steps: 5 });
+    await page.mouse.up();
+    const inside = onScreen(screen, x + 60, y + 50);
+    await page.mouse.click(inside.x, inside.y, { button: 'right' });
+    await page.getByRole('menuitem', { name: 'Tidy up' }).click();
+    await expect(page.locator('[data-stat="history"]')).toHaveText('1 / 0');
+    await savedChanges(page);
+    const after = await read();
+    const kept = ({ id, text: held, width, height }: Row) => ({ id, held, width, height });
+    expect(after.map(kept)).toEqual(before.map(kept));
+    expect(after[0]?.y).toBe(after[1]?.y);
+    expect(after[0]?.x).toBe(after[2]?.x);
+  } finally {
+    await remove(page, [...ids.values()]);
   }
 });

@@ -98,6 +98,7 @@ function handlers(): PageTreeHandlers {
     deletePage: vi.fn(),
     arrange: vi.fn(),
     foldPage: vi.fn(),
+    replace: vi.fn(() => Promise.resolve(0)),
   };
 }
 

@@ -512,13 +512,14 @@ fn pages_titled(
 
 // The texts folded by SQLite as it reads them, one buffer for them all, so a text that does not
 // hold the words is never copied out
-fn register_fold(connection: &Connection) -> Result<(), DbError> {
+pub(crate) fn register_fold(connection: &Connection) -> Result<(), DbError> {
     connection.create_scalar_function(
         "holds_folded",
         2,
         FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
         |context| {
-            let text = context.get_raw(0).as_str().unwrap_or("");
+            // A small table's words alone, not how it is stored
+            let text = grid_plain(context.get_raw(0).as_str().unwrap_or(""));
             let wanted = context.get_raw(1).as_str().unwrap_or("");
             Ok(FOLDED.with(|folded| {
                 let mut folded = folded.borrow_mut();
@@ -555,12 +556,12 @@ impl Group {
 // The objects whose name or text holds the words: the bricks, then the arrows by their label. An arrow's
 // box goes from one end to the other, an anchored end at its brick's middle: the place kept with
 // it is the one it had when it was last written
-const BRICKS_HOLDING: &str =
+pub(crate) const BRICKS_HOLDING: &str =
     "SELECT b.id, b.text, b.x, b.y, b.width, b.height, f.text, b.rich, b.name
      FROM brick b LEFT JOIN brick f ON f.id = b.parent
      WHERE (b.text <> '' AND holds_folded(b.text, ?1))
         OR (b.name <> '' AND holds_folded(b.name, ?1)) ORDER BY b.id";
-const ARROWS_HOLDING: &str =
+pub(crate) const ARROWS_HOLDING: &str =
     "SELECT id, text, min(ax, bx), min(ay, by), abs(ax - bx), abs(ay - by), NULL, 0, name
      FROM (SELECT a.id, a.text, a.name,
                   coalesce(s.x + s.width / 2, a.start_x) AS ax,

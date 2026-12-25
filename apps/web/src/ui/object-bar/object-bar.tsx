@@ -37,6 +37,7 @@ import { TableCells, TableLines, TableText } from '../inspector/table.js';
 import { TryColourContext } from '../inspector/try-colour.js';
 import { loadedOnce } from '../loaded.js';
 import { PATHS, PathIcon } from '../shell/dock-icons.js';
+import { LinkIcon, TidyIcon } from '../shell/selection-icons.js';
 import { Bar, Dot, type BarItem } from './bar.js';
 import { apartFrom, boxAround, clearOf, placeBar, type Box } from './place.js';
 
@@ -153,7 +154,7 @@ export function ObjectBar({
             ) : (
               <Bar
                 key={[...engine.selection.selected].join(' ')}
-                items={itemsOf(state, actions)}
+                items={[...itemsOf(state, actions), ...linkItem(state, actions)]}
                 place={place}
                 onSettings={onSettings}
               />
@@ -197,6 +198,17 @@ const Ring = ({ paint }: { paint: Common<number> }): ReactElement => (
   />
 );
 const Path = ({ d }: { d: string }): ReactElement => <PathIcon d={d} size={18} />;
+
+/**
+ * linkItem
+ *
+ * Args:    state: what is chosen; actions: the panel's
+ * Returns: the copy of its link, last in its bar, for one object alone (item 26)
+ */
+const linkItem = (state: ShownInspector, { onCopyLink }: InspectorActions): BarItem[] =>
+  onCopyLink && !('kind' in state) && state.count === 1 && state.locked !== true
+    ? [{ label: 'Copy the link', face: <LinkIcon />, press: onCopyLink }]
+    : [];
 
 /**
  * itemsOf
@@ -274,6 +286,9 @@ export function itemsOf(state: ShownInspector, actions: InspectorActions): BarIt
             face: <Path d={PATHS.alignCentre} />,
             card: <AlignSection actions={actions} />,
           },
+          ...(actions.onTidy
+            ? [{ label: 'Tidy up', face: <TidyIcon />, press: actions.onTidy }]
+            : []),
         ]
       : [];
 

@@ -866,6 +866,9 @@ function Shell({
       case 'duplicate':
         engine.duplicate();
         break;
+      case 'tidy':
+        void engine.tidy();
+        break;
       case 'image':
         imagePicker?.click();
         return;
@@ -940,6 +943,9 @@ function Shell({
       case 'fitSelection':
         engine.zoomToSelection();
         break;
+      case 'shortcuts':
+        void import('../ui/shell/shortcuts-open.js').then(({ openShortcuts }) => openShortcuts());
+        return;
       case 'hideInterface':
         engine.setUiHidden(true);
         break;
@@ -1050,6 +1056,14 @@ function Shell({
     },
     onDistribute: (axis) => {
       on.distribute(axis);
+      keyboardBack();
+    },
+    onTidy: () => {
+      void on.tidy();
+      keyboardBack();
+    },
+    onCopyLink: () => {
+      void navigator.clipboard.writeText(on.objectLink() ?? '').catch(() => undefined);
       keyboardBack();
     },
     onPortal: (action) => {
