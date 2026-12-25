@@ -15,6 +15,7 @@ import {
   DistributeAcrossIcon,
   DistributeDownIcon,
   LinkIcon,
+  TidyIcon,
 } from '../shell/selection-icons.js';
 import { IconButton, ICONS, Popover, Section } from './controls.js';
 import type { InspectorActions } from './shared.js';
@@ -68,6 +69,9 @@ export function AlignSection({ actions }: { actions: InspectorActions }): ReactE
             }}
           />
         ))}
+        {actions.onTidy && (
+          <IconButton label="Tidy up" icon={<TidyIcon />} press={actions.onTidy} />
+        )}
       </div>
     </Section>
   );

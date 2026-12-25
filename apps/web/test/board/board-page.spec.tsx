@@ -175,6 +175,7 @@ function fakeEngine(): BoardEngine {
     pageBounds: vi.fn(() => undefined),
     align: vi.fn(),
     distribute: vi.fn(),
+    tidy: vi.fn(() => Promise.resolve()),
     selectAll: vi.fn(),
     openContextMenu: vi.fn(),
     closeContextMenu: vi.fn(),

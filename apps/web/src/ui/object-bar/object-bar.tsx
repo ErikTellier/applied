@@ -36,7 +36,7 @@ import { Swatches } from '../inspector/swatches.js';
 import { TryColourContext } from '../inspector/try-colour.js';
 import { loadedOnce } from '../loaded.js';
 import { PATHS, PathIcon } from '../shell/dock-icons.js';
-import { LinkIcon } from '../shell/selection-icons.js';
+import { LinkIcon, TidyIcon } from '../shell/selection-icons.js';
 import { Bar, Dot, type BarItem } from './bar.js';
 import { boxAround, clearOf, placeBar, type Box } from './place.js';
 
@@ -267,6 +267,9 @@ export function itemsOf(state: ShownInspector, actions: InspectorActions): BarIt
             face: <Path d={PATHS.alignCentre} />,
             card: <AlignSection actions={actions} />,
           },
+          ...(actions.onTidy
+            ? [{ label: 'Tidy up', face: <TidyIcon />, press: actions.onTidy }]
+            : []),
         ]
       : [];
 

@@ -14,6 +14,7 @@ import {
   SessionsIcon,
   UpdateIcon,
 } from '../action-icons.js';
+import { openShortcuts } from './shortcuts-open.js';
 import { CheckIcon, Icon, RenameIcon } from '../icons.js';
 import { ListMenu, type MenuEntry } from '../list-menu.js';
 
@@ -42,6 +43,13 @@ const VersionsIcon = (): ReactElement => (
     <path d="M3.8 10a6.2 6.2 0 1 0 1.9-4.5" />
     <path d="M3.5 3.5v3h3" />
     <path d="M10 6.8V10l2.2 1.6" />
+  </Icon>
+);
+
+// A keyboard: the list of shortcuts
+const KeysIcon = (): ReactElement => (
+  <Icon>
+    <path d="M3 5.5h14v9H3zM6 8.5h.01M10 8.5h.01M14 8.5h.01M7 11.5h6" />
   </Icon>
 );
 
@@ -193,6 +201,19 @@ function projectEntries({
       onPick: () => {
         run(() => {
           onAgents?.();
+        });
+      },
+    },
+    separator,
+    {
+      kind: 'item',
+      label: 'Keyboard shortcuts',
+      icon: <KeysIcon />,
+      shortcut: 'Ctrl+/',
+      keys: 'Ctrl+/',
+      onPick: () => {
+        run(() => {
+          void openShortcuts();
         });
       },
     },
