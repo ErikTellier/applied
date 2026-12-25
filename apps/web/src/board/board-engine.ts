@@ -5577,6 +5577,10 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       },
       ref: nextRef,
       measure: () => renderer.measure,
+      measured: () => renderer.whenMeasure(),
+      settle: (changes) => {
+        editor.apply(changes);
+      },
       select: (keys) => {
         setTool('select');
         selection.selectOnly(keys);
