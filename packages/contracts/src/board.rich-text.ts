@@ -20,6 +20,12 @@
 // A formula among the words of any line (the same spec, items 35 and 36) is one run of it: a mark, the number of the
 // formula on the server, its places, the mark before its text, the text, and a mark that ends it. It counts for one
 // letter: it is wrapped, cut, copied and deleted whole.
+//
+// A checkbox ("- [ ] ", "- [x] " once ticked) is a kind of line more, and a link among the words a run too
+// (docs/specs/one-simple-app.md, items 23 to 25): to a page, an object or a value by its id, or to a web address.
+// The words kept in a link to an id are those it was last drawn with: the server writes them again whenever what it
+// leads to is renamed, changes or goes (crates/applied-server/src/text_links.rs). A numbered line is a plain one
+// that starts with its number: only the editor knows of it, so that every text written before is drawn as it was.
 
 import { SHAPE_FRAME } from './board.brick.js';
 
@@ -50,6 +56,28 @@ export const LINE_SET = 7;
 /** A plot (board.plot.ts), which fills its block. */
 export const LINE_PLOT = 8;
 
+/** A line to do: an empty square and a hanging indent ("- [ ] "). */
+export const LINE_TODO = 9;
+
+/** One done: its square ticked, its words in grey ("- [x] "). */
+export const LINE_DONE = 10;
+
+/**
+ * isBlockLine
+ *
+ * Args:    kind: a line's
+ * Returns: whether it is one of a block's, which the server writes: no style, no marker is typed in it
+ */
+export const isBlockLine = (kind: number): boolean => kind >= LINE_NAME && kind <= LINE_PLOT;
+
+/**
+ * isCheckLine
+ *
+ * Args:    kind: a line's
+ * Returns: whether it starts with a checkbox, ticked or not
+ */
+export const isCheckLine = (kind: number): boolean => kind === LINE_TODO || kind === LINE_DONE;
+
 /** The colour a formula's line is in, an index in BRICK_COLORS: grey. */
 export const FORMULA_COLOR = 1;
 
@@ -79,16 +107,99 @@ const RUNS =
 const NUMBER = 0xe100;
 const NUMBERS = 4096;
 
+// What the places of a run start with when it is a link, then a letter for what it leads to
+const LINK = '\u{E009}';
+const LINK_KINDS = { p: 'page', o: 'object', v: 'value', w: 'web' } as const;
+const LINK_LETTERS = { page: 'p', object: 'o', value: 'v', web: 'w' } as const;
+// After the letter, once what it led to was deleted
+const GONE = '-';
+
+/**
+ * TextLink
+ *
+ * Usage:  what a link among the words leads to: a page, an object or a value by the run's id, or a web address
+ *         (`url`, the run's id being 0); `gone` once what it led to was deleted.
+ */
+export interface TextLink {
+  kind: 'page' | 'object' | 'value' | 'web';
+  url?: string;
+  gone?: boolean;
+}
+
 /**
  * TextRun
  *
  * Usage:  a formula among the words of a line: its number on the server, its letters and rules
- *         (board.set-formula.ts) and what it reads as, typed.
+ *         (board.set-formula.ts) and what it reads as, typed. Or a link: the id it leads to, no letters placed, the
+ *         words it shows.
  */
 export interface TextRun {
   id: number;
   set: string;
   text: string;
+  link?: TextLink;
+}
+
+// The places of a run read as a link's; undefined for a formula's
+function readLink(places: string): TextLink | undefined {
+  const kind = places.startsWith(LINK)
+    ? LINK_KINDS[places.charAt(1) as keyof typeof LINK_KINDS]
+    : undefined;
+
+  if (kind === undefined) {
+    return undefined;
+  }
+
+  return kind === 'web'
+    ? { kind, url: places.slice(2) }
+    : { kind, ...(places.charAt(2) === GONE ? { gone: true } : {}) };
+}
+
+/**
+ * writeLink
+ *
+ * Args:    link: what it leads to; id: the page's, the object's or the value's, 0 for a web address; text: the
+ *          words it shows
+ * Returns: the link as a text holds it, which splitRuns reads back
+ */
+export function writeLink(link: TextLink, id: number, text: string): string {
+  const end = link.kind === 'web' ? (link.url ?? '') : link.gone === true ? GONE : '';
+  // Its words are on one line, and hold none of the characters that mark
+  const words = text.replace(/[\n\u{E000}-\u{F8FF}]/gu, ' ');
+  return writeRun({ id, set: LINK + LINK_LETTERS[link.kind] + end, text: words });
+}
+
+/**
+ * webAddress
+ *
+ * Args:    text: words
+ * Returns: them when they are one web address, http or https alone; undefined otherwise
+ */
+export function webAddress(text: string): string | undefined {
+  return /^https?:\/\/[^\s\u{E000}-\u{F8FF}]+$/iu.test(text) && URL.canParse(text)
+    ? text
+    : undefined;
+}
+
+// The most letters an address shows
+const ADDRESS_SHOWN = 48;
+
+/**
+ * linkWords
+ *
+ * Args:    run: a link
+ * Returns: the words it is drawn with: its own; an address that was not given any is shown without its "https://",
+ *          and cut
+ */
+export function linkWords(run: TextRun): string {
+  if (run.link?.kind !== 'web' || run.text !== run.link.url) {
+    return run.text;
+  }
+
+  const bare = Array.from(run.text.replace(/^https?:\/\/(?:www\.)?/iu, '').replace(/\/$/u, ''));
+  return bare.length > ADDRESS_SHOWN
+    ? `${bare.slice(0, ADDRESS_SHOWN - 1).join('')}…`
+    : bare.join('');
 }
 
 /**
@@ -115,7 +226,14 @@ export function splitRuns(text: string): (string | TextRun)[] {
       (sum, one) => sum * NUMBERS + (one.codePointAt(0) ?? NUMBER) - NUMBER,
       0,
     );
-    parts.push({ id, set, text: typed });
+    const link = readLink(set);
+    const run: TextRun = { id, set, text: typed };
+
+    if (link) {
+      run.link = link;
+    }
+
+    parts.push(run);
     at = found.index + whole.length;
   }
 
@@ -206,6 +324,8 @@ export function hasRichText(shape: number): boolean {
 // The markers, as typed
 const TITLE_MARKER = '# ';
 const BULLET_MARKER = '- ';
+const TODO_MARKER = '- [ ] ';
+const DONE_MARKER = '- [x] ';
 const DIVIDER = '---';
 const BOLD = '**';
 const UNDERLINE = '__';
@@ -299,6 +419,9 @@ function parseLine(line: string): RichLine {
   if (rest.startsWith(TITLE_MARKER)) {
     kind = LINE_TITLE;
     rest = rest.slice(TITLE_MARKER.length);
+  } else if (rest.startsWith(TODO_MARKER) || rest.startsWith(DONE_MARKER)) {
+    kind = rest.startsWith(TODO_MARKER) ? LINE_TODO : LINE_DONE;
+    rest = rest.slice(TODO_MARKER.length);
   } else if (rest.startsWith(BULLET_MARKER)) {
     kind = LINE_BULLET;
     rest = rest.slice(BULLET_MARKER.length);
@@ -319,13 +442,34 @@ function parseLine(line: string): RichLine {
   return { kind, bold, underline, strike, italic, mono, text: rest };
 }
 
+/**
+ * markerOf
+ *
+ * Args:    kind: a line's
+ * Returns: what is typed at its start to have it, "" for a plain line, a divider and a block's
+ */
+export function markerOf(kind: number): string {
+  switch (kind) {
+    case LINE_TITLE:
+      return TITLE_MARKER;
+    case LINE_BULLET:
+      return BULLET_MARKER;
+    case LINE_TODO:
+      return TODO_MARKER;
+    case LINE_DONE:
+      return DONE_MARKER;
+    default:
+      return '';
+  }
+}
+
 // One line written back: a divider alone, else its marker and the wrappers of a non-empty text
 function writeLine(line: RichLine): string {
   if (line.kind === LINE_DIVIDER) {
     return DIVIDER;
   }
 
-  if (line.kind >= LINE_NAME) {
+  if (isBlockLine(line.kind)) {
     const places =
       line.set === undefined ? '' : line.set + (line.kind === LINE_PLOT ? '' : SET_TEXT);
     return BLOCK_MARKERS.charAt(line.kind - LINE_NAME) + places + line.text;
@@ -341,11 +485,7 @@ function writeLine(line: RichLine): string {
     text = line.bold ? BOLD + text + BOLD : text;
   }
 
-  if (line.kind === LINE_TITLE) {
-    return TITLE_MARKER + text;
-  }
-
-  return line.kind === LINE_BULLET ? BULLET_MARKER + text : text;
+  return markerOf(line.kind) + text;
 }
 
 // Whether the text is wrapped whole in the marker, with one character inside at least

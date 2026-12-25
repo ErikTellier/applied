@@ -647,7 +647,9 @@ pub fn write_blocks(connection: &Connection, engine: &Engine) -> Result<i64, DbE
         seq = log_as_it_is(connection, brick)?;
     }
 
-    Ok(seq.max(crate::text_formulas::write_runs(connection, engine)?))
+    seq = seq.max(crate::text_formulas::write_runs(connection, engine)?);
+    // And the texts that cite a value (docs/specs/one-simple-app.md, item 24)
+    Ok(seq.max(crate::text_links::refresh(connection, Some(engine))?))
 }
 
 // The text of a box read as a person wrote it, once something else than its text changed its value

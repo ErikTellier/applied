@@ -31,6 +31,7 @@ use applied_contracts::look::{
     CORNERS_LARGE, CORNERS_PILL, DEFAULT_LOOK, FIGURE_NONE, FreeLook, Look, LookBox, NO_LOOK,
     PILL_RADIUS, anchor_on, drawn_look, free_look_of, min_side_of, pack_free_look, pack_look,
 };
+use applied_contracts::rich_text::has_rich_text;
 use rusqlite::{Connection, params};
 use serde_json::{Map, Value, json};
 
@@ -695,7 +696,10 @@ pub fn brick_view(
     }
 
     if !brick.text.is_empty() && !matches!(brick.shape, SHAPE_STROKE | SHAPE_ICON) {
-        value.insert("text".into(), json!(brick.text));
+        value.insert(
+            "text".into(),
+            json!(crate::text_links::to_words(&brick.text)),
+        );
     }
 
     if brick.rich == Some(true) {
@@ -1389,6 +1393,7 @@ pub fn new_brick(
         (_, Some(_)) => return refuse("icon: only for kind icon"),
         _ => text.unwrap_or_default(),
     };
+    let (text, rich) = linked_text(connection, text, shape)?;
 
     if shape == SHAPE_IMAGE && text_arg(args, "image")?.is_none() {
         return refuse("image: missing (the hash upload_image gives)");
@@ -1456,7 +1461,7 @@ pub fn new_brick(
         inside_scale: None,
         layout: (layout != 0).then_some(layout),
         look: (look != NO_LOOK).then_some(look),
-        rich: None,
+        rich,
         font: 0,
         line_height: 0,
         shadow: 0,
@@ -1570,6 +1575,26 @@ fn brick_text(args: &Value, shape: u8) -> Result<Option<String>, ToolError> {
     }))
 }
 
+// A text an agent gives, its links as a text holds them, and the rich flag it takes for them or for its checkboxes
+// (docs/specs/one-simple-app.md, items 23 to 25); a frame's title has none
+fn linked_text(
+    connection: &Connection,
+    text: String,
+    shape: u8,
+) -> Result<(String, Option<bool>), ToolError> {
+    if !has_rich_text(shape) || shape == SHAPE_FRAME {
+        return Ok((text, None));
+    }
+
+    match crate::text_links::from_words(connection, &text)? {
+        Ok((text, _)) if text.chars().count() > MAX_TEXT_LENGTH => refuse(format!(
+            "text: {MAX_TEXT_LENGTH} characters at most with its links; split it into several bricks"
+        )),
+        Ok((text, rich)) => Ok((text, rich.then_some(true))),
+        Err(refused) => refuse(format!("text: {refused}")),
+    }
+}
+
 // A picture's size on the board, from its file's in pixels, as one a person drops lands
 // (images.ts, boardSize)
 fn picture_side((width, height): (u32, u32)) -> (f64, f64) {
@@ -1656,9 +1681,8 @@ fn brick_update(
     let mut after = brick.clone();
 
     if let Some(text) = brick_text(args, brick.shape)? {
-        after.text = text;
-        // A rich text written again by an agent is plain text
-        after.rich = None;
+        // A rich text written again by an agent is plain text, but for its links and its checkboxes
+        (after.text, after.rich) = linked_text(connection, text, brick.shape)?;
     }
 
     if let Some(icon) = icon_given(args)? {

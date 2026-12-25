@@ -142,6 +142,7 @@ function fakeEngine(): BoardEngine {
     rename: vi.fn(() => Promise.resolve()),
     edit: vi.fn(),
     editEach: vi.fn(),
+    objectLink: () => undefined,
     copyLook: vi.fn(() => false),
     pasteLook: vi.fn(),
     lookHeld: vi.fn(() => false),

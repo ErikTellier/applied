@@ -35,6 +35,18 @@ import { PAGE_PX } from './glyph-pages.js';
 import { boardPaints, PALETTES_GLSL } from './palette-glsl.js';
 import { COLOR_STEP, GLYPH_CLIP, GLYPH_FLOATS, GLYPH_RANK, PAGE_STEP } from './text-glyphs.js';
 import { TITLE_MAX_GROWTH, TITLE_MIN_PX } from './text-layout.js';
+import {
+  GROUND_ALPHA,
+  GROUND_ROUND,
+  MARK_EMPTY,
+  MARK_GROUND,
+  MARK_STEP,
+  MARK_TICKED,
+  SQUARE_LINE,
+  SQUARE_ROUND,
+  TICK,
+  TICK_LINE,
+} from './text-marks.js';
 
 // The quad's corners (a unit square) and its two triangles
 const QUAD_CORNERS = Float32Array.of(0, 0, 1, 0, 1, 1, 0, 1);
@@ -48,6 +60,10 @@ const SOLID_SPAN = 8 / PAGE_PX;
 
 // The title sizes, for the vertex shader
 const TEXT_SIZES_GLSL = TEXT_SIZES.map((size) => size.toFixed(1)).join(', ');
+
+// A point of a checkbox's tick, for the fragment shader
+const tickPoint = (at: 0 | 1 | 2): string =>
+  `vec2(${TICK[at][0].toFixed(3)}, ${TICK[at][1].toFixed(3)})`;
 
 const VERTEX = clippedVertex(/* glsl */ `#version 300 es
 in vec2 aPosition;
@@ -77,6 +93,10 @@ out vec2 vUv;
 flat out vec4 vInk;
 // The atlas's page the glyph lies on
 flat out float vPage;
+// A square or a link's ground (text-marks.ts): where the point is from its middle, in board units, half its width
+// and height, and which it is, 0 for a letter
+out vec2 vAt;
+flat out vec3 vMark;
 
 void main() {
   // The colour's index, whole steps above u0 (which lies within the atlas, from 0 to 1)
@@ -90,6 +110,9 @@ void main() {
   );
   // A text's colour or a line's, the theme's or the board's own (docs/specs/free-values.md)
   int index = int(color + 0.5);
+  int mark = index / ${String(MARK_STEP)};
+  vMark = vec3(aGlyph.zw * 0.5, float(mark));
+  vAt = (aPosition - 0.5) * aGlyph.zw;
   vInk = uInkRow < 0.5
     ? paintAt(TEXT_ROW, index)
     : (uInkRow < 1.5 ? paintAt(COLOR_ROW, index) : vec4(uInk, 1.0));
@@ -98,7 +121,7 @@ void main() {
 
   // A rule, the solid patch stretched (no letter is as narrow on its page): thinner than a pixel it
   // would fall between two rows of the screen, so it is a pixel thick, and as much lighter
-  if (uv.z - uv.x < ${SOLID_SPAN.toFixed(6)} && box.w * uZoom < 1.0) {
+  if (mark == 0 && uv.z - uv.x < ${SOLID_SPAN.toFixed(6)} && box.w * uZoom < 1.0) {
     vInk.a *= max(box.w * uZoom, 0.5);
     box.y += (box.w - 1.0 / uZoom) * 0.5;
     box.w = 1.0 / uZoom;
@@ -157,6 +180,41 @@ const float FIELD_PER_TEXEL = 0.125;
 // The curve of the outline's coverage: above 1, the edges lighter, as the browser draws them
 const float TEXT_GAMMA = 1.55;
 
+in vec2 vAt;
+flat in vec3 vMark;
+
+float fromLine(vec2 p, vec2 a, vec2 b) {
+  vec2 along = b - a;
+  return length(p - a - along * clamp(dot(p - a, along) / dot(along, along), 0.0, 1.0));
+}
+
+// How much of a pixel a mark covers, that many board units wide
+float markCoverage(float pixel) {
+  bool ground = vMark.z < ${(MARK_GROUND + 0.5).toFixed(1)};
+  float side = vMark.y * 2.0;
+  float radius = side * (ground ? ${GROUND_ROUND.toFixed(3)} : ${SQUARE_ROUND.toFixed(3)});
+  vec2 q = abs(vAt) - vMark.xy + radius;
+  float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - radius;
+  float inside = clamp(0.5 - d / pixel, 0.0, 1.0);
+
+  if (ground) {
+    return inside * ${GROUND_ALPHA.toFixed(3)};
+  }
+
+  if (vMark.z < ${(MARK_EMPTY + 0.5).toFixed(1)}) {
+    float line = max(side * ${SQUARE_LINE.toFixed(3)}, pixel);
+    return inside - clamp(0.5 - (d + line) / pixel, 0.0, 1.0);
+  }
+
+  // ${String(MARK_TICKED)}: ticked, the tick a hole
+  vec2 at = vAt / side + 0.5;
+  float tick = min(
+    fromLine(at, ${tickPoint(0)}, ${tickPoint(1)}),
+    fromLine(at, ${tickPoint(1)}, ${tickPoint(2)})
+  );
+  return inside * (1.0 - clamp(0.5 - (tick - ${(TICK_LINE / 2).toFixed(3)}) * side / pixel, 0.0, 1.0));
+}
+
 // The coverage of the outline at a point of the atlas, at the edge given, smoothed over smoothing
 float coverageAt(vec2 uv, float edge, float smoothing) {
   return smoothstep(edge - smoothing, edge + smoothing, texture(uAtlas, vec3(uv, vPage)).r);
@@ -165,6 +223,19 @@ float coverageAt(vec2 uv, float edge, float smoothing) {
 void main() {
   vec2 dx = dFdx(vUv);
   vec2 dy = dFdy(vUv);
+  float pixel = max(length(vec2(dFdx(vAt.x), dFdy(vAt.x))), 1e-4);
+
+  if (vMark.z > 0.5) {
+    float marked = markCoverage(pixel) * vInk.a;
+
+    if (marked <= 0.0) {
+      discard;
+    }
+
+    finalColor = vec4(vInk.rgb * marked, marked);
+    return;
+  }
+
   // Atlas texels a screen pixel spans: above 1 the glyph is drawn smaller than its field
   float texels = max(length(dx), length(dy)) * float(textureSize(uAtlas, 0).x);
   // Half a screen pixel of the field, either side of the outline

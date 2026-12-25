@@ -20,6 +20,10 @@
 // A formula among the words of any line (the same spec, items 35 and 36) is one run of it: a mark, the number of
 // the formula on the server, its places, the mark before its text, the text, and a mark that ends it. It counts for
 // one letter: it is wrapped, cut, copied and deleted whole.
+//
+// A checkbox ("- [ ] ", "- [x] " once ticked) is a kind of line more, and a link among the words a run too
+// (docs/specs/one-simple-app.md, items 23 to 25): to a page, an object or a value by its id, or to a web address.
+// The words kept in a link to an id are those it was last drawn with, which the server writes again (text_links.rs).
 
 use std::borrow::Cow;
 
@@ -51,6 +55,12 @@ pub const LINE_SET: u8 = 7;
 
 /// A plot (plot.rs), which fills its block.
 pub const LINE_PLOT: u8 = 8;
+
+/// A line to do: an empty square and a hanging indent ("- [ ] ").
+pub const LINE_TODO: u8 = 9;
+
+/// One done: its square ticked, its words in grey ("- [x] ").
+pub const LINE_DONE: u8 = 10;
 
 /// The colour a formula's line is in, an index in BRICK_COLORS: grey.
 pub const FORMULA_COLOR: u8 = 1;
@@ -90,13 +100,155 @@ pub struct TextRun<'a> {
     pub text: &'a str,
 }
 
+/// What the places of a run start with when it is a link, then a letter for what it leads to.
+pub const LINK_MARK: char = '\u{E009}';
+
+// After the letter, once what it led to was deleted
+const GONE: &str = "-";
+
+/// LinkKind
+///
+/// Usage:  what a link among the words leads to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LinkKind {
+    Page,
+    Object,
+    Value,
+    Web,
+}
+
+impl LinkKind {
+    fn letter(self) -> char {
+        match self {
+            Self::Page => 'p',
+            Self::Object => 'o',
+            Self::Value => 'v',
+            Self::Web => 'w',
+        }
+    }
+}
+
+/// TextLink
+///
+/// Usage:  a link among the words of a line: the id of what it leads to (0 for a web address, in `url`), whether it
+///         was deleted, and the words it shows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TextLink<'a> {
+    pub kind: LinkKind,
+    pub id: i64,
+    pub url: &'a str,
+    pub gone: bool,
+    pub text: &'a str,
+}
+
 /// RunPart
 ///
-/// Usage:  a part of a line: words, or a formula among them.
+/// Usage:  a part of a line: words, or a formula or a link among them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RunPart<'a> {
     Words(&'a str),
     Run(TextRun<'a>),
+    Link(TextLink<'a>),
+}
+
+// A run read as the link it is, or the formula
+fn part_of(run: TextRun<'_>) -> RunPart<'_> {
+    let link = run.set.strip_prefix(LINK_MARK).and_then(|places| {
+        let kind = [
+            LinkKind::Page,
+            LinkKind::Object,
+            LinkKind::Value,
+            LinkKind::Web,
+        ]
+        .into_iter()
+        .find(|kind| places.starts_with(kind.letter()))?;
+        let rest = &places[1..];
+        let web = kind == LinkKind::Web;
+
+        Some(TextLink {
+            kind,
+            id: run.id,
+            url: if web { rest } else { "" },
+            gone: !web && rest == GONE,
+            text: run.text,
+        })
+    });
+
+    match link {
+        Some(link) => RunPart::Link(link),
+        None => RunPart::Run(run),
+    }
+}
+
+/// write_link
+///
+/// Args:    link: one among the words
+/// Returns: it as a text holds it, which split_runs reads back: its words on one line, with none of the characters
+///          that mark
+pub fn write_link(link: &TextLink<'_>) -> String {
+    let end = match link.kind {
+        LinkKind::Web => link.url,
+        _ if link.gone => GONE,
+        _ => "",
+    };
+    let words = link.text.replace(
+        |c: char| c == '\n' || ('\u{E000}'..='\u{F8FF}').contains(&c),
+        " ",
+    );
+
+    write_run(&TextRun {
+        id: link.id,
+        set: &format!("{LINK_MARK}{}{end}", link.kind.letter()),
+        text: &words,
+    })
+}
+
+/// is_web_address
+///
+/// Args:    text: words
+/// Returns: whether they are one web address, http or https alone
+pub fn is_web_address(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    let host = lower
+        .strip_prefix("https://")
+        .or_else(|| lower.strip_prefix("http://"));
+
+    host.is_some_and(|host| host.starts_with(|c: char| c.is_alphanumeric() || c == '['))
+        && !text.contains(|c: char| c.is_whitespace() || ('\u{E000}'..='\u{F8FF}').contains(&c))
+}
+
+// The most letters an address shows
+const ADDRESS_SHOWN: usize = 48;
+
+/// link_words
+///
+/// Args:    link: one among the words
+/// Returns: the words it is drawn with: its own; an address that was not given any is shown without its "https://",
+///          and cut
+pub fn link_words(link: &TextLink<'_>) -> String {
+    if link.kind != LinkKind::Web || link.text != link.url {
+        return link.text.to_owned();
+    }
+
+    let mut bare = link.text;
+
+    for start in ["https://", "http://", "www."] {
+        if bare
+            .get(..start.len())
+            .is_some_and(|first| first.eq_ignore_ascii_case(start))
+        {
+            bare = &bare[start.len()..];
+        }
+    }
+
+    let bare = bare.strip_suffix('/').unwrap_or(bare);
+
+    if bare.chars().count() > ADDRESS_SHOWN {
+        let cut: String = bare.chars().take(ADDRESS_SHOWN - 1).collect();
+        format!("{cut}…")
+    } else {
+        bare.to_owned()
+    }
 }
 
 // The run a text starts with, and where it ends
@@ -149,7 +301,7 @@ pub fn split_runs(text: &str) -> Vec<RunPart<'_>> {
                     parts.push(RunPart::Words(&text[from..at]));
                 }
 
-                parts.push(RunPart::Run(run));
+                parts.push(part_of(run));
                 at += long;
                 from = at;
             }
@@ -195,6 +347,7 @@ pub fn without_runs(text: &str) -> Cow<'_, str> {
             .map(|part| match part {
                 RunPart::Words(words) => *words,
                 RunPart::Run(run) => run.text,
+                RunPart::Link(link) => link.text,
             })
             .collect(),
     )
@@ -244,6 +397,8 @@ pub fn has_rich_text(shape: u8) -> bool {
 // The markers, as typed
 const TITLE_MARKER: &str = "# ";
 const BULLET_MARKER: &str = "- ";
+const TODO_MARKER: &str = "- [ ] ";
+const DONE_MARKER: &str = "- [x] ";
 const DIVIDER: &str = "---";
 const BOLD: &str = "**";
 const UNDERLINE: &str = "__";
@@ -341,6 +496,10 @@ fn parse_line(line: &str) -> RichLine {
 
     let (kind, mut rest) = if let Some(rest) = line.strip_prefix(TITLE_MARKER) {
         (LINE_TITLE, rest)
+    } else if let Some(rest) = line.strip_prefix(TODO_MARKER) {
+        (LINE_TODO, rest)
+    } else if let Some(rest) = line.strip_prefix(DONE_MARKER) {
+        (LINE_DONE, rest)
     } else if let Some(rest) = line.strip_prefix(BULLET_MARKER) {
         (LINE_BULLET, rest)
     } else {
@@ -408,6 +567,8 @@ fn write_line(line: &RichLine) -> String {
     match line.kind {
         LINE_TITLE => format!("{TITLE_MARKER}{text}"),
         LINE_BULLET => format!("{BULLET_MARKER}{text}"),
+        LINE_TODO => format!("{TODO_MARKER}{text}"),
+        LINE_DONE => format!("{DONE_MARKER}{text}"),
         _ => text,
     }
 }

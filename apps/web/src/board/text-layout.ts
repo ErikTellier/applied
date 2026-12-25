@@ -19,18 +19,22 @@
 // letters, capitals, its place from top to bottom, and the most lines it shows.
 import {
   FORMULA_COLOR,
+  isCheckLine,
   LINE_BULLET,
   LINE_DIVIDER,
+  LINE_DONE,
   LINE_FORMULA,
   LINE_NAME,
   LINE_RESULT,
   LINE_SET,
   LINE_TITLE,
+  linkWords,
   parseLines,
   type RichLine,
   RUN_MARK,
   SET_MARK,
   splitRuns,
+  type TextRun,
   untoned,
   withoutRuns,
   writeRun,
@@ -132,6 +136,16 @@ export type Measure = (text: string, face?: number) => number;
 /** A bullet's mark, drawn at the start of a bullet line (docs/specs/rich-text.md). */
 export const BULLET = '•';
 
+/** The side of a checkbox's square, and where its line's text starts, as shares of its size
+ * (docs/specs/one-simple-app.md, item 23; lettering.rs has them too). */
+export const CHECK_SIDE = 1.1;
+export const CHECK_INDENT = 1.75;
+
+/** What a link to a page, an object or a value stands on (the same spec, item 24), as shares of its words' size: the
+ * space on each side of them, and its height. */
+export const LINK_PAD = 0.3;
+export const LINK_TALL = 1.4;
+
 /** A divider's rule, its thickness in board units (docs/specs/rich-text.md). */
 export const DIVIDER_THICKNESS = 1.5;
 
@@ -165,6 +179,8 @@ export interface RowPart {
   width: number;
   size: number;
   set?: SetFormula | undefined;
+  /** For a link, `text` being the words it shows: whether it is a web address, and whether what it led to is gone. */
+  link?: { web: boolean; gone: boolean } | undefined;
 }
 
 /**
@@ -184,6 +200,8 @@ export interface TextRow {
   height: number;
   indent: number;
   bullet: boolean;
+  /** Whether its checkbox is ticked; none when left out. */
+  check?: boolean | undefined;
   divider: boolean;
   centred: boolean;
   underline: boolean;
@@ -965,6 +983,10 @@ function runMeasure(measure: Measure, room: number, spacing: number): Measure {
         return sum + measure(part, face) + spacing;
       }
 
+      if (part.link) {
+        return sum + linkIn(part, room, (words) => measure(words, face)).width;
+      }
+
       const { scale, set } = runIn(part.set, room);
       return sum + set.width * scale;
     }, 0);
@@ -987,6 +1009,20 @@ export function runIn(places: string, room: number): { scale: number; set: SetFo
   return { scale: scale * RUN_SIZE, set };
 }
 
+// A link among the words: those it shows, cut when its line's room (at a size of 1) is less, and its width, with the
+// space on each side of them
+function linkIn(
+  run: TextRun,
+  room: number,
+  measure: (part: string) => number,
+): { words: string; width: number } {
+  const pad = run.link?.kind === 'web' ? 0 : LINK_PAD;
+  const most = Math.max(room - RUN_BESIDE - 2 * pad, RUN_BESIDE);
+  const whole = linkWords(run);
+  const words = measure(whole) <= most ? whole : fit(whole, most, measure, ELLIPSIS);
+  return { words, width: measure(words) + 2 * pad };
+}
+
 // What a row with formulas among its words takes: its parts, and its height, taller when one of them is
 function runRow(
   text: string,
@@ -1006,6 +1042,15 @@ function runRow(
     if (typeof part === 'string') {
       const width = (measure(part) + spacing) * fontSize;
       parts.push({ text: part, x, width, size: fontSize });
+      x += width;
+      continue;
+    }
+
+    if (part.link) {
+      const { kind, gone = false } = part.link;
+      const { words, width: wide } = linkIn(part, room, measure);
+      const width = wide * fontSize;
+      parts.push({ text: words, x, width, size: fontSize, link: { web: kind === 'web', gone } });
       x += width;
       continue;
     }
@@ -1053,7 +1098,7 @@ export function layoutRows(
   const toned = tonedMeasure(spacedMeasure(measure, style.spacing), text);
   const spacing = (style.spacing ?? 0) / 100;
 
-  if (running) {
+  if (running && splitRuns(text).some((part) => typeof part !== 'string' && !part.link)) {
     // Asks for the formulas' font, which no width is measured in: the text waits for it
     measure('x', MATH_FACE);
   }
@@ -1105,7 +1150,12 @@ export function layoutRows(
     const bare = (part: string): number => toned(part, face);
     const bullet = line.kind === LINE_BULLET;
     // The space after a letter comes after the mark's own space too
-    const indent = bullet ? (bare(`${BULLET} `) + (style.spacing ?? 0) / 100) * fontSize : 0;
+    const check = isCheckLine(line.kind);
+    const indent = check
+      ? CHECK_INDENT * fontSize
+      : bullet
+        ? (bare(`${BULLET} `) + (style.spacing ?? 0) / 100) * fontSize
+        : 0;
     const room = Math.max(roomWidth - indent, 0) / fontSize;
     const faced = running ? runMeasure(bare, room, spacing) : bare;
     const wrapped = line.text.trim() === '' ? [''] : wrap(line.text, room, faced, Infinity);
@@ -1119,12 +1169,13 @@ export function layoutRows(
         height,
         indent,
         bullet: bullet && i === 0,
+        ...(check && i === 0 ? { check: line.kind === LINE_DONE } : {}),
         divider: false,
         centred: title,
         underline: line.underline,
         strike: line.strike,
         width: indent + faced(part) * fontSize,
-        ...(line.kind === LINE_FORMULA ? { color: FORMULA_COLOR } : {}),
+        ...(line.kind === LINE_FORMULA || line.kind === LINE_DONE ? { color: FORMULA_COLOR } : {}),
         ...(part.includes(RUN_MARK) ? runRow(part, fontSize, height, room, bare, spacing) : {}),
       };
       rows.push(row);

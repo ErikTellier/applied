@@ -118,6 +118,7 @@ const ROUTES: Record<string, Record<string, string>> = {
     'GET /v1/pages/{id}/uses': 'uses_get',
     'POST /v1/text-formulas': 'text_formula_post',
     'GET /v1/text-formulas/{id}': 'text_formula_get',
+    'GET /v1/links/{kind}/{id}': 'link_get',
     'GET /v1/variables': 'variables_get',
     'POST /v1/variables': 'variables_post',
     'POST /v1/variables/curve': 'curve_post',

@@ -94,6 +94,8 @@ const BOX: InspectorState = {
     strike: false,
     mono: false,
     bullet: false,
+    check: false,
+    number: false,
   },
 };
 

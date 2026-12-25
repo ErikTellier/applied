@@ -1776,6 +1776,49 @@ button.notebook-fold:hover {
   left: 0;
 }
 
+/* A checkbox's square, on the middle of its line, which it does not make grow */
+.text-check {
+  display: inline-block;
+  vertical-align: top;
+}
+
+/* A link among the words (docs/specs/one-simple-app.md, items 24 and 25): its ground lies under the line's words and
+   takes no room of its own but on its sides */
+.text-link {
+  position: relative;
+  display: inline-block;
+  padding-inline: var(--link-pad, 0);
+  white-space: pre;
+  line-height: inherit;
+}
+
+.text-link::before {
+  content: '';
+  position: absolute;
+  inset-inline: 0;
+  top: calc(50% - var(--link-tall, 0em) / 2);
+  height: var(--link-tall, 0);
+  border-radius: var(--link-round, 0);
+  background: color-mix(in srgb, currentColor var(--link-ground, 0%), transparent);
+}
+
+/* The layer under a field draws it already */
+.brick-text-field.brick-text-rich .text-link::before {
+  background: none;
+}
+
+.text-link-web > span {
+  text-decoration: underline;
+  text-decoration-thickness: max(1px, calc(1em / 14));
+  text-underline-offset: 0.12em;
+  text-decoration-skip-ink: none;
+}
+
+.text-link-gone > span {
+  text-decoration: line-through;
+  text-decoration-thickness: max(1px, calc(1em / 14));
+}
+
 /* And in the field it is written in: one piece, which makes its line grow */
 .text-run {
   position: relative;

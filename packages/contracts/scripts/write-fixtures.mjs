@@ -57,7 +57,15 @@ import {
   packFreeLook,
   packLook,
 } from '../dist/board.look.js';
-import { parseLines, richPlain, writeLines, writeRun } from '../dist/board.rich-text.js';
+import {
+  linkWords,
+  parseLines,
+  richPlain,
+  splitRuns,
+  writeLines,
+  writeLink,
+  writeRun,
+} from '../dist/board.rich-text.js';
 import { encodeStroke } from '../dist/board.stroke.js';
 import { formatStyle, isStyleMore, parseStyle } from '../dist/board.style-more.js';
 import { parseTitle } from '../dist/board.title.js';
@@ -2415,6 +2423,10 @@ const richTexts = [
   ['a formula that is not whole', `so ${writeRun(aRun).slice(0, -1)}`],
   ['a block named as a wrapper is', ['\u{E001}_x_', '\u{E003}'].join(NL)],
   ["a block's marker inside a line", 'a\u{E001}b'],
+  // Checkboxes and numbered lines (docs/specs/one-simple-app.md, item 23)
+  ['checkboxes, one ticked', '- [ ] Ask\n- [x] **Weigh**\n- [ ] '],
+  ['no checkbox: two spaces, no space after, a capital', '-  [ ] a\n- [ ]\n- [X] b'],
+  ['a numbered line is a plain one', '1. a\n2. b'],
 ].map(([name, text]) => ({
   name,
   text,
@@ -2497,6 +2509,38 @@ const styleCases = [
   'opacity',
 ].map((text) => ({ text, valid: isStyleMore(text), written: formatStyle(parseStyle(text)) }));
 
+// The links among the words (docs/specs/one-simple-app.md, items 24 and 25): what each leads to, its words, how a
+// text holds it, the words drawn
+const LONG_ADDRESS = 'https://example.com/a/very/long/path/that/goes/on/and/on/until/it/is/cut';
+const textLinks = [
+  { name: 'a page', link: { kind: 'page', id: 12 }, text: 'The plan' },
+  {
+    name: 'an object whose id takes two digits',
+    link: { kind: 'object', id: 5000 },
+    text: 'Judge',
+  },
+  { name: 'a value deleted', link: { kind: 'value', id: 7, gone: true }, text: 'Mass = 3.31 kg' },
+  {
+    name: 'an address over words',
+    link: { kind: 'web', id: 0, url: 'https://example.com/a' },
+    text: 'the shop',
+  },
+  {
+    name: 'an address alone, its scheme not shown',
+    link: { kind: 'web', id: 0, url: 'https://www.example.com/' },
+    text: 'https://www.example.com/',
+  },
+  {
+    name: 'a long address, cut',
+    link: { kind: 'web', id: 0, url: LONG_ADDRESS },
+    text: LONG_ADDRESS,
+  },
+].map((one) => {
+  const { id, ...to } = one.link;
+  const written = writeLink(to, id, one.text);
+  return { ...one, written, shown: linkWords(splitRuns(written)[0]) };
+});
+
 /**
  * FIXTURE_CASES
  *
@@ -2512,6 +2556,7 @@ export const FIXTURE_CASES = {
   'graph-layouts': graphCases,
   looks: lookCases,
   'rich-text': [...richTexts, ...unstable],
+  'text-links': textLinks,
   faces: FACES,
   styles: styleCases,
   database: DATABASE_CASES,

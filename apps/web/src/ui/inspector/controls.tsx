@@ -1501,6 +1501,17 @@ export const ICONS = {
       <circle cx="4" cy="11" r=".8" />
     </Glyph>
   ),
+  checks: (): ReactElement => (
+    <Glyph>
+      <rect x="2.5" y="4.5" width="6" height="6" rx="1.2" />
+      <path d="m4 7.4 1.2 1.2L7.2 6M11 7.5h3" />
+    </Glyph>
+  ),
+  numbers: (): ReactElement => (
+    <Glyph>
+      <path d="M7.5 5h6M7.5 11h6M3 3.8l1-.8v3.6M2.8 9.8c.2-1 2-.9 1.9.1 0 .7-1 1.2-1.9 2.2h2" />
+    </Glyph>
+  ),
   gap: (): ReactElement => (
     <Glyph>
       <path d="M3 3h10M3 13h10M8 6v4" />
