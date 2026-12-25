@@ -97,22 +97,40 @@ export function usesWords(uses: { objects: number; formulas: number }): string |
   return `${parts.join(' and ')} ${uses.objects + uses.formulas === 1 ? 'uses' : 'use'} its lines.`;
 }
 
-// A line asked for on another page, selected once that page is shown
+// A line asked for: on another page, selected once that page is shown; on the one shown, at once
 const pending: { line?: number | undefined } = {};
+const askers = new Set<() => void>();
 
 /**
  * askLine
  *
  * Args:    id: a line of a variables page about to be opened
- * Purpose: that page opens with it selected (askedLine)
+ * Purpose: that page opens with it selected (askedLine), or is told when it is shown already (onLineAsked)
  */
 export function askLine(id: number): void {
   pending.line = id;
+
+  for (const told of askers) {
+    told();
+  }
 }
 
-/** The line asked for, taken once. */
-export function askedLine(): number | undefined {
+/** The page shown told of a line asked for; it takes it when the line is its own. */
+export function onLineAsked(told: () => void): () => void {
+  askers.add(told);
+  return () => {
+    askers.delete(told);
+  };
+}
+
+/** The line asked for, taken once: whichever it is, or only one that is `mine`. */
+export function askedLine(mine: (id: number) => boolean = () => true): number | undefined {
   const { line } = pending;
+
+  if (line === undefined || !mine(line)) {
+    return undefined;
+  }
+
   pending.line = undefined;
   return line;
 }

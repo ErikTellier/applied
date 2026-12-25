@@ -5,6 +5,7 @@
 // centre; Ctrl+Z puts them back. The test works left of the board, where it is empty, and deletes
 // what it made.
 import { expect, test, type Page } from '../support/test.js';
+import { inspector, shown } from '../support/inspector.js';
 import { query, savedChanges, viewAt } from '../support/board-view.js';
 import {
   brick,
@@ -117,7 +118,7 @@ test('turns a box by its handle, by steps, by the Angle row, with another, and b
     // The Angle field: 30 typed; the right quarter turn adds 90°
     const layout = await section(page, 'Layout');
     const field = layout.getByRole('textbox', { name: 'Angle', exact: true });
-    await expect(field).toHaveValue('45°');
+    await expect(await shown(page, field, 'Angle')).toHaveValue('45°');
     await field.fill('30');
     await field.press('Enter');
     await savedChanges(page);
@@ -139,10 +140,12 @@ test('turns a box by its handle, by steps, by the Angle row, with another, and b
     await page.mouse.click(other.x, other.y);
     await page.keyboard.up('Shift');
     await (
-      await section(page, 'Layout')
-    )
-      .getByRole('button', { name: 'Turn a quarter right' })
-      .click();
+      await shown(
+        page,
+        inspector(page).getByRole('button', { name: 'Turn a quarter right' }),
+        'Angle',
+      )
+    ).click();
     await savedChanges(page);
     const both = await saved(TEXTS);
     expect(both.map((row) => [row.text, row.x - corner.x, row.y - corner.y, row.angle])).toEqual([

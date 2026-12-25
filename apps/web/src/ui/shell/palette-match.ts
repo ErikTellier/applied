@@ -215,7 +215,7 @@ export function paletteTexts(
 export type PaletteItem =
   | { kind: 'page'; group: 'Pages'; key: string; page: PalettePage }
   | { kind: 'text'; group: 'On this page' | 'On other pages'; key: string; text: PaletteText }
-  | { kind: 'command'; group: 'Commands'; key: string; command: PaletteCommand };
+  | { kind: 'command'; group: 'Settings' | 'Commands'; key: string; command: PaletteCommand };
 
 /**
  * PaletteGroup
@@ -230,16 +230,26 @@ export interface PaletteGroup {
 /**
  * paletteGroups
  *
- * Args:    pages, texts, commands: what matched
- * Returns: the groups in the spec's order (Pages, On this page, On other pages, Commands), the
+ * Args:    pages, texts, commands: what matched; settings: of what is chosen, as commands
+ * Returns: the groups in the spec's order (Settings, Pages, On this page, On other pages, Commands), the
  *          empty ones left out
  */
 export function paletteGroups(
   pages: readonly PalettePage[],
   texts: { here: readonly PaletteText[]; elsewhere: readonly PaletteText[] },
   commands: readonly PaletteCommand[],
+  settings: readonly PaletteCommand[] = [],
 ): PaletteGroup[] {
   const groups: PaletteGroup[] = [
+    {
+      name: 'Settings',
+      items: settings.map((command) => ({
+        kind: 'command',
+        group: 'Settings',
+        key: `s${command.id}`,
+        command,
+      })),
+    },
     {
       name: 'Pages',
       items: pages.map((page) => ({

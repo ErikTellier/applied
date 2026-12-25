@@ -89,7 +89,7 @@ const stop = (page: Page): Promise<{ id: string; folder: string }> =>
 
 // A rectangle drawn by hand, away from the panels
 async function draw(page: Page): Promise<void> {
-  await page.getByRole('button', { name: 'Shapes (R, O, D)', exact: true }).click();
+  await page.getByRole('button', { name: 'Shape (R, O, D)', exact: true }).click();
   await page.mouse.move(700, 400);
   await page.mouse.down();
   await page.mouse.move(820, 480, { steps: 5 });

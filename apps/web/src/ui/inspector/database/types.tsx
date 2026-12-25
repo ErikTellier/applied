@@ -9,7 +9,17 @@ import { changeValue, moveValue } from '../../../database/table-edits.js';
 import { IconButton, PlusIcon, Section } from '../controls.js';
 import { PathIcon } from '../../shell/dock-icons.js';
 import { TypeRow } from './column.js';
-import { Arrow, DescriptionSection, Item, None, StateRow, TextRow } from './parts.js';
+import { Part } from '../settings.js';
+import {
+  Arrow,
+  DescriptionSection,
+  Item,
+  None,
+  PartSection,
+  SchemaRow,
+  StateRow,
+  TextRow,
+} from './parts.js';
 
 /** The panel of an enum or a named type selected; named: the page's, that one may be made of. */
 export function TypePanel({
@@ -36,22 +46,22 @@ export function TypePanel({
           desk.setNamed(key, { purpose });
         }}
       />
-      <Section title={def.kind === 'enum' ? 'Enum' : 'Named type'}>
-        <TextRow
-          label="Schema"
+      <PartSection title={def.kind === 'enum' ? 'Enum' : 'Named type'} parts={['schema', 'state']}>
+        <SchemaRow
           value={def.schema}
-          hint="None"
           set={(schema) => {
             desk.setNamed(key, { schema });
           }}
         />
-        <StateRow
-          value={def.state}
-          set={(state) => {
-            desk.setNamed(key, { state });
-          }}
-        />
-      </Section>
+        <Part part="state">
+          <StateRow
+            value={def.state}
+            set={(state) => {
+              desk.setNamed(key, { state });
+            }}
+          />
+        </Part>
+      </PartSection>
     </>
   );
 }
@@ -171,14 +181,16 @@ function Made({
   return (
     <Section title="Made of">
       <TypeRow type={def.type} size={def.size} named={named} set={set} />
-      <TextRow
-        label="Rule"
-        value={def.check}
-        hint="None"
-        set={(check) => {
-          set({ check });
-        }}
-      />
+      <Part part="check">
+        <TextRow
+          label="Rule"
+          value={def.check}
+          hint="None"
+          set={(check) => {
+            set({ check });
+          }}
+        />
+      </Part>
     </Section>
   );
 }

@@ -132,9 +132,9 @@ test('places an icon from the library, colours it, resizes it square, keeps it, 
       .poll(async () => distance(await colourAt(page, sideAgain), rgb(BRICK_COLORS[2])))
       .toBeLessThan(40);
 
-    // + › Icon: Insert again, its tabs; Logos and Cloud not installed yet say so
-    await page.getByRole('button', { name: 'Insert', exact: true }).click();
-    await page.getByRole('menuitem', { name: /Icon/u }).click();
+    // The plus, Icon or prefab: Insert again, its tabs; Logos and Cloud not installed yet say so
+    await page.getByRole('button', { name: 'Everything else (/)' }).click();
+    await page.getByRole('button', { name: 'Icon or prefab', exact: true }).click();
     await expect(library).toBeVisible();
     await library.getByRole('tab', { name: 'Logos' }).click();
     await expect(library.getByRole('tab', { name: 'Logos' })).toHaveAttribute(

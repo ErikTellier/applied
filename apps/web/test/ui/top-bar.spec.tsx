@@ -18,6 +18,7 @@ function bar(
   onOpenPage = vi.fn(),
   above = ancestors,
   folders = ['Diagrams'],
+  shown = true,
 ): ReturnType<typeof vi.fn> {
   const noop = (): void => undefined;
   render(
@@ -26,15 +27,13 @@ function bar(
       ancestors={above}
       title="orders table"
       onOpenPage={onOpenPage}
-      treeShown
-      inspectorShown
+      treeShown={shown}
+      inspectorShown={shown}
       canBack={false}
-      canForward={false}
       onTree={noop}
       onBack={noop}
-      onForward={noop}
       onUndo={noop}
-      onRedo={noop}
+      zoom={<button type="button">100%</button>}
       onInspector={noop}
     />,
   );
@@ -72,6 +71,20 @@ describe('the top bar’s path', () => {
 
     expect(path().textContent).toBe('Diagrams/Diagram gallery/orders table');
     expect(screen.queryByRole('button', { name: 'Show the hidden pages' })).toBeNull();
+  });
+
+  it('has the tree, Back, Undo, the path, the zoom and the panel, nothing else', () => {
+    bar(vi.fn(), [], [], false);
+
+    expect(
+      screen.getAllByRole('button').map((one) => one.getAttribute('aria-label') ?? one.textContent),
+    ).toEqual([
+      'Show the tree (Ctrl+Shift+\\)',
+      'Back (Alt+Left)',
+      'Undo (Ctrl+Z)',
+      '100%',
+      'Show the inspector (Ctrl+I)',
+    ]);
   });
 
   it('folds the pages between its ends into "…", which lists and opens them', () => {

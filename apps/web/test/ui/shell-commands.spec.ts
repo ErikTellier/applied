@@ -15,7 +15,8 @@ describe('the shell commands', () => {
   it('lists the fixed commands first, in their order', () => {
     expect(FIXED.map((command) => command.action)).toEqual([
       'toggleLists',
-      'toggleMode',
+      'togglePanel',
+      'play',
       'back',
       'forward',
       'undo',

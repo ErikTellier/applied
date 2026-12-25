@@ -1,4 +1,4 @@
-// The page's layers (docs/specs/layers-and-modes.md, items 20 to 31): under the pages, in Advanced, the
+// The page's layers (docs/specs/layers-and-modes.md, items 20 to 31): under the pages, the
 // objects of the page shown, the front first, frames and groups unfolding. Only the rows in view are
 // drawn and only the blocks of rows looked at are read, so a page of a million objects lists as a small
 // one. The lists are layers-rows.ts', what a row does on the board layers-actions.ts', a row's drawing

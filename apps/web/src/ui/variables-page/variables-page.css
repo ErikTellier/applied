@@ -29,8 +29,9 @@
   outline: none;
 }
 
-/* The cell the keyboard is on says it: no second frame around the page */
-.vp-page:focus-visible {
+/* The cell the keyboard is on says it: no second frame around the page, but for one without a line. Past
+   the rule of every focus of the page, at this file's end */
+.vp:has(.vp-cell[data-cursor='true']) .vp-page:focus-visible {
   outline: none;
 }
 

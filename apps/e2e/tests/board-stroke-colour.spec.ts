@@ -7,6 +7,7 @@
 // Each test deletes what it made.
 import { BRICK_COLORS, BRICK_TEXT_COLORS } from '@applied/contracts/brick';
 import { expect, test, type Locator, type Page } from '../support/test.js';
+import { shown } from '../support/inspector.js';
 import {
   distance,
   pixelsOf,
@@ -49,9 +50,13 @@ const inspectorOf = (page: Page): Locator => page.getByRole('complementary', { n
 // keyboard once it is chosen
 async function choose(page: Page, row: 'Stroke colour' | 'Text colour', name: string) {
   const inspector = inspectorOf(page);
-  await inspector
-    .getByRole('button', { name: new RegExp(`^${row}: .*choose a colour$`, 'u') })
-    .click();
+  await (
+    await shown(
+      page,
+      inspector.getByRole('button', { name: new RegExp(`^${row}: .*choose a colour$`, 'u') }),
+      `${row} code`,
+    )
+  ).click();
   await inspector
     .getByRole('group', { name: 'Colours' })
     .getByRole('button', { name: `Colour ${name}`, exact: true })

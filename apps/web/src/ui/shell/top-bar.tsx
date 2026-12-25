@@ -1,18 +1,23 @@
 // The shell's top bar (docs/specs/whiteboard-shell.md, Key functionality 1): over the board alone,
-// between the tree and the inspector, a thin quiet row that replaces the title bar and the ribbon's
-// fixed bar. Its left holds what moves between pages and through the history (Back, Forward, Undo,
-// Redo), its middle the path of the page shown (its folders, the pages above it, then its title,
+// between the tree and the inspector, a thin quiet row (docs/specs/one-simple-app.md, item 1). Its left
+// holds Back and Undo, whose opposites keep their keys alone, its middle the path of the page shown (its folders, the pages above it, then its title,
 // the pages above clickable to open them). A panel hidden leaves its button at the end it was on
 // (docs/specs/layers-and-modes.md, item 11). Everything else lives next to what it acts on, or in
-// Ctrl+K. Play is there only in Advanced while the
-// inspector, whose header has it, is hidden (docs/specs/variables-and-prefabs.md, item 34). A path too long for the bar folds the names between its ends into "…", which lists them (docs/specs/top-bar-path.md,
+// Ctrl+K. The zoom ends it. A path too long for the bar folds the names between its ends into "…", which lists them (docs/specs/top-bar-path.md,
 // page-tree-nesting.md).
-import { useEffect, useLayoutEffect, useRef, useState, type ReactElement } from 'react';
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactElement,
+  type ReactNode,
+} from 'react';
 import { DEFAULT_PAGE_TITLE } from '@applied/contracts/title';
-import { BackIcon, ForwardIcon, ListsIcon, RedoIcon, UndoIcon } from '../icons.js';
+import { BackIcon, ListsIcon, UndoIcon } from '../icons.js';
 import { ListMenu } from '../list-menu.js';
 import { PageIcon } from '../page-icon.js';
-import { InspectorButton, PlayButton } from './panel-buttons.js';
+import { InspectorButton } from './panel-buttons.js';
 import { FolderIcon } from './tree-icons.js';
 import './top-bar.css';
 
@@ -26,10 +31,9 @@ import './top-bar.css';
  *   - onOpenPage: opens a page above the one shown, from its crumb
  *   - treeShown, inspectorShown: whether the tree and the inspector are shown (their buttons
  *     then are in their own headers, not here)
- *   - canBack, canForward: whether Back and Forward lead somewhere
- *   - onTree, onBack, onForward, onUndo, onRedo, onInspector: what each button runs
- *   - onPlay: Play pressed, from the screen selected or the page's first one; left out in
- *     Simplified, and while the inspector's header has the button
+ *   - canBack: whether Back leads somewhere
+ *   - onTree, onBack, onUndo, onInspector: what each button runs
+ *   - zoom: the zoom's menu
  */
 export interface TopBarProps {
   folders: readonly string[];
@@ -39,14 +43,11 @@ export interface TopBarProps {
   treeShown: boolean;
   inspectorShown: boolean;
   canBack: boolean;
-  canForward: boolean;
   onTree: () => void;
   onBack: () => void;
-  onForward: () => void;
   onUndo: () => void;
-  onRedo: () => void;
   onInspector: () => void;
-  onPlay?: (() => void) | undefined;
+  zoom?: ReactNode;
 }
 
 /**
@@ -84,12 +85,7 @@ export function TopBar(props: TopBarProps): ReactElement {
     <header className="top-bar">
       {!props.treeShown && button('Show the tree (Ctrl+Shift+\\)', <ListsIcon />, props.onTree)}
       {button('Back (Alt+Left)', <BackIcon />, props.onBack, { disabled: !props.canBack })}
-      {button('Forward (Alt+Right)', <ForwardIcon />, props.onForward, {
-        disabled: !props.canForward,
-      })}
-      <span className="top-bar-divider" />
       {button('Undo (Ctrl+Z)', <UndoIcon />, props.onUndo)}
-      {button('Redo (Ctrl+Y)', <RedoIcon />, props.onRedo)}
       <PagePath
         folders={props.folders}
         ancestors={props.ancestors}
@@ -97,10 +93,10 @@ export function TopBar(props: TopBarProps): ReactElement {
         onOpenPage={props.onOpenPage}
       />
       <span className="top-bar-space" />
+      {props.zoom}
       {!props.inspectorShown && (
         <InspectorButton className="top-bar-button" shown={false} press={props.onInspector} />
       )}
-      {props.onPlay && <PlayButton className="top-bar-button" press={props.onPlay} />}
     </header>
   );
 }

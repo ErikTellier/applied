@@ -1,4 +1,4 @@
-// "Find a value" (docs/specs/formulas.md, item 35), in a formula's inspector, in Advanced: "I want gain to be
+// "Find a value" (docs/specs/formulas.md, item 35), in a formula's inspector: "I want gain to be
 // 0.7, by changing C". It gives every value that does, or says there is none in the range searched, which
 // may be changed; for a resistance, a capacitance or an inductance, the nearest part sold too, with what it
 // gives. Nothing is changed until one is used. The server looks for them, with the engine that calculates

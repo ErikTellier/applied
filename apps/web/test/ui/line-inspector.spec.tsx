@@ -25,7 +25,6 @@ import {
   wholeCases,
 } from '../../src/ui/variables-page/line-deps.js';
 import { LineInspector } from '../../src/ui/variables-page/line-inspector.js';
-import { PageCheck } from '../../src/ui/variables-page/page-check.js';
 
 afterEach(() => {
   cleanup();
@@ -238,30 +237,6 @@ describe('checkPage', () => {
   });
 });
 
-describe('PageCheck', () => {
-  it('runs every test of the page on a press and goes to a failing one', () => {
-    const onGo = vi.fn();
-    const failing: Variable = {
-      ...line(6),
-      result: { text: 'False', test: false },
-    };
-    render(<PageCheck lines={[line(1), line(5), failing]} onGo={onGo} />);
-    expect(screen.queryByRole('status')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Check this page' }));
-    expect(screen.getByText('1 of 1 test fails:')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Check' }));
-    expect(onGo).toHaveBeenCalledWith(6);
-  });
-
-  it('says when every test holds, and when there is none', () => {
-    const { rerender } = render(<PageCheck lines={[line(6)]} onGo={vi.fn()} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Check this page' }));
-    expect(screen.getByText('Its test holds.')).toBeTruthy();
-    rerender(<PageCheck lines={[line(1)]} onGo={vi.fn()} />);
-    expect(screen.getByText('This page has no tests yet.')).toBeTruthy();
-  });
-});
-
 describe('formulaParts', () => {
   it('cuts a formula into its text and its names, each the line it is', () => {
     expect(formulaParts(line(5), KNOWN)).toEqual([
@@ -425,8 +400,8 @@ describe('LineInspector', () => {
       bricks: [9, 12],
       box: { x: 10, y: 20, width: 300, height: 100 },
     });
-    // Try a range against Rf or C
-    expect(screen.getByRole('combobox')).toBeTruthy();
+    // Find a value, or try a range, against Rf or C
+    expect(screen.getAllByRole('combobox')).toHaveLength(2);
     expect(await screen.findByText('Dashed: the limit')).toBeTruthy();
   });
 });

@@ -4,8 +4,8 @@
 // where the bricks differ, the ratio lock by kind (criterion 2's inspector side), every choice an
 // icon with its name in its tooltip (criterion 3), the colours' rows and their pickers, the
 // presets behind a field's chevron, Align and Distribute first for several, Arrange last, a locked
-// selection's Unlock, and Escape giving the keyboard back. All in Advanced: Simplified is
-// simplified.spec.tsx's.
+// selection's Unlock, and Escape giving the keyboard back. Every setting is asked for here: which are there
+// at first is quiet-panel.spec.tsx's.
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import {
   BORDER_THIN,
@@ -28,12 +28,8 @@ import type {
 } from '../../src/board/inspector-state.js';
 import { LINE_DOTTED, LINE_SOLID } from '../../src/board/arrows.js';
 import { SHAPE_FORMS } from '../../src/board/inspector-edits.js';
+import { ask, askAll } from './ask-settings.js';
 import { Inspector } from '../../src/ui/inspector/index.js';
-import { setMode } from '../../src/ui/shell/mode.js';
-
-beforeEach(() => {
-  setMode('advanced');
-});
 
 afterEach(() => {
   cleanup();
@@ -114,7 +110,7 @@ const ARROW: ArrowInspectorState = {
   follows: true,
 };
 
-function shown(state: ShownInspector = BOX) {
+function shown(state: ShownInspector = BOX, all = true) {
   const calls = {
     onEdit: vi.fn(),
     onMoveToPage: vi.fn(),
@@ -128,6 +124,14 @@ function shown(state: ShownInspector = BOX) {
     onDone: vi.fn(),
   };
   render(<Inspector state={state} {...calls} />);
+
+  // Every setting asked for, as each control's own behaviour is what is told here; settings.spec.tsx tells
+  // which are there at first
+  if (all) {
+    askAll();
+    vi.clearAllMocks();
+  }
+
   return calls;
 }
 
@@ -199,8 +203,15 @@ describe('Inspector, each kind its sections (criterion 1)', () => {
       layout: packLayout({ ...DEFAULT_LAYOUT, mode: LAYOUT_COLUMN, gap: 2 }),
     });
 
-    expect(sections()).toEqual(['Auto layout', 'Layout', 'Fill', 'Stroke', 'Title', 'Arrange']);
-    expect(screen.queryByRole('textbox', { name: 'Angle' })).toBeNull();
+    expect(sections()).toEqual([
+      'Auto layout',
+      'Shape',
+      'Layout',
+      'Fill',
+      'Stroke',
+      'Title',
+      'Arrange',
+    ]);
     const modes = screen.getByRole('group', { name: 'Layout mode' });
     expect(within(modes).getAllByRole('button')).toHaveLength(7);
     expect(within(modes).getByRole('button', { name: 'Column' }).getAttribute('aria-pressed')).toBe(
@@ -230,18 +241,19 @@ describe('Inspector, each kind its sections (criterion 1)', () => {
     const press = (name: string): void => {
       fireEvent.click(screen.getByRole('button', { name }));
     };
-    let calls = shown(frame(LAYOUT_ROW, ''));
+    let calls = shown(frame(LAYOUT_ROW, ''), false);
 
     // A row on one line: where its children are packed, and whether it wraps
     expect(field('Line gap')).toBeNull();
     expect(field('Padding left')).toBeNull();
+    ask('Distribute the children');
     press('Space between');
     press('Wrap');
     expect(calls.onEdit.mock.calls).toEqual([
       ['layoutJustify', 3],
       ['layoutWrap', 1],
     ]);
-    press('Padding by side');
+    ask('Padding by side');
     type(screen.getByRole('textbox', { name: 'Padding left' }), '48');
     expect(calls.onEdit).toHaveBeenLastCalledWith('layoutPadLeft', 48);
     cleanup();
@@ -282,7 +294,11 @@ describe('Inspector, each kind its sections (criterion 1)', () => {
       },
     });
 
-    expect(screen.queryByRole('textbox', { name: 'Least width' })).toBeNull();
+    // None yet, and typed all the same
+    const least = screen.getByRole('textbox', { name: 'Least width' });
+    expect(least).toHaveProperty('value', 'None');
+    type(least, '120');
+    expect(calls.onEdit).toHaveBeenLastCalledWith('minWidth', 120);
     type(screen.getByRole('textbox', { name: 'Largest width' }), '500');
     expect(calls.onEdit).toHaveBeenLastCalledWith('maxWidth', 500);
     type(screen.getByRole('textbox', { name: 'Columns taken' }), '3');
@@ -311,7 +327,7 @@ describe('Inspector, each kind its sections (criterion 1)', () => {
       opacity: undefined,
     });
 
-    expect(sections()).toEqual(['Layout', 'Stroke', 'Arrange']);
+    expect(sections()).toEqual(['Proportions', 'Layout', 'Stroke', 'Arrange']);
     expect(
       screen.getByRole('button', { name: 'Lock proportions' }).getAttribute('aria-pressed'),
     ).toBe('true');
@@ -357,8 +373,12 @@ describe('Inspector, each kind its sections (criterion 1)', () => {
       }),
     );
     expect(calls.onEdit).toHaveBeenCalledWith('strokeKind', 1);
-    // The widths stay three: a value typed takes the nearest
-    type(screen.getByRole('textbox', { name: 'Stroke width' }), '7');
+    // One of three widths
+    fireEvent.click(
+      within(screen.getByRole('group', { name: 'Stroke width' })).getByRole('button', {
+        name: 'Thick',
+      }),
+    );
     expect(calls.onEdit).toHaveBeenCalledWith('strokeWidth', 2);
 
     cleanup();
@@ -445,6 +465,7 @@ describe('Inspector, the picture (docs/specs/shadow-and-image-fill.md)', () => {
         onDone={vi.fn()}
       />,
     );
+    ask('Picture as a fill');
 
     const input = screen.getByLabelText('Fill picture file');
     const opened = vi.spyOn(input, 'click').mockImplementation(() => undefined);

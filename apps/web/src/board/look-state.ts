@@ -1,4 +1,4 @@
-// What the inspector's Advanced shows of the looks past the columns (docs/specs/inspector-looks.md,
+// What the inspector shows of the looks past the columns (docs/specs/inspector-looks.md,
 // items 1 to 8): the fills as a list, the corners one by one, the border's sides, the flip, the whole
 // opacity and the crop, each common to the bricks selected or 'mixed', and undefined where one of
 // them does not take it. Apart from inspector-state.ts, which holds it whole as `looks`.

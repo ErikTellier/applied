@@ -95,13 +95,6 @@ async function openLines(page: Page, id: number): Promise<void> {
   await expect(page.getByTestId('variables-page')).toBeVisible();
 }
 
-// The whole of the app: Simplified leaves the arrows, the tolerances and the search out
-async function advanced(page: Page): Promise<void> {
-  await page.addInitScript(() => {
-    localStorage.setItem('applied.mode', 'advanced');
-  });
-}
-
 const row = (page: Page, name: string): Locator => page.locator(`tr[data-line="${name}"]`);
 const cell = (page: Page, name: string, at: number): Locator =>
   row(page, name).getByRole('gridcell').nth(at);
@@ -206,7 +199,6 @@ async function machine(): Promise<{ page: number; section: number }> {
 test('a calculation is made, placed twice, and its arrow carries what one asks of the other', async ({
   page,
 }) => {
-  await advanced(page);
   const recipes = await newPage('Recipes', 'variables');
   const board = await newPage('Factory');
   await openLines(page, recipes);
@@ -455,7 +447,6 @@ test('three tubes side by side: a value a case, each formula in every one', asyn
 test('a tolerance gives a range and a test its answer, and a value is found and used', async ({
   page,
 }) => {
-  await advanced(page);
   const id = await newPage('Filter', 'variables');
   await openLines(page, id);
   await typeLines(page.getByTestId('add-line').first(), [

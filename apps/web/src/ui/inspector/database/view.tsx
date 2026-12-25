@@ -27,7 +27,18 @@ import { AccessSection } from './access.js';
 import { TypeRow } from './column.js';
 import { sameLine, useOpenLine, type Line } from './open-line.js';
 import { Triggers } from './triggers.js';
-import { DescriptionSection, Glyph, Item, Lines, StateRow, StateSign, TextRow } from './parts.js';
+import { Part } from '../settings.js';
+import {
+  DescriptionSection,
+  Glyph,
+  Item,
+  Lines,
+  PartSection,
+  SchemaRow,
+  StateRow,
+  StateSign,
+  TextRow,
+} from './parts.js';
 
 /** The panel of a view selected; named: the page's enums and named types. */
 export function ViewPanel({
@@ -56,39 +67,45 @@ export function ViewPanel({
       />
       <Reads desk={desk} block={block} model={model} />
       <Columns desk={desk} view={key} def={def} named={named} open={open} toggle={toggle} />
-      <Section title="View">
-        <TextRow
-          label="Schema"
+      <PartSection title="View" parts={['schema', 'state', 'caller']}>
+        <SchemaRow
           value={def.schema}
-          hint="None"
           set={(schema) => {
             desk.setNamed(key, { schema });
           }}
         />
-        <StateRow
-          value={def.state}
-          set={(state) => {
-            desk.setNamed(key, { state });
-          }}
+        <Part part="state">
+          <StateRow
+            value={def.state}
+            set={(state) => {
+              desk.setNamed(key, { state });
+            }}
+          />
+        </Part>
+        <Part part="caller">
+          <Switch
+            label="Rights of who asks"
+            tip="It reads with the rights of who asks, rather than with its owner's"
+            value={def.caller}
+            set={(caller) => {
+              desk.setView(key, (now) => ({ ...now, caller }));
+            }}
+          />
+        </Part>
+      </PartSection>
+      <Part part="triggers">
+        <Triggers desk={desk} table={key} def={def} model={model} open={open} toggle={toggle} />
+      </Part>
+      <Part part="access">
+        <AccessSection
+          desk={desk}
+          of={{ block: key }}
+          rights={def.rights}
+          columns={def.columns.map(({ id, name }) => ({ value: id, name }))}
+          open={open}
+          toggle={toggle}
         />
-        <Switch
-          label="Rights of who asks"
-          tip="It reads with the rights of who asks, rather than with its owner's"
-          value={def.caller}
-          set={(caller) => {
-            desk.setView(key, (now) => ({ ...now, caller }));
-          }}
-        />
-      </Section>
-      <Triggers desk={desk} table={key} def={def} model={model} open={open} toggle={toggle} />
-      <AccessSection
-        desk={desk}
-        of={{ block: key }}
-        rights={def.rights}
-        columns={def.columns.map(({ id, name }) => ({ value: id, name }))}
-        open={open}
-        toggle={toggle}
-      />
+      </Part>
     </>
   );
 }
@@ -175,14 +192,16 @@ function Reads({
           />
         </div>
       ))}
-      <TextRow
-        label="Only when"
-        value={def.condition}
-        hint="Always"
-        set={(condition) => {
-          desk.setView(key, (now) => ({ ...now, condition }));
-        }}
-      />
+      <Part part="condition">
+        <TextRow
+          label="Only when"
+          value={def.condition}
+          hint="Always"
+          set={(condition) => {
+            desk.setView(key, (now) => ({ ...now, condition }));
+          }}
+        />
+      </Part>
     </Section>
   );
 }
@@ -323,12 +342,14 @@ function Columns({
                     change({ empty: may });
                   }}
                 />
-                <StateRow
-                  value={state}
-                  set={(next) => {
-                    change({ state: next });
-                  }}
-                />
+                <Part part="state">
+                  <StateRow
+                    value={state}
+                    set={(next) => {
+                      change({ state: next });
+                    }}
+                  />
+                </Part>
               </Item>
             );
           }}

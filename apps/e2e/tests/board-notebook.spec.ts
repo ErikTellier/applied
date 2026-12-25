@@ -230,11 +230,9 @@ test('deletes a page and a folder, and gives them back with Ctrl+Z', async ({ pa
 
 test('goes Back to the page left, where its view was, and Forward again', async ({ page }) => {
   await page.goto('/');
-  // Back and Forward in the top bar, leading nowhere yet (whiteboard-shell.md, item 1)
+  // Back in the top bar, leading nowhere yet; Forward by its keys alone (one-simple-app.md, item 2)
   const back = page.getByRole('button', { name: 'Back (Alt+Left)' });
-  const forward = page.getByRole('button', { name: 'Forward (Alt+Right)' });
   await expect(back).toBeDisabled();
-  await expect(forward).toBeDisabled();
   const zoom = page.getByRole('button', { name: /^Zoom \d+%, menu$/ });
 
   // The first page zoomed to 200 %, then a page added
@@ -256,11 +254,9 @@ test('goes Back to the page left, where its view was, and Forward again', async 
   await expect(pageRows(page).first()).toHaveAttribute('aria-current', 'page');
   await expect(zoom).toHaveAttribute('aria-label', zoomed ?? '');
 
-  // Forward, its button, then Alt+Left, Alt+Right and Alt+Left, then the browser's Forward and Back
-  await expect(forward).toBeEnabled();
-  await forward.click();
+  // Alt+Right, Alt+Left, Alt+Right and Alt+Left, then the browser's Forward and Back
+  await page.keyboard.press('Alt+ArrowRight');
   await expect(page).toHaveURL(added);
-  await expect(forward).toBeDisabled();
   await page.keyboard.press('Alt+ArrowLeft');
   await expect(page).not.toHaveURL(added);
   await page.keyboard.press('Alt+ArrowRight');
