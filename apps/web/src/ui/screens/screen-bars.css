@@ -9,6 +9,11 @@
   pointer-events: none;
 }
 
+/* A menu opened from a bar lies over the dock and the zoom (3) */
+.screen-bars:has(.list-menu) {
+  z-index: 4;
+}
+
 .screen-bar {
   position: absolute;
   top: 0;

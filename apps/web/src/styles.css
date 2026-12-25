@@ -785,6 +785,8 @@ button.notebook-fold:hover {
    percent, the menu under it */
 .zoom-menu {
   position: absolute;
+  /* Over the bars of the screens (2) */
+  z-index: 3;
   top: 10px;
   right: 14px;
 }

@@ -201,6 +201,9 @@ export class BoardPlay {
   private readonly scrolls = new Map<string, { x: number; y: number }>();
   // The frames that scroll on each screen drawn, and where they are, the deepest first
   private readonly scrollers = new Map<string, readonly Scroller[]>();
+  // The same as the board says them, kept until it changes: a frame of 10 000 objects scrolled is
+  // measured once, not at every turn of the wheel
+  private readonly measured = new Map<string, readonly Scroller[]>();
   // What the board held when the screens were last drawn
   private revision = -1;
   // When the display was last given back
@@ -362,6 +365,7 @@ export class BoardPlay {
     this.scrolls.clear();
     this.scrollers.clear();
     this.revision = this.board.revision();
+    this.measured.clear();
     this.stage = new Stage(
       {
         host: this.board.host,
@@ -522,6 +526,7 @@ export class BoardPlay {
 
     if (revision !== this.revision) {
       this.revision = revision;
+      this.measured.clear();
       stage.stale();
     }
 
@@ -705,6 +710,10 @@ export class BoardPlay {
       return undefined;
     }
 
+    if (this.board.revision() !== this.revision) {
+      this.measured.clear();
+    }
+
     const { clips } = this.board;
     let press: readonly Linked[] = [];
     let hover: readonly Linked[] = [];
@@ -714,7 +723,8 @@ export class BoardPlay {
       }
 
       try {
-        const scrollers = this.scrollersOf(key);
+        const scrollers = this.measured.get(key) ?? this.scrollersOf(key);
+        this.measured.set(key, scrollers);
 
         for (const { key: frame, range } of scrollers) {
           const more = parseMore(this.board.fieldsOf(frame)?.layoutMore);
@@ -851,6 +861,7 @@ export class BoardPlay {
         names,
       );
       this.laid = bricks;
+      this.measured.clear();
       this.stage?.stale();
     });
   }

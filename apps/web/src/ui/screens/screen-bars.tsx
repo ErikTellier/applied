@@ -5,7 +5,7 @@
 // outside the first script.
 import {
   useCallback,
-  useEffect,
+  useMemo,
   useState,
   useSyncExternalStore,
   type ReactElement,
@@ -59,18 +59,31 @@ export function ScreenBars({
   board: ScreensHost;
   play: BoardPlay;
 }): ReactElement | null {
-  const [screens, setScreens] = useState<ScreenList>();
-
-  useEffect(() => {
-    const made = new ScreenList(board, play);
-    setScreens(made);
-
-    return () => {
-      made.dispose();
-    };
-  }, [board, play]);
+  const list = useMemo(() => listWhileShown(board, play), [board, play]);
+  const screens = useSyncExternalStore(list.subscribe, list.get);
 
   return screens ? <Bars screens={screens} /> : null;
+}
+
+// The page's screens, followed from the time the bars are shown until they go
+function listWhileShown(
+  board: ScreensHost,
+  play: BoardPlay,
+): { subscribe: () => () => void; get: () => ScreenList | undefined } {
+  let screens: ScreenList | undefined;
+
+  return {
+    get: () => screens,
+    subscribe: () => {
+      const made = new ScreenList(board, play);
+      screens = made;
+
+      return () => {
+        made.dispose();
+        screens = undefined;
+      };
+    },
+  };
 }
 
 function Bars({ screens }: { screens: ScreenList }): ReactElement {

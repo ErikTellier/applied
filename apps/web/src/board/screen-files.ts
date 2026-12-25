@@ -84,7 +84,7 @@ const pngOf = (canvas: HTMLCanvasElement): Promise<Blob> =>
  * Args:    list: the page's screens; key: one's; scale: its pixels a board unit
  * Returns: its picture, a PNG
  */
-export async function pictureOf(list: ScreenList, key: string, scale: number): Promise<Blob> {
+async function pictureOf(list: ScreenList, key: string, scale: number): Promise<Blob> {
   return pngOf((await drawn(list, key, scale)).canvas);
 }
 

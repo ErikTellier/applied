@@ -689,7 +689,8 @@ export class BoardRenderer {
       ratio === 1 && canvas.width <= screenWidth && canvas.height <= Math.floor(screenHeight);
     const across = fits ? screenWidth : Math.min(PICTURE_SIDE, canvas.width);
     const down = fits ? screenHeight : Math.min(PICTURE_SIDE, canvas.height);
-    let settled = true;
+    // Set in the function below, which the type checker does not follow
+    let settled = true as boolean;
     this.aside = true;
     this.gpuTexts = true;
 
