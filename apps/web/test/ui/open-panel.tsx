@@ -6,6 +6,9 @@ import type { NotebookPage } from '../../src/api/notebook.js';
 import type { EditChange } from '../../src/board/board-editor.js';
 import type { ShownInspector } from '../../src/board/inspector-state.js';
 import type { DatabaseDraft } from '../../src/database/draft.js';
+// Fetched by the panel as it opens: here already, so that no test waits for it on a busy computer
+import '../../src/ui/inspector/database/page.js';
+import '../../src/ui/inspector/database/panel.js';
 import { InspectorPanel } from '../../src/ui/shell/inspector-panel.js';
 import { opened, type OpenDesk } from '../database/open-desk.js';
 

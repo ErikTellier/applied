@@ -6,7 +6,7 @@
 // - a web address typed is a link, one pasted over words makes them one, and Ctrl with a press opens it;
 // - "Copy the link" of an object pasted in a text leads to it, on the same page too.
 // Each test works on bricks of its own, created left of the board, deleted at its end.
-import { splitRuns, withoutRuns } from '@applied/contracts/rich-text';
+import { splitRuns, withoutRuns, writeLink } from '@applied/contracts/rich-text';
 import { expect, test, type Page } from '../support/test.js';
 import { query, savedChanges, viewAt } from '../support/board-view.js';
 import { brick, create, emptyCorner, onScreen, remove } from '../support/test-bricks.js';
@@ -152,6 +152,42 @@ test('links to a page with "@", whose new name it takes, goes there and back', a
       await api('DELETE', `/v1/pages/${String(linked.id)}`);
     }
 
+    await remove(page, [id]);
+  }
+});
+
+test('goes to the page of a value pressed, and back', async ({ page }) => {
+  const home = await api<{ id: number }>('POST', '/v1/pages', {
+    section: 1,
+    title: 'Weights',
+    kind: 'variables',
+  });
+  const { created } = await api<{ created: number[] }>('POST', '/v1/variables', {
+    variables: [{ name: 'Zebra mass', kind: 'number', input: '3 kg', home: home.id }],
+  });
+  const corner = await emptyCorner();
+  const made = {
+    ...brick(
+      corner.x,
+      corner.y,
+      320,
+      80,
+      writeLink({ kind: 'value' }, created[0] ?? 0, 'Zebra mass = 3 kg'),
+    ),
+    rich: true,
+  };
+  const id = (await create(page, [made])).get(made.text) ?? 0;
+
+  try {
+    await middleOf(page, made);
+    await expect(drawn(page, id).locator('.text-link')).toHaveText('Zebra mass = 3 kg');
+    const link = await part(page, id, '.text-link');
+    await page.mouse.click(link.x, link.y);
+    await expect(page).toHaveURL(new RegExp(`page=${String(home.id)}(&|$)`, 'u'));
+    await page.goBack();
+    await expect(drawn(page, id)).toBeVisible();
+  } finally {
+    await api('DELETE', `/v1/pages/${String(home.id)}`);
     await remove(page, [id]);
   }
 });

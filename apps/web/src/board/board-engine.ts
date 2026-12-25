@@ -52,7 +52,7 @@ import type { DatabaseDesk } from '../database/editing/desk.js';
 import type { BoardEditor, EditChange } from './board-editor.js';
 import { iconBrick } from './icon-set.js';
 import { keyOf } from './live-layer.js';
-import { type LinkTarget, objectAddress } from '../api/links.js';
+import { type LinkPlace, objectAddress } from '../api/links.js';
 import { TextParts } from './text-parts.js';
 import { BlockDesk, lineOfBrick } from './blocks.js';
 import { boardArrows, boardCases, boardSections, lineActions, type LineActions } from './lines.js';
@@ -1384,7 +1384,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
 
     // Within a page, between the places a link led from and to (goTo)
     if (next.id === page.id) {
-      const { from, to } = (event.state ?? {}) as { from?: View; to?: LinkTarget };
+      const { from, to } = (event.state ?? {}) as { from?: View; to?: LinkPlace };
 
       if (from) {
         setView(from);
@@ -1675,14 +1675,14 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
 
   // Where a link of a text leads (docs/specs/one-simple-app.md, item 24): Back comes back, on the same page too, whose
   // address does not change: the place left is kept in the entry left
-  const showTarget = ({ page: on, box, object }: LinkTarget): void => {
+  const showTarget = ({ page: on, box, object }: LinkPlace): void => {
     notebookActions.find(
       on,
       box && { x: box[0], y: box[1], width: box[2], height: box[3] },
       object === undefined ? undefined : keyOf(object),
     );
   };
-  const goTo = (to: LinkTarget): void => {
+  const goTo = (to: LinkPlace): void => {
     if (to.page === page.id && to.box) {
       window.history.replaceState({ page: page.id, depth, from: view }, '');
       depth += 1;

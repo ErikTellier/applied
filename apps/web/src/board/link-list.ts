@@ -91,7 +91,10 @@ export function choicesOf(
 const valuesNow = (): { id: number; name: string; worth: string }[] =>
   boardVariables.all().flatMap((variable) => {
     const name = variable.title ?? variable.line ?? variable.name;
-    return name === '' ? [] : [{ id: variable.id, name, worth: variable.result?.text ?? '' }];
+    // One on no page leads nowhere
+    return name === '' || variable.home === undefined
+      ? []
+      : [{ id: variable.id, name, worth: variable.result?.text ?? '' }];
   });
 
 /**
