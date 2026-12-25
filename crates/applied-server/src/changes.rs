@@ -51,6 +51,7 @@ impl std::error::Error for BatchError {}
 ///
 /// Usage:  the answer to a batch: its last change's number, and the ids of what it created, by
 /// the page's reference, in the order they were created.
+#[derive(Clone, Debug)]
 pub struct SavedBatch {
     pub seq: i64,
     pub ids: Vec<(String, i64)>,

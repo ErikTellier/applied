@@ -23,13 +23,14 @@ import {
   arrowKeyOf,
   isArrowKey,
   pageArrowOf,
+  PLAIN_ARROW,
   type ArrowRoute,
   type BrickBox,
   type Label,
   type PageArrow,
 } from './arrows.js';
 import { Obstacles } from './arrow-obstacles.js';
-import { ChangeQueue, type Keeping, type Send, type Timers } from './change-queue.js';
+import { ChangeQueue, type Keeping, type Leaving, type Send, type Timers } from './change-queue.js';
 import {
   dropFrame,
   isFrame,
@@ -125,19 +126,6 @@ interface Glide {
 // A brick's state before its first change not saved yet: its baked copy (no live brick then),
 // nothing (a brick created), or its live state
 type Base = { kind: 'baked' } | { kind: 'none' } | { kind: 'live'; fields: BrickFields | null };
-
-// What an arrow's fields leave out when it has none of its own: said in an update, or the server
-// would keep the one it had (a dotted line made dashed, an arrow brought back over every brick)
-const PLAIN_ARROW = {
-  lineWidth: 0,
-  textPx: 0,
-  lineHeight: 0,
-  dotted: false,
-  order: null,
-  hidden: false,
-  name: '',
-  definition: '',
-};
 
 // A brick's state under what Play lays over it: its live state, or its baked copy alone, or nothing
 type Under = { kind: 'live'; fields: BrickFields | null } | { kind: 'baked' } | { kind: 'none' };
@@ -1557,6 +1545,11 @@ export class BoardEditor {
     return key.startsWith('a#')
       ? Number(key.slice(2))
       : (this.arrows.get(key)?.id ?? this.arrowIds.get(key));
+  }
+
+  /** What is not saved yet, for the page's last request; undefined when all is (ChangeQueue.leaving). */
+  leaving(): Leaving | undefined {
+    return this.queue.leaving();
   }
 
   /** Sends nothing more (the page goes). */

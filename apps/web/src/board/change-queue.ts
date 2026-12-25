@@ -5,6 +5,7 @@
 // A change carries its brick whole, so one saved after the server wrote the brick itself (a formula's block, fitted to
 // its result) would write over it: whoever asks the server for that keeps the brick meanwhile (keep), and its
 // changes go before or after, never across.
+// A page that goes cannot wait: what is not saved yet is given whole (leaving), for one last request (leaving.ts).
 import {
   MAX_BATCH,
   type ArrowChange,
@@ -13,7 +14,7 @@ import {
 } from '@applied/contracts/change';
 import { ChangesRefused } from '../api/client.js';
 import { probe } from '../session/probe.js';
-import { isArrowKey } from './arrows.js';
+import { isArrowKey, PLAIN_ARROW } from './arrows.js';
 
 /** The time between two requests at least, in ms. */
 export const SEND_EVERY_MS = 100;
@@ -62,6 +63,33 @@ export type Send = (
 ) => Promise<{ seq: number; ids: Record<string, number> }>;
 
 /**
+ * LeavingChange
+ *
+ * Usage:  a change of the last request: as any other, or of a brick or an arrow the batch before it creates, whose id
+ *         the page does not know yet, named by its reference.
+ */
+export type LeavingChange =
+  | BoardChange
+  | { op: 'update'; ref: string; kind?: 'arrow'; fields: object }
+  | { op: 'delete'; ref: string; kind?: 'arrow' };
+
+/**
+ * Leaving
+ *
+ * Usage:  what is not saved as the page goes: `unanswered`, whether the last request has no answer, or none that says
+ *         if it was written; the changes waiting behind it, with what is said of the bricks they create; `held`,
+ *         whether others wait for the server to write their brick (keep), which are not among them.
+ */
+export interface Leaving {
+  unanswered: boolean;
+  changes: LeavingChange[];
+  parts: Record<string, number>;
+  links: Record<string, number>;
+  arrows: Record<string, number>;
+  held: boolean;
+}
+
+/**
  * Timers
  *
  * Usage:  the clock and timers the queue uses, fakes in the tests.
@@ -108,6 +136,8 @@ export class ChangeQueue {
   private readonly waiting = new Set<string>();
   // The bricks of the request in flight
   private sending: string[] = [];
+  // Those of the last request while nothing says whether it was written: in flight, or to be tried again
+  private unanswered = new Set<string>();
   private lastSent = -Infinity;
   private scheduled = false;
   private attempt = 0;
@@ -246,6 +276,54 @@ export class ChangeQueue {
     }
   }
 
+  /**
+   * leaving
+   *
+   * Returns: what is not saved yet, for the page's last request; undefined when all is, or once stopped. Nothing is
+   *          changed here: the page may stay
+   */
+  leaving(): Leaving | undefined {
+    if (this.stopped || (this.waiting.size === 0 && this.unanswered.size === 0)) {
+      return undefined;
+    }
+
+    const changes: LeavingChange[] = [];
+    let held = false;
+
+    for (const key of this.ordered()) {
+      if (!this.goes(key)) {
+        held = true;
+        continue;
+      }
+
+      const change = this.unanswered.has(key) ? this.renamed(key) : this.changeOf(key);
+
+      if (change) {
+        changes.push(change);
+      }
+    }
+
+    return { unanswered: this.unanswered.size > 0, changes, ...this.saidOf(changes), held };
+  }
+
+  // The change of a brick the unanswered request holds too: one it creates is there, or will be, once this one is read
+  private renamed(key: string): LeavingChange | null {
+    const change = this.changeOf(key);
+
+    if (change?.op === 'create') {
+      return 'kind' in change
+        ? { op: 'update', kind: 'arrow', ref: key, fields: { ...PLAIN_ARROW, ...change.arrow } }
+        : { op: 'update', ref: key, fields: change.brick };
+    }
+
+    // Created by that request, and deleted since
+    if (!change && isArrowKey(key)) {
+      return { op: 'delete', kind: 'arrow', ref: key };
+    }
+
+    return change ?? (this.host.stateOf(key)?.fields === null ? { op: 'delete', ref: key } : null);
+  }
+
   // Whether a brick waiting may be sent: one kept is, for its changes made before
   private goes(key: string): boolean {
     return this.kept.get(key)?.due !== false;
@@ -284,17 +362,8 @@ export class ChangeQueue {
 
     const changes: BoardChange[] = [];
     const keys: string[] = [];
-    // The bricks first: an arrow's end may name a brick created in the same batch
-    // and of them those created: a brick may be put in a frame created after it
-    const rank = (key: string): number =>
-      isArrowKey(key) ? 2 : this.host.stateOf(key)?.id === undefined ? 0 : 1;
-    const ordered = [...this.waiting]
-      .filter((key) => this.goes(key))
-      .map((key) => ({ key, rank: rank(key) }))
-      .sort((a, b) => a.rank - b.rank)
-      .map(({ key }) => key);
 
-    for (const key of ordered) {
+    for (const key of this.ordered().filter((waiting) => this.goes(waiting))) {
       if (changes.length >= MAX_BATCH) {
         break;
       }
@@ -321,6 +390,69 @@ export class ChangeQueue {
       return;
     }
 
+    const { parts, links, arrows } = this.saidOf(changes);
+    this.sending = keys;
+    this.unanswered = new Set(keys);
+    this.lastSent = this.timers.now();
+    this.host.sending?.();
+
+    try {
+      const { seq, ids } = await (Object.keys(arrows).length > 0
+        ? this.send(changes, parts, links, arrows)
+        : Object.keys(links).length > 0
+          ? this.send(changes, parts, links)
+          : Object.keys(parts).length > 0
+            ? this.send(changes, parts)
+            : this.send(changes));
+      this.attempt = 0;
+      this.unanswered.clear();
+      this.done();
+      this.host.saved(keys, seq, ids);
+      this.tellKept(keys);
+    } catch (error) {
+      this.done();
+
+      if (!(error instanceof ChangesRefused) && this.attempt < RETRY_DELAYS_MS.length) {
+        const delay = RETRY_DELAYS_MS[this.attempt] ?? 0;
+        this.attempt += 1;
+        this.nextTry = this.timers.now() + delay;
+
+        for (const key of keys) {
+          this.waiting.add(key);
+          const kept = this.kept.get(key);
+
+          if (kept) {
+            kept.due = true;
+          }
+        }
+
+        this.host.sending?.();
+        this.schedule(delay);
+        return;
+      }
+
+      this.attempt = 0;
+      this.unanswered.clear();
+      this.host.failed(keys.filter((key) => !this.waiting.has(key)));
+      this.tellKept(keys);
+    }
+
+    this.schedule(0);
+  }
+
+  // The bricks waiting, in the order a request holds them. The bricks first: an arrow's end may name a brick created
+  // in the same batch; and of them those created: a brick may be put in a frame created after it
+  private ordered(): string[] {
+    const rank = (key: string): number =>
+      isArrowKey(key) ? 2 : this.host.stateOf(key)?.id === undefined ? 0 : 1;
+    return [...this.waiting]
+      .map((key) => ({ key, rank: rank(key) }))
+      .sort((a, b) => a.rank - b.rank)
+      .map(({ key }) => key);
+  }
+
+  // What a request says of the bricks and the arrows it creates, beside them
+  private saidOf(changes: readonly LeavingChange[]): Pick<Leaving, 'parts' | 'links' | 'arrows'> {
     // The bricks created as parts of a prefab's copies, by their reference: the server links them
     const parts: Record<string, number> = {};
     // And those that take another brick's links
@@ -351,50 +483,7 @@ export class ChangeQueue {
       }
     }
 
-    this.sending = keys;
-    this.lastSent = this.timers.now();
-    this.host.sending?.();
-
-    try {
-      const { seq, ids } = await (Object.keys(arrows).length > 0
-        ? this.send(changes, parts, links, arrows)
-        : Object.keys(links).length > 0
-          ? this.send(changes, parts, links)
-          : Object.keys(parts).length > 0
-            ? this.send(changes, parts)
-            : this.send(changes));
-      this.attempt = 0;
-      this.done();
-      this.host.saved(keys, seq, ids);
-      this.tellKept(keys);
-    } catch (error) {
-      this.done();
-
-      if (!(error instanceof ChangesRefused) && this.attempt < RETRY_DELAYS_MS.length) {
-        const delay = RETRY_DELAYS_MS[this.attempt] ?? 0;
-        this.attempt += 1;
-        this.nextTry = this.timers.now() + delay;
-
-        for (const key of keys) {
-          this.waiting.add(key);
-          const kept = this.kept.get(key);
-
-          if (kept) {
-            kept.due = true;
-          }
-        }
-
-        this.host.sending?.();
-        this.schedule(delay);
-        return;
-      }
-
-      this.attempt = 0;
-      this.host.failed(keys.filter((key) => !this.waiting.has(key)));
-      this.tellKept(keys);
-    }
-
-    this.schedule(0);
+    return { parts, links, arrows };
   }
 
   // The request over: its bricks no longer in flight

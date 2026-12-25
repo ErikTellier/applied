@@ -7,6 +7,7 @@ import {
   type BoardChange,
   type BrickFields,
 } from '@applied/contracts/change';
+import type { LeavingChange } from '../board/change-queue.js';
 import type { Rect } from '../board/rect.js';
 import { parseNotebook, type Notebook } from './notebook.js';
 import {
@@ -297,32 +298,63 @@ export class ChangesRefused extends Error {
 }
 
 /**
+ * ChangesBody
+ *
+ * Usage:  a batch as it is sent: `batch`, its name, by which the server writes it once however many times it comes;
+ *         the changes; `parts`, the parts of a prefab's copies it creates, by reference, each with the original's brick
+ *         it follows; `links`, the bricks it creates that take another's links, each with that other; `arrows`, the
+ *         arrows made from one that carried a value (docs/specs/variables-and-prefabs.md, step 3).
+ */
+export interface ChangesBody {
+  batch: string;
+  changes: BoardChange[];
+  parts?: Record<string, number>;
+  links?: Record<string, number>;
+  arrows?: Record<string, number>;
+}
+
+/**
+ * LeavingBody
+ *
+ * Usage:  the last request of a page that goes: as any batch, `before` the one that had no answer yet, whose bricks
+ *         its changes name by their references.
+ */
+export interface LeavingBody extends Omit<ChangesBody, 'changes'> {
+  before?: ChangesBody;
+  changes: LeavingChange[];
+}
+
+/**
+ * sendLeaving
+ *
+ * Args:    version: the board's the page changed; body: what it had not saved
+ * Purpose: sent as the page goes, the browser ending the request without it (`keepalive`, 64 kB at most for all of
+ *          them); nobody is left to be told of a failure
+ */
+export function sendLeaving(version: number, body: LeavingBody): void {
+  void fetch(`/v1/board/${String(version)}/changes`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+    keepalive: true,
+  }).catch(() => undefined);
+}
+
+/**
  * postChanges
  *
- * Args:    version: the board's the page changed; changes: the batch; parts: the parts of a prefab's
- *          copies it creates, by reference, each with the original's brick it follows; links: the
- *          bricks it creates that take another's links, each with that other
+ * Args:    version: the board's the page changed; body: the batch
  * Returns: the batch's last change number and the created bricks' ids by reference; throws a
  * ChangesRefused when the API refuses it, another error when it cannot be reached
  */
 export async function postChanges(
   version: number,
-  changes: BoardChange[],
-  parts?: Record<string, number>,
-  links?: Record<string, number>,
-  arrows?: Record<string, number>,
+  body: ChangesBody,
 ): Promise<{ seq: number; ids: Record<string, number> }> {
   const response = await fetch(`/v1/board/${String(version)}/changes`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    // The bricks created as parts of a prefab's copies beside the changes, when there are some
-    // (docs/specs/variables-and-prefabs.md, step 3)
-    body: JSON.stringify({
-      changes,
-      ...(parts && { parts }),
-      ...(links && { links }),
-      ...(arrows && { arrows }),
-    }),
+    body: JSON.stringify(body),
   });
 
   if (response.status >= 400 && response.status < 500) {
@@ -333,13 +365,13 @@ export async function postChanges(
     throw new Error(`POST changes answered ${String(response.status)}`);
   }
 
-  const body: unknown = await response.json();
+  const answer: unknown = await response.json();
 
-  if (!isRecord(body) || !isInteger(body['seq']) || !isRecord(body['ids'])) {
+  if (!isRecord(answer) || !isInteger(answer['seq']) || !isRecord(answer['ids'])) {
     throw new Error('POST changes answered a body of another shape.');
   }
 
-  return body as { seq: number; ids: Record<string, number> };
+  return answer as { seq: number; ids: Record<string, number> };
 }
 
 /**

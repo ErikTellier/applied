@@ -158,6 +158,19 @@ const MAX_HOSTS = 16;
 /** The frames as the arrows read them: which slot cuts an arrow, and what is hidden. */
 export type ArrowClips = Pick<ClipTable, 'shared' | 'clipsOf' | 'hidesAll' | 'hiddenSlot'>;
 
+/** What an arrow's fields leave out when it has none of its own: said in an update, or the server would keep the one it
+ * had (a dotted line made dashed, an arrow brought back over every brick). */
+export const PLAIN_ARROW = {
+  lineWidth: 0,
+  textPx: 0,
+  lineHeight: 0,
+  dotted: false,
+  order: null,
+  hidden: false,
+  name: '',
+  definition: '',
+};
+
 /**
  * Label
  *

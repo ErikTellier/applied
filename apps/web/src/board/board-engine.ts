@@ -1422,6 +1422,27 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   };
   window.addEventListener('popstate', onPop);
 
+  // The page goes: what is not saved is sent, what is typed with it; asked about first when that may not be enough
+  // (leaving.ts)
+  const onAsk = (event: BeforeUnloadEvent): void => {
+    if (renderer.asksToStay) {
+      event.preventDefault();
+    }
+  };
+  const onLeave = (): void => {
+    writing?.end();
+    renderer.leave();
+  };
+  // Shown again as it was left (Back), it would neither save nor know what was saved: it starts over
+  const onShown = (event: PageTransitionEvent): void => {
+    if (event.persisted) {
+      window.location.reload();
+    }
+  };
+  window.addEventListener('beforeunload', onAsk);
+  window.addEventListener('pagehide', onLeave);
+  window.addEventListener('pageshow', onShown);
+
   // The view kept on the page left, in the file: Back and Forward show the page there after a
   // reload
   const keepPageView = (): void => {
@@ -5617,6 +5638,9 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       desk?.destroy();
       keepPageView();
       window.removeEventListener('popstate', onPop);
+      window.removeEventListener('beforeunload', onAsk);
+      window.removeEventListener('pagehide', onLeave);
+      window.removeEventListener('pageshow', onShown);
       host.removeEventListener('pointerdown', onPress, { capture: true });
       detach();
       textParts.destroy();
