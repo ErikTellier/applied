@@ -14,7 +14,6 @@ import type { BoardDescription } from '../../src/api/client.js';
 import type { Notebook } from '../../src/api/notebook.js';
 import { BoardEditor } from '../../src/board/board-editor.js';
 import type { BoardEngine } from '../../src/board/board-engine.js';
-import type { BoardPlay } from '../../src/board/board-play.js';
 
 // The bars follow a real board: the end-to-end tests have them
 vi.mock('../../src/ui/screens/screen-bars.js', () => ({ ScreenBars: () => null }));
@@ -235,6 +234,7 @@ function fakeEngine(): BoardEngine {
     play: {
       // The same state at every read, as the store's snapshot must be
       get: () => PLAY_STATE,
+      now: () => undefined,
       subscribe: () => () => undefined,
       start: vi.fn(),
       stop: vi.fn(),
@@ -242,7 +242,7 @@ function fakeEngine(): BoardEngine {
       back: vi.fn(),
       setLink: vi.fn(),
       setFirst: vi.fn(),
-    } as unknown as BoardPlay,
+    } as unknown as BoardEngine['play'],
     screens: {} as BoardEngine['screens'],
     blocks: new BlockDesk({
       page: () => 1,

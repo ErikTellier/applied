@@ -160,7 +160,7 @@ import { guideLines } from './rulers.js';
 import { childEdits, isChildProperty, isLayoutProperty, layoutEdits } from './layout-edits.js';
 import { type Restyle, styleEdits } from './style-edits.js';
 import { isPinProperty, pinEdits } from './pin-edits.js';
-import { BoardPlay } from './board-play.js';
+import { LatePlay } from './late-play.js';
 import type { ScreensHost } from './screen-list.js';
 import { lookStateOf } from './look-state.js';
 import { blockColourEdits, ColourPreview, type TriedColour } from './colour-preview.js';
@@ -541,7 +541,7 @@ export interface BoardEngine {
    * (docs/specs/variables-and-prefabs.md, steps 3 and 4). */
   readonly prefabs: PrefabActions;
   /** Play and the links (docs/specs/variables-and-prefabs.md, step 5). */
-  readonly play: BoardPlay;
+  readonly play: LatePlay;
   /** What the bars above the screens ask of the board (docs/specs/one-simple-app.md, C). */
   readonly screens: ScreensHost;
   focus: () => void;
@@ -4802,7 +4802,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     focusBoard,
     onObjects,
   };
-  const play = new BoardPlay(screensHost);
+  const play = new LatePlay(screensHost);
   renderer.onDrawn = () => {
     play.drawn();
     barsDrawn?.();
@@ -4903,13 +4903,12 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     },
   });
 
-  if (renderer.textField) {
-    renderer.textField.links.pages = {
-      page: () => page.id,
-      pages: () => notebook.pages,
-      written: () => (selection.editing === undefined ? undefined : editor.idOf(selection.editing)),
-    };
-  }
+  // Before the text field's code can come, which is not in this turn
+  renderer.linkPages = {
+    page: () => page.id,
+    pages: () => notebook.pages,
+    written: () => (selection.editing === undefined ? undefined : editor.idOf(selection.editing)),
+  };
 
   const detach = attachControls(renderer.canvas, {
     pan: (dx, dy) => {
