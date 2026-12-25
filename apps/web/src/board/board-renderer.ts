@@ -38,7 +38,6 @@ import {
   ChangesRefused,
   fetchArrows,
   fetchDescriptionSince,
-  postChanges,
   type BoardDescription,
   type ChunkPlace,
 } from '../api/client.js';
@@ -113,6 +112,7 @@ import { boardPrograms } from './board-programs.js';
 import { boardStyles } from './styles-glsl.js';
 import { brickAt, bricksMeeting, bricksWithin, type Hit, type HitSource } from './hit-test.js';
 import type { ClipTable } from './clips.js';
+import { Saver } from './leaving.js';
 import { LiveLayer, writeLiveInstance } from './live-layer.js';
 import type { Rect } from './rect.js';
 import { Creation } from './creation.js';
@@ -394,6 +394,7 @@ export class BoardRenderer {
   private readonly overlay: SelectionOverlay;
   // The field a brick's text is written in (docs/specs/text-editing.md), once the canvas is in
   // the page; the font that measures the texts, once loaded
+  private readonly saver: Saver;
   private textEditor: TextEditor | undefined;
   private gone = false;
   /** What "@" lists in a text, given by the engine as it starts. */
@@ -452,8 +453,9 @@ export class BoardRenderer {
     this.pending = [...board.chunks];
     this.previewRev = board.preview.rev;
     this.live = new LiveLayer();
+    this.saver = new Saver(() => this.board.version);
     this.editor = new BoardEditor(this.live, (changes, parts, links, arrows) =>
-      postChanges(this.board.version, changes, parts, links, arrows).then(
+      this.saver.send(changes, parts, links, arrows).then(
         (answer) => {
           // A box read by a formula: what it gives is asked for now, not at the next tick
           if (changes.some((change) => 'id' in change && this.isRead(change.id))) {
@@ -465,6 +467,7 @@ export class BoardRenderer {
         (error: unknown) => {
           // The board was seeded again: the page starts over with the new one
           if (error instanceof ChangesRefused && error.status === 409) {
+            this.editor.stop();
             window.location.reload();
           }
 
@@ -825,6 +828,25 @@ export class BoardRenderer {
     this.requestFrame();
   }
 
+  /** Whether something is not saved that the page's last request may not save either (leaving.ts). */
+  get asksToStay(): boolean {
+    return this.saver.asks(this.editor.leaving(), this.editor.retrying);
+  }
+
+  /**
+   * leave
+   *
+   * Purpose: the page goes: it is sent in one last request, and nothing after it (leaving.ts)
+   */
+  leave(): void {
+    const leaving = this.editor.leaving();
+    this.editor.stop();
+
+    if (leaving) {
+      this.saver.leave(leaving);
+    }
+  }
+
   /**
    * destroy
    *
@@ -836,7 +858,7 @@ export class BoardRenderer {
     this.textEditor?.destroy();
     this.htmlTexts?.destroy();
     this.stopLoads();
-    this.editor.stop();
+    this.leave();
     window.clearInterval(this.syncTimer);
     this.observer?.disconnect();
     this.stopDensity?.();
@@ -979,7 +1001,13 @@ export class BoardRenderer {
     this.htmlTexts = new HtmlTexts(this.host, this.gl.canvas.nextSibling);
     // Outside the first script: a text opened before it came has its field as soon as it does
     const { canvas } = this.gl;
-    void untilLoaded(() => import('./text-editor.js')).then((code) => {
+    void untilLoaded(
+      () => import('./text-editor.js'),
+      () => {
+        // Nowhere to write: the text is closed, and the board has its keys
+        this.selection.close();
+      },
+    ).then((code) => {
       if (this.gone) {
         return;
       }
@@ -1094,6 +1122,8 @@ export class BoardRenderer {
   // emptied gone, the new preview asked for, the other pages' changes drawn
   private applyBoard(board: BoardDescription): void {
     if (board.version !== this.board.version) {
+      // What is not saved yet was made on a board that is no more
+      this.editor.stop();
       window.location.reload();
       return;
     }

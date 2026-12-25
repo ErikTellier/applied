@@ -139,6 +139,13 @@ through a development hook.
   100 ms, a request at most every 100 ms, one in flight; a network failure is retried after 1, 2 then 4 s, then the
   changes are undone and the failure logged (telling the person comes with the editing
   interface); a 409 reloads the board.
+- **The page goes** (`leaving.ts`, `saving.rs`): reloaded, closed or left with changes not saved, it sends one last request, which
+  the browser ends without it (`keepalive`). The page cannot know whether the batch in flight was written, so this request holds it
+  again (`before`), then what waited behind it. Each batch has a name (`batch`), and the server remembers the last 256: whichever
+  request comes first writes it, the other gets the same answer. What waited names by its reference what the batch before it
+  created. Nothing is kept on the PC to be sent later, so nothing can go over newer work.
+  The browser asks before leaving only when that request may not save it all: over 30 000 bytes, the server out of reach, or a
+  brick the server is writing (a formula's block).
 - **The others' changes:** a description that brings changes the page did not make applies them
   to the live layer as its own are, except that they are not sent.
 - No JavaScript a brick and a frame, and no allocation in the draw loop, as now: a frame without
@@ -165,6 +172,9 @@ departures in short:
 - The preview is painted again tile by tile into the stored atlas, in a worker thread, rather
   than kept in memory: a whole bake on a million bricks took about 20 s and stopped the API.
 - The board's `count` may be 0.
+- **What was made just before the page went was lost** (2026-12-25): all that waited behind the request in flight, and any change
+  made less than 100 ms before, even with a fast server. See "The page goes". Two limits. The desktop app's window closes without
+  telling its page, so nothing is sent there yet. The server's memory of the batches does not outlive it.
 
 ## Acceptance criteria
 

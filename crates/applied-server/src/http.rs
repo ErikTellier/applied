@@ -18,7 +18,6 @@ use std::io::Read;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use applied_contracts::change::parse_changes;
 use applied_contracts::title::parse_title;
 use axum::Router;
 use axum::body::{Body, Bytes};
@@ -30,7 +29,7 @@ use rusqlite::{Connection, OptionalExtension};
 use serde_json::{Map, Value, json};
 
 use crate::baker::Baker;
-use crate::changes::{BatchError, save_changes_with};
+use crate::changes::BatchError;
 use crate::colours::{names_colours, register_colour, resolve_colours};
 use crate::db::{DbError, migrate, open};
 use crate::layers::{ArrowHolders, Within, hidden_json, layer_path, layers, page_bricks};
@@ -40,6 +39,7 @@ use crate::notebook::{
     write_order,
 };
 use crate::readers::Readers;
+use crate::saving::{SavedOnce, checked, write_leaving, write_once};
 use crate::session_routes::{record, session_routes};
 use crate::sessions::{LIMITS, Sessions};
 use crate::store::{
@@ -92,6 +92,8 @@ pub struct App {
     pub versions: crate::versions::Opened,
     /// The recordings of what the page and the server do (docs/specs/session-recorder.md).
     pub sessions: Arc<Sessions>,
+    /// The page's batches written last, for one sent twice to be written once.
+    saved_once: SavedOnce,
     /// Tells the pages at once of a change of the remarks.
     pub(crate) news: crate::remarks::News,
 }
@@ -272,6 +274,7 @@ impl App {
             path: path.to_path_buf(),
             versions: crate::versions::Opened::default(),
             sessions,
+            saved_once: SavedOnce::default(),
             news: crate::remarks::News::default(),
         }))
     }
@@ -729,53 +732,50 @@ async fn change(
 ) -> Answer {
     let version = integer(&version)?;
     let mut body = json_body(&body)?;
+    let before = body.as_object_mut().and_then(|body| body.remove("before"));
+    let state = app.clone();
 
-    // The colours named by their hex numbered first (docs/specs/free-values.md): the contracts
-    // check ids. A batch in the theme's colours does not take the writer for it
-    if names_colours(&body) {
-        let writer = app.writer.clone();
-        let resolved = spawn_working(move || -> Result<_, DbError> {
-            resolve_colours(&mut *writing(&writer)?, &mut body)?;
-            Ok(body)
+    // A page that goes: the batch it had no answer to, then what waited behind it, in one task that ends even though
+    // nobody waits for its answer any more
+    let saved = if let Some(before) = before {
+        spawn_working(move || {
+            write_leaving(
+                &mut *writing(&state.writer)?,
+                &state.saved_once,
+                version,
+                before,
+                body,
+            )
         })
         .await
-        .map_err(|error| HttpError::from(DbError::from(error.to_string())))?;
-        body = resolved.map_err(batch_error)?;
-    }
-
-    let changes = parse_changes(&body).map_err(|error| HttpError::new(400, error.0))?;
-    // The bricks created as parts of a prefab's copies, beside the changes: `parts: { ref: the
-    // original's brick }` (docs/specs/variables-and-prefabs.md, step 3)
-    let parts = crate::prefab_routes::parts_of(&body);
-    let writer = app.writer.clone();
-    // The bricks the batch changed: a link to a number or a style holds while its brick holds the
-    // variable's value (docs/specs/variables-and-prefabs.md, item 12)
-    let updated: Vec<i64> = body
-        .get("changes")
-        .and_then(Value::as_array)
-        .map(|changes| {
-            changes
-                .iter()
-                .filter(|change| change.get("op").and_then(Value::as_str) == Some("update"))
-                .filter(|change| change.get("kind").and_then(Value::as_str) != Some("arrow"))
-                .filter_map(|change| change.get("id").and_then(Value::as_i64))
-                .collect()
-        })
-        .unwrap_or_default();
-    let saved = spawn_working(move || -> Result<_, DbError> {
-        let mut connection = writing(&writer)?;
-        let saved = save_changes_with(&mut connection, version, &changes, &parts)?;
-
-        if !updated.is_empty() {
-            crate::variables::lengths_drawn(&connection, &updated)?;
-            crate::variables::cut_differing(&connection, &updated)?;
+    } else {
+        // The colours named by their hex numbered first (docs/specs/free-values.md): the contracts
+        // check ids. A batch in the theme's colours does not take the writer for it
+        if names_colours(&body) {
+            let writer = app.writer.clone();
+            let resolved = spawn_working(move || -> Result<_, DbError> {
+                resolve_colours(&mut *writing(&writer)?, &mut body)?;
+                Ok(body)
+            })
+            .await
+            .map_err(|error| HttpError::from(DbError::from(error.to_string())))?;
+            body = resolved.map_err(batch_error)?;
         }
 
-        Ok(saved)
-    })
-    .await
-    .map_err(|error| HttpError::from(DbError::from(error.to_string())))?;
-    let saved = saved.map_err(batch_error)?;
+        // Checked before the writer is taken: the others do not wait for it
+        let batch = checked(&body).map_err(batch_error)?;
+        spawn_working(move || {
+            write_once(
+                &mut *writing(&state.writer)?,
+                &state.saved_once,
+                version,
+                batch,
+            )
+        })
+        .await
+    }
+    .map_err(|error| HttpError::from(DbError::from(error.to_string())))?
+    .map_err(batch_error)?;
     app.baker.changed();
     let ids: Map<String, Value> = saved
         .ids

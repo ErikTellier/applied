@@ -23,7 +23,6 @@ import {
   type PrefabList,
   type TemplateBrick,
 } from '../api/prefabs.js';
-import { putLinks } from '../api/play.js';
 import type { BoardEditor, EditChange } from './board-editor.js';
 import type { Point } from './camera.js';
 import type { History } from './history.js';
@@ -415,11 +414,14 @@ export class PrefabActions {
 
     // The links are no values of the bricks: written apart, in the same step
     const write = (which: 'now' | 'back'): void => {
-      void Promise.all(
-        links.map((link) => putLinks(link.brick, { [link.event]: link[which] })),
-      ).catch((error: unknown) => {
-        this.refuse(error);
-      });
+      // Play's own code, which the first script leaves out
+      void import('../api/play.js')
+        .then(({ putLinks }) =>
+          Promise.all(links.map((link) => putLinks(link.brick, { [link.event]: link[which] }))),
+        )
+        .catch((error: unknown) => {
+          this.refuse(error);
+        });
     };
     const step = {
       undo: () => {

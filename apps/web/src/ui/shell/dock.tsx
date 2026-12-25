@@ -37,7 +37,16 @@ export interface DockProps {
   onDone?: (() => void) | undefined;
 }
 
-const everything = loadedOnce(() => import('./everything.js').then((module) => module.Everything));
+const everything = loadedOnce(
+  () => import('./everything.js').then((module) => module.Everything),
+  null,
+  {
+    into: '.everything input',
+    close: ({ onClose }) => {
+      onClose(true);
+    },
+  },
+);
 
 interface Place {
   tool: Tool;

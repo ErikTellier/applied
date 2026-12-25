@@ -108,8 +108,15 @@ const PageSettingsSections = lazy(() =>
     default: module.PageSettingsSections,
   })),
 );
-const palette = loadedOnce(() =>
-  import('../ui/shell/command-list.js').then((module) => module.CommandList),
+const palette = loadedOnce(
+  () => import('../ui/shell/command-list.js').then((module) => module.CommandList),
+  null,
+  {
+    into: '.palette-field input',
+    close: ({ onClose }) => {
+      onClose();
+    },
+  },
 );
 // The context menu, fetched once the board is shown, outside the first script: the first
 // right-click comes later

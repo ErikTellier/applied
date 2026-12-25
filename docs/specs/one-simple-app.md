@@ -191,6 +191,8 @@ Approved by the user on 2026-12-24.
 - What was asked for by "Add a setting" is forgotten when something else is chosen.
 - The settings of the tool in use load after the first script, which is smaller than before this step. The text field and
   Play (`late-play.ts`) are fetched as the board starts too: a Play asked for before its code is there waits for it.
+  So do a text, a cell of a small table and the line of the empty board (`awaited-field.ts`): what is typed before their
+  field is there is typed in it.
 
 ### Writing first (B, items 9 to 13)
 
@@ -271,6 +273,10 @@ Approved by the user on 2026-12-24.
   also listens to the server (`/v1/remarks/news`, one connection, let go while the window is hidden): by the description
   alone an answer took up to 2.08 s to show, and at most 0.05 s since. Nothing is sent nor loaded for a project without
   remarks, and a page without an open one follows no frame of the board.
+- The remarks' code is fetched as C is pressed. From the press that pins until the field has the keyboard, no key acts on
+  the board (`kept-keys.ts`): what is typed or pasted lands in the field in its order, Enter there being a new line and
+  sending nothing. Escape gives up, and so do a code that cannot be fetched and a wait of 10 s. The palette, the search,
+  the card behind the dock's plus, the icons of I and the words of Replace do the same.
 - A pin whose last word is an agent's has the colour of the agent's name, and says who answered: an answer is seen with its
   thread closed.
 - The pin of a screen, or of an object at its top, goes under the screen's top edge, off the buttons of its bar. The bar of
