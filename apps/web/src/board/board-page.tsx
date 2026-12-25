@@ -34,7 +34,6 @@ import { pagePath } from '../ui/shell/page-tree-rows.js';
 import { TopBar } from '../ui/shell/top-bar.js';
 import { PlayContext } from '../ui/inspector/play-context.js';
 import { Dock } from '../ui/shell/dock.js';
-import { ToolBar } from '../ui/shell/tool-bar.js';
 import { STROKE_HIGHLIGHTER, STROKE_PEN } from '@applied/contracts/stroke';
 import type { RibbonAction, RibbonCommand } from '../ui/shell/commands.js';
 import type { Pick as Found } from '../ui/found-text.js';
@@ -125,6 +124,10 @@ const screenBars = loadedOnce(() =>
 // board; not by React.lazy either, for the same reason
 const databaseLayer = loadedOnce(() =>
   import('../ui/database/database-layer.js').then((module) => module.DatabaseLayer),
+);
+// The settings of the tool in use, over the dock: fetched as the board is shown, Select having none
+const toolBar = loadedOnce(() =>
+  import('../ui/shell/tool-bar.js').then((module) => module.ToolBar),
 );
 // The bar beside what is chosen, fetched with the first object chosen
 const objectBar = loadedOnce(() =>
@@ -1296,7 +1299,7 @@ function Shell({
             {engine && shell && !hidden && !variablesPage && (
               <>
                 <PageDesignContext value={design}>
-                  <ToolBar
+                  <toolBar.Slot
                     tool={shell.tool}
                     settings={toolSettings ?? engine.toolSettings.get()}
                     onSetting={engine.setToolSetting}
@@ -1501,6 +1504,21 @@ function Shell({
           desktop={project?.desktop === true}
           selected={shell.hasSelection}
           onCommand={runCommand}
+          chosen={
+            inspector && !variablesPage
+              ? {
+                  of: {
+                    state: inspector,
+                    actions: inspectorActions(engine),
+                    links: engine.play.get().selected,
+                  },
+                  desk: database ? shell.desk : undefined,
+                }
+              : undefined
+          }
+          onSettings={() => {
+            setInspectorShown(true);
+          }}
           pageTitle={(id) =>
             shell.notebook.pages.find((candidate) => candidate.id === id)?.title ?? ''
           }

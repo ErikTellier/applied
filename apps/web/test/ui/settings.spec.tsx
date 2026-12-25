@@ -4,15 +4,21 @@
 // by the field or without it; each setting of the table is found by its name and shows its control; a
 // setting past its default is shown without being asked for; and what is asked is forgotten with the
 // selection.
-import { cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, render, screen } from '@testing-library/react';
 import type { ReactElement } from 'react';
-import type { ArrowInspectorState, InspectorState } from '../../src/board/inspector-state.js';
+import type {
+  ArrowInspectorState,
+  InspectorState,
+  ShownInspector,
+} from '../../src/board/inspector-state.js';
 import { Inspector } from '../../src/ui/inspector/index.js';
 import { PageSettingsSections } from '../../src/ui/inspector/page-settings.js';
 import { PlayContext } from '../../src/ui/inspector/play-context.js';
 import { PAGE_SETTINGS, SELECTION_SETTINGS } from '../../src/ui/inspector/settings-table.js';
 import { findSettings, WithSettings } from '../../src/ui/inspector/settings.js';
 import { NO_SETTINGS } from '../../src/api/notebook.js';
+import { askSetting } from '../../src/ui/inspector/ask-setting.js';
+import { settingsFound } from '../../src/ui/shell/chosen-settings.js';
 import { ask, askAll } from './ask-settings.js';
 import recorded from './advanced-controls.json';
 import { ARROW, BOX, STATES } from './inspector-states.js';
@@ -181,5 +187,29 @@ describe('Add a setting', () => {
     for (const section of screen.getAllByRole('region')) {
       expect(section.querySelector('button, input, select')).not.toBeNull();
     }
+  });
+});
+
+describe('Ctrl+K', () => {
+  it('finds the settings of what is chosen by the same words, none when it is locked', () => {
+    const chosen = (state: ShownInspector) => ({
+      of: { state, actions: {} as never },
+      desk: undefined,
+    });
+    expect(settingsFound(chosen(BOX), 'rotate')).toEqual(['Angle']);
+    expect(settingsFound(chosen(BOX), ' ')).toEqual([]);
+    expect(settingsFound(chosen({ ...BOX, locked: true }), 'rotate')).toEqual([]);
+    expect(settingsFound(undefined, 'rotate')).toEqual([]);
+  });
+
+  it('has the panel show the setting asked for, open already or opened for it', () => {
+    askSetting('Angle');
+    render(panel(BOX));
+    expect(document.activeElement?.getAttribute('aria-label')).toBe('Angle');
+    expect(screen.queryByRole('textbox', { name: 'Opacity' })).toBeNull();
+    act(() => {
+      askSetting('Opacity');
+    });
+    expect(screen.getByRole('textbox', { name: 'Opacity' })).toBe(document.activeElement);
   });
 });

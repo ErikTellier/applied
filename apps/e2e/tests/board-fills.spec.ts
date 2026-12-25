@@ -1,5 +1,5 @@
-// The looks past the columns as a person sets them (docs/specs/inspector-looks.md, step 1), in
-// Advanced, at zoom 100 % left of the board, where it is empty:
+// The looks past the columns as a person sets them (docs/specs/inspector-looks.md, step 1),
+// at zoom 100 % left of the board, where it is empty:
 // - a fill made a gradient in its popover, its first stop moved by the arrows; drawn from blue to
 //   clear, kept after a reload, one step to undo;
 // - a stroke's side taken off, then the others but one;

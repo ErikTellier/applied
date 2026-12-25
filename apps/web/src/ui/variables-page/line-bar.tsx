@@ -1,5 +1,5 @@
 // The bar beside the line chosen on a variables page (docs/specs/one-simple-app.md, item 5), the one of the boards'
-// objects: at the right of its row where the page has room, else under the end of it.
+// objects: at the end of its row, over nothing that is written.
 import type { ReactElement, RefObject } from 'react';
 import { Bar, type BarItem } from '../object-bar/bar.js';
 
@@ -32,7 +32,37 @@ export function LineBar({
   );
 }
 
-// At its row in the page, or out of sight
+// Where the words of a row end, measured again only when it is another, or reads or is laid out otherwise
+const measured: { row?: HTMLElement; words?: string | null; width?: number; end: number } = {
+  end: 0,
+};
+
+function endOf(row: HTMLElement, width: number): number {
+  const words = row.textContent;
+
+  if (measured.row === row && measured.words === words && measured.width === width) {
+    return measured.end;
+  }
+
+  let end = 0;
+  const range = document.createRange();
+  const texts = document.createTreeWalker(row, NodeFilter.SHOW_TEXT);
+
+  while (texts.nextNode()) {
+    range.selectNodeContents(texts.currentNode);
+    end = Math.max(end, range.getBoundingClientRect().right);
+  }
+
+  for (const drawn of row.querySelectorAll('input, button, svg')) {
+    end = Math.max(end, drawn.getBoundingClientRect().right);
+  }
+
+  Object.assign(measured, { row, words, width, end });
+  return end;
+}
+
+// At the end of its row, where nothing is written; a row written to its end has it on its section's title
+// line, and under it once that is scrolled away; else out of sight
 function placeBeside(page: HTMLElement | null, bar: HTMLElement): void {
   const rows = page?.querySelectorAll<HTMLElement>('tr[aria-selected="true"]');
   const row = rows?.[rows.length - 1];
@@ -42,12 +72,26 @@ function placeBeside(page: HTMLElement | null, bar: HTMLElement): void {
   if (page && row && (at === page || bar.contains(at))) {
     const all = page.getBoundingClientRect();
     const box = row.getBoundingClientRect();
-    const beside = box.right + GAP_PX + bar.offsetWidth <= all.right - GAP_PX;
-    const down = beside ? box.top + (box.height - bar.offsetHeight) / 2 : box.bottom + 2;
+    const { offsetWidth: width, offsetHeight: height } = bar;
+    let x = box.right - GAP_PX - width;
+    let y = box.top + (box.height - height) / 2;
+
+    if (endOf(row, box.width) + GAP_PX > x) {
+      const head = row.closest('section')?.querySelector('.vp-section-head');
+      const title = head?.getBoundingClientRect();
+      const free = title && title.top >= all.top;
+
+      // Before the title line's own buttons
+      for (const button of free ? (head?.querySelectorAll('.vp-icon') ?? []) : []) {
+        x = Math.min(x, button.getBoundingClientRect().left - GAP_PX - width);
+      }
+
+      y = free ? title.top + (title.height - height) / 2 : box.bottom + 2;
+    }
 
     if (box.bottom > all.top && box.top < all.bottom) {
-      left = `${String(Math.round((beside ? box.right + GAP_PX : box.right - bar.offsetWidth) - all.left))}px`;
-      top = `${String(Math.round(Math.min(down, all.bottom - bar.offsetHeight - GAP_PX) - all.top))}px`;
+      left = `${String(Math.round(x - all.left))}px`;
+      top = `${String(Math.round(Math.max(0, Math.min(y - all.top, all.height - height - GAP_PX))))}px`;
     }
   }
 

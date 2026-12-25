@@ -13,6 +13,7 @@ import {
   type ReactElement,
   type ReactNode,
 } from 'react';
+import { askedSetting, onSettingAsked } from './ask-setting.js';
 import { PlusIcon } from './controls.js';
 import './settings.css';
 
@@ -144,6 +145,28 @@ export function WithSettings<C>({
     }
   }
 
+  const choose = (one: Setting<C>): void => {
+    setAsked({
+      about,
+      parts: new Set([...(asked.about === about ? asked.parts : []), one.part]),
+    });
+    one.start?.(of);
+    setWanted({ control: one.control });
+  };
+
+  // One asked for by Ctrl+K, before the panel opened or since
+  useEffect(() => {
+    const take = (): void => {
+      const one = askedSetting(applying);
+
+      if (one) {
+        choose(one);
+      }
+    };
+    take();
+    return onSettingAsked(take);
+  });
+
   useEffect(() => {
     if (wanted?.control) {
       const control = [...(root.current?.querySelectorAll<HTMLElement>(CONTROLS) ?? [])].find(
@@ -158,19 +181,7 @@ export function WithSettings<C>({
     <div ref={root} className="insp-settings">
       <ShownContext value={(part) => parts.has(part)}>{children}</ShownContext>
       {applying.length > 0 && (
-        <AddSetting
-          key={about}
-          settings={applying}
-          shown={parts}
-          choose={(one) => {
-            setAsked({
-              about,
-              parts: new Set([...(asked.about === about ? asked.parts : []), one.part]),
-            });
-            one.start?.(of);
-            setWanted({ control: one.control });
-          }}
-        />
+        <AddSetting key={about} settings={applying} shown={parts} choose={choose} />
       )}
     </div>
   );

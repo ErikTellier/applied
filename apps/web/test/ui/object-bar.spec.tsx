@@ -6,7 +6,7 @@ import type { InspectorActions } from '../../src/ui/inspector/sections.js';
 import { TryColourContext } from '../../src/ui/inspector/try-colour.js';
 import { Bar } from '../../src/ui/object-bar/bar.js';
 import { itemsOf } from '../../src/ui/object-bar/object-bar.js';
-import { boxAround, placeBar } from '../../src/ui/object-bar/place.js';
+import { boxAround, clearOf, placeBar } from '../../src/ui/object-bar/place.js';
 import { ARROW, BOX, STATES } from './inspector-states.js';
 
 const actions = (): InspectorActions =>
@@ -85,6 +85,16 @@ describe('placeBar', () => {
   it('stays whole in the board by an object larger than it, and goes with one out of sight', () => {
     expect(at(-600, false, 1200)).toBe(800 - 78 - 42);
     expect(at(500)).toBeUndefined();
+  });
+
+  it('goes under the screens’ bars it would cover', () => {
+    const bars = [
+      { x: 90, y: 130, width: 300, height: 32 },
+      { x: 0, y: 160, width: 120, height: 32 },
+      { x: 400, y: 110, width: 100, height: 32 },
+    ];
+    expect(clearOf({ left: 100, top: 110 }, size, bars)).toBe(160 + 32 + 4);
+    expect(clearOf({ left: 100, top: 300 }, size, bars)).toBe(300);
   });
 
   it('takes the box round a turned object', () => {

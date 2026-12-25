@@ -13,6 +13,8 @@ export interface Box {
 /** What is kept clear at the board's sides, and at its foot, where the dock is. */
 const EDGE_PX = 8;
 const DOCK_PX = 78;
+/** Between it and a screen's bar. */
+const GAP_PX = 4;
 /** How far from the object: under it, past the next one's button and the size; over it. */
 const UNDER_PX = 44;
 const OVER_PX = 12;
@@ -40,6 +42,28 @@ export function boxAround(boxes: Iterable<Box & { angle?: number }>): Box | unde
   }
 
   return left > right ? undefined : { x: left, y: top, width: right - left, height: bottom - top };
+}
+
+/**
+ * clearOf
+ *
+ * Args:    at, size: where a bar would go, and its size; others: the boxes it must not cover, the screens' bars
+ * Returns: its top, under those it would cover
+ */
+export function clearOf(
+  at: { left: number; top: number },
+  size: { width: number; height: number },
+  others: readonly Box[],
+): number {
+  let { top } = at;
+
+  for (const { x, y, width, height } of [...others].sort((a, b) => a.y - b.y)) {
+    const crosses =
+      x < at.left + size.width && x + width > at.left && y < top + size.height && y + height > top;
+    top = crosses ? Math.round(y + height + GAP_PX) : top;
+  }
+
+  return top;
 }
 
 /**

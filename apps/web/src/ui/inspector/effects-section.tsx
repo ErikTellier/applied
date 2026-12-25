@@ -1,4 +1,4 @@
-// The Effects section (docs/specs/inspector-looks.md, items 9 to 12), Advanced's alone: the shadows and
+// The Effects section (docs/specs/inspector-looks.md, items 9 to 12): the shadows and
 // the blurs of the bricks selected as one list, the highest first, as Figma's. A row says what its
 // effect is and opens its settings; its grip drags it to another place, by the arrows too.
 import { useRef, useState, type KeyboardEvent, type PointerEvent, type ReactElement } from 'react';

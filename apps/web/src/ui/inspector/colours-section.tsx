@@ -5,7 +5,7 @@
 // it holds, at any depth. A colour pressed opens its picker: dragged, everything that uses it
 // follows at once; let go, the change is kept, one step of the history. Its popover also shows what
 // uses it, makes it a variable, or puts a variable in its place. Until its names are asked for the section shows
-// the swatches alone; in Advanced, their names and counts.
+// the swatches alone; once asked for, their names and counts.
 import { hexOf } from '@applied/contracts/brick';
 import {
   useEffect,

@@ -19,7 +19,7 @@ import { TablePanel } from './table.js';
 import { TypePanel } from './types.js';
 import { ViewPanel } from './view.js';
 import { WithSettings } from '../settings.js';
-import { DATABASE_SETTINGS, type DatabaseAbout } from './settings.js';
+import { aboutOf, DATABASE_SETTINGS, type DatabaseAbout } from './settings.js';
 import { SlipLines } from './slip-lines.js';
 import './panel.css';
 
@@ -62,9 +62,7 @@ export function DatabasePanel({
   // The key it was selected by: saved, a block has another, and what is being written stays there
   const at = target?.key;
 
-  const about: DatabaseAbout | undefined = column
-    ? { ...column, kind: 'column' }
-    : (block?.def ?? relation?.def ?? group?.def);
+  const about = aboutOf(desk);
 
   const head: { name: string; kind: string; icon?: IconName } = column
     ? {

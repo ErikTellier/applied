@@ -177,6 +177,20 @@ Approved by the user on 2026-12-24.
 
 ## As built
 
+### The same screen everywhere (A, items 1 to 8, 2026-12-25)
+
+- The object's bar hides while the panel, which says the same, is open; while a line is written; while a screen plays. It
+  goes under what is chosen, over it on a database page, and never over a screen's bar.
+- On a variables page the bar is at the end of its line. A line written to its end has it on its section's title line, and
+  under it once that title is scrolled away.
+- On a database page a relation is drawn by its handles or its tool, not from the bar.
+- A pencil stroke has its three widths; a width typed, which only took the nearest of them, is gone.
+- "To check" lists what may be wrong, then apart what is not described. It is read again at each return to the search.
+- Ctrl+K finds, under Settings, those of what is chosen, once words are typed; choosing one opens the panel on it. A
+  variables line's settings are not in the table: the bar and the panel have them all.
+- What was asked for by "Add a setting" is forgotten when something else is chosen.
+- The settings of the tool in use load after the first script, which is smaller than before this step.
+
 ### Writing first (B, items 9 to 13)
 
 - The object is made when the line is left, in one step of the history with its arrow. Nothing is chosen after, so that the

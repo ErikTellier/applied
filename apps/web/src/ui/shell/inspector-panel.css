@@ -534,7 +534,7 @@
   border-radius: 50%;
 }
 
-/* Simplified's "+", after its swatches: the picker */
+/* The "+" after the swatches: the picker */
 .insp-swatches .insp-swatch-more {
   display: grid;
   place-items: center;

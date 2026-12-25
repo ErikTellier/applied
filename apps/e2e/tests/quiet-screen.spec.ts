@@ -3,6 +3,7 @@
 // page; a colour tried and given back with nothing sent; the panel opened, a setting added by its name, the panel
 // remembered; what is to check listed by the search.
 // The other specs run with the panel open (playwright.config.ts).
+import { SHAPE_FRAME } from '@applied/contracts/brick';
 import type { Page } from '@playwright/test';
 import { E2E } from '../servers.js';
 import { call, reset } from '../support/agents.js';
@@ -126,6 +127,76 @@ test('opens the panel by its key, adds a setting by a word, and keeps the panel'
   }
 });
 
+test('finds a setting of what is chosen by Ctrl+K, the panel opened on it', async ({ page }) => {
+  const corner = await emptyCorner();
+  const made = brick(corner.x, corner.y, 176, 72, 'By its name');
+  const ids = [...(await create(page, [made])).values()];
+
+  try {
+    const screen = await viewAt(page, made.x + 88, made.y + 36);
+    const centre = onScreen(screen, made.x + 88, made.y + 36);
+    await page.mouse.click(centre.x, centre.y);
+    await expect(bar(page)).toBeInViewport();
+    await page.keyboard.press('Control+k');
+    await page.keyboard.type('rotate');
+    const found = page.getByRole('group', { name: 'Settings' }).getByRole('option');
+    await expect(found).toHaveText('Angle');
+    await page.keyboard.press('Enter');
+    await expect(inspector(page).getByRole('textbox', { name: 'Angle' })).toBeFocused();
+  } finally {
+    await remove(page, ids);
+  }
+});
+
+test('keeps the bar of a screen chosen and its own apart, one under the other', async ({
+  page,
+}) => {
+  const corner = await emptyCorner();
+  const phone = (y: number, text: string) => ({
+    ...brick(corner.x, y, 390, 844, text, SHAPE_FRAME),
+    clip: true,
+    parent: null,
+  });
+  // The second right under the first, where the first's bar would go
+  const ids = [
+    ...(
+      await create(page, [phone(corner.y, 'Above'), phone(corner.y + 844 + 80, 'Below')])
+    ).values(),
+  ];
+
+  try {
+    // By their bars, at the end of the first, then at its top
+    for (const y of [844, 100]) {
+      const screen = await viewAt(page, corner.x + 195, corner.y + y);
+      const inside = onScreen(screen, corner.x + 195, corner.y + y - 40);
+      await page.mouse.click(inside.x, inside.y);
+      await expect(bar(page)).toBeInViewport();
+      const own = await bar(page).boundingBox();
+
+      for (const other of await page.locator('.screen-bar').all()) {
+        const box = await other.boundingBox();
+        const apart =
+          !own ||
+          !box ||
+          box.y + box.height <= own.y ||
+          own.y + own.height <= box.y ||
+          box.x + box.width <= own.x ||
+          own.x + own.width <= box.x;
+        expect(apart).toBe(true);
+      }
+    }
+
+    // Playing, or a line being written: no bar of the object
+    await page.keyboard.press('Control+Alt+p');
+    await expect(page.locator('canvas.play-layer')).toBeVisible();
+    await expect(bar(page)).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(bar(page)).toBeInViewport();
+  } finally {
+    await remove(page, ids);
+  }
+});
+
 test.describe('the other kinds of page', () => {
   test.beforeEach(reset);
   test.afterEach(reset);
@@ -176,6 +247,15 @@ test.describe('the other kinds of page', () => {
     await expect(dock(page)).toHaveCount(0);
     await expect(inspector(page)).toHaveCount(0);
     await expect(bar(page)).toBeInViewport();
+    // On its line, over nothing written; the cell says where the keyboard is, not the page
+    const row = await page.locator('tr[data-line="m"]').boundingBox();
+    const at = await bar(page).boundingBox();
+    const unit = await page.locator('tr[data-line="m"]').getByText('kg').boundingBox();
+    expect(Math.abs((at?.y ?? 0) + 21 - (row?.y ?? 0) - (row?.height ?? 0) / 2)).toBeLessThan(2);
+    expect(at?.x ?? 0).toBeGreaterThan((unit?.x ?? 0) + (unit?.width ?? 0));
+    await page.keyboard.press('ArrowRight');
+    await page.keyboard.press('ArrowLeft');
+    await expect(page.locator('.vp-page')).toHaveCSS('outline-style', 'none');
     await bar(page).getByRole('button', { name: 'Compare cases' }).click();
     await expect(page.locator('tr[data-line="m"]').getByRole('gridcell')).not.toHaveCount(1);
   });

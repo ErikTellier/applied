@@ -1428,7 +1428,7 @@ export function PageTree({
           {blocks}
         </ul>
       </div>
-      {/* The page's layers, in Advanced (docs/specs/layers-and-modes.md, item 20) */}
+      {/* The page's layers (docs/specs/layers-and-modes.md, item 20) */}
       {!(searching > 0 && typed) && layers}
       {newMenu && (
         <ListMenu

@@ -2,10 +2,39 @@
 // (docs/specs/one-simple-app.md, item 6): the schema, the indexes, the rules, who may touch it... Each is found
 // by "Add a setting" (settings.tsx), by its name or by a word one would use for it.
 import type { ColumnDef, Definition } from '@applied/contracts/database';
+import type { DatabaseDesk } from '../../../database/editing/desk.js';
 import type { Setting } from '../settings.js';
 
 /** What is selected: an object's definition, or one of a table's columns. */
 export type DatabaseAbout = Definition | (ColumnDef & { kind: 'column' });
+
+/**
+ * aboutOf
+ *
+ * Args:    desk
+ * Returns: what is selected on it, as the table reads it: a column, else its object; undefined for several or none
+ */
+export function aboutOf(
+  desk: Pick<DatabaseDesk, 'get' | 'block' | 'keyOf'>,
+): DatabaseAbout | undefined {
+  const { model, target, column: at } = desk.get();
+
+  if (!target) {
+    return undefined;
+  }
+
+  if (target.kind === 'relation') {
+    return model.relations.get(target.key)?.def;
+  }
+
+  if (target.kind === 'group') {
+    return model.groups.get(desk.keyOf(target.key))?.def;
+  }
+
+  const def = desk.block(target.key)?.def;
+  const column = def?.kind === 'table' ? def.columns.find(({ id }) => id === at) : undefined;
+  return column ? { ...column, kind: 'column' } : def;
+}
 
 type Kind = DatabaseAbout['kind'];
 type Of<K extends Kind> = Extract<DatabaseAbout, { kind: K }>;

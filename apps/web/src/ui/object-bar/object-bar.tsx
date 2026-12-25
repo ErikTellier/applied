@@ -5,6 +5,7 @@
 import {
   useCallback,
   useMemo,
+  useRef,
   useSyncExternalStore,
   type ReactElement,
   type ReactNode,
@@ -36,12 +37,23 @@ import { TryColourContext } from '../inspector/try-colour.js';
 import { loadedOnce } from '../loaded.js';
 import { PATHS, PathIcon } from '../shell/dock-icons.js';
 import { Bar, Dot, type BarItem } from './bar.js';
-import { boxAround, placeBar, type Box } from './place.js';
+import { boxAround, clearOf, placeBar, type Box } from './place.js';
 
 const databaseBar = loadedOnce(() =>
   import('./database-bar.js').then((module) => module.DatabaseBar),
 );
 const ignore = (): void => undefined;
+// A frame or two after what moved last, the screens' bars are at their place too
+const SETTLING_FRAMES = 3;
+
+// The screens' bars, in the board
+function screenBars(bar: HTMLElement): Box[] {
+  const board = bar.offsetParent?.getBoundingClientRect();
+  return [...document.querySelectorAll('.screen-bar')].map((one) => {
+    const { x, y, width, height } = one.getBoundingClientRect();
+    return { x: x - (board?.x ?? 0), y: y - (board?.y ?? 0), width, height };
+  });
+}
 
 /** What the bar uses of the engine (the engine itself fits). */
 type BarEngine = Pick<
@@ -77,24 +89,27 @@ export function ObjectBar({
   );
   // Over a database's object, whose rows go down, and over a value whose slider is under it
   const over = desk !== undefined || document.querySelector('[data-place="slider"]') !== null;
+  const placed = useRef({ wanted: '', frames: 0 });
   const place = useCallback(
     (bar: HTMLElement): void => {
+      const size = { width: bar.offsetWidth, height: bar.offsetHeight };
       const at =
-        box && engine.selection.editing === undefined
-          ? placeBar(
-              box,
-              engine.view,
-              engine.viewport,
-              { width: bar.offsetWidth, height: bar.offsetHeight },
-              over,
-            )
+        box &&
+        engine.selection.editing === undefined &&
+        !document.activeElement?.closest('.writing-line')
+          ? placeBar(box, engine.view, engine.viewport, size, over)
           : undefined;
-      const [left, top] = at ? [`${String(at.left)}px`, `${String(at.top)}px`] : ['-999px', '0'];
+      const wanted = at ? `${String(at.left)} ${String(at.top)}` : '';
+      const last = placed.current;
+      placed.current = { wanted, frames: wanted === last.wanted ? last.frames + 1 : 0 };
 
-      if (bar.style.left !== left || bar.style.top !== top) {
-        bar.style.left = left;
-        bar.style.top = top;
+      // At rest nothing is read nor written
+      if (placed.current.frames > SETTLING_FRAMES && bar.style.left !== '') {
+        return;
       }
+
+      bar.style.left = at ? `${String(at.left)}px` : '-999px';
+      bar.style.top = at ? `${String(clearOf(at, size, screenBars(bar)))}px` : '0';
     },
     [box, engine, over],
   );
