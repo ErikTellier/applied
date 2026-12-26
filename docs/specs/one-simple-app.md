@@ -181,6 +181,8 @@ Approved by the user on 2026-12-24.
 
 - The object's bar hides while the panel, which says the same, is open; while a line is written; while a screen plays. It
   goes under what is chosen, over it on a database page, and never over a screen's bar.
+- A bubble of the bar stays open while what was just made is saved and baked, some two seconds after: the bar is told by
+  its objects, not by their keys, which change then. Before 2026-12-26 the first setting applied after closed it.
 - On a variables page the bar is at the end of its line. A line written to its end has it on its section's title line, and
   under it once that title is scrolled away.
 - On a database page a relation is drawn by its handles or its tool, not from the bar.

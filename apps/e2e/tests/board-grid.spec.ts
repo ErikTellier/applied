@@ -9,6 +9,7 @@
 // - in a frame and in a group, it moves and is copied with them; "@" and an address stay plain words in a cell;
 // - as tall as its rows from the first frame on a board where nothing was drawn, the font not there yet;
 // - tidied up with others, it moves whole and keeps its size;
+// - a bubble of its bar, or of any object's, stays open while what was just made is saved and baked;
 // - a remark pinned on it stands beside it, off the cells chosen, the grips and its bar.
 import { readFile } from 'node:fs/promises';
 import type { Page } from '@playwright/test';
@@ -207,6 +208,111 @@ test('its columns and rows are changed by an edge and a menu, its cells by the i
   await page.waitForLoadState('networkidle');
   await expect(page.locator('.board-page canvas, canvas').first()).toBeVisible();
   expect((await tables(page, last))[0]?.text).toBe(kept?.text);
+});
+
+// What the page asks held back until let go, and the keys of what is chosen
+async function held(page: Page, asked: string): Promise<() => void> {
+  let go = (): void => undefined;
+  const gone = new Promise<void>((resolve) => {
+    go = resolve;
+  });
+  await page.route(asked, async (route) => {
+    await gone;
+    await route.continue();
+  });
+  return go;
+}
+interface Chosen {
+  __selection?: { selected: Set<string>; selectOnly: (keys: string[]) => void };
+}
+const chosen = (page: Page): Promise<string[]> =>
+  page.evaluate(() => [...((window as unknown as Chosen).__selection?.selected ?? [])]);
+const choose = (page: Page, keys: string[]): Promise<void> =>
+  page.evaluate((only) => {
+    (window as unknown as Chosen).__selection?.selectOnly(only);
+  }, keys);
+// All that is chosen known by the server's numbers: its chunk baked and read
+const baked = (page: Page, count: number): Promise<void> =>
+  expect
+    .poll(async () => (await chosen(page)).filter((key) => /^#\d+$/.test(key)).length, {
+      timeout: 20_000,
+    })
+    .toBe(count);
+
+test('a bubble of the bar stays open when what was just made is baked, then changed', async ({
+  page,
+}) => {
+  // The page reads its board again when the test says so: what it made takes the server's number then
+  await openPage(page);
+  const bake = await held(page, '**/v1/board');
+  const last = await lastBrick();
+  await add(page);
+  await page.keyboard.type('96');
+  await page.keyboard.press('Escape');
+  await page.locator('.object-bar').getByRole('button', { name: 'Cells', exact: true }).click();
+  const yellow = page.getByRole('button', { name: 'Cell fill yellow', exact: true });
+  await expect(yellow).toBeVisible();
+  expect((await chosen(page))[0]).not.toMatch(/^#/);
+  bake();
+  await baked(page, 1);
+
+  await yellow.click();
+  expect((await tables(page, last))[0]?.head).toMatch(/;0\.0=\d+$/);
+  expect(await yellow.isVisible()).toBe(true);
+  await page.getByRole('button', { name: 'Align center' }).click({ timeout: 2_000 });
+  expect((await tables(page, last))[0]?.head).toMatch(/^\d+c /);
+
+  // The person closes it: the bar stays
+  await page.keyboard.press('Escape');
+  await expect(yellow).toBeHidden();
+  await expect(page.locator('.object-bar')).toBeVisible();
+});
+
+test('so does the bubble of several objects, opened before they are saved', async ({ page }) => {
+  const { x, y } = await emptyCorner();
+  const names = ['Kept one', 'Kept two', 'Kept three'];
+  await viewAt(page, x + 300, y + 100, { texts: false });
+  const bake = await held(page, '**/v1/board');
+  const save = await held(page, '**/changes');
+  await page.evaluate(
+    (made) => {
+      (window as unknown as { __board?: { apply: (changes: unknown[]) => void } }).__board?.apply(
+        made.map((one, i) => ({ op: 'create', ref: `kept-${String(i)}`, brick: one })),
+      );
+    },
+    names.map((name, i) => brick(x + i * 200, y, 160, 60, name)),
+  );
+
+  try {
+    await choose(page, ['kept-0', 'kept-1', 'kept-2']);
+    const fill = page.locator('.object-bar').getByRole('button', { name: 'Fill', exact: true });
+    await fill.click();
+    const green = page.getByRole('button', { name: 'Fill green', exact: true });
+    await green.click();
+    expect(await green.isVisible()).toBe(true);
+    save();
+    await savedChanges(page);
+    await page.getByRole('button', { name: 'Fill yellow', exact: true }).click({ timeout: 2_000 });
+    bake();
+    await baked(page, 3);
+    await green.click({ timeout: 2_000 });
+    await savedChanges(page);
+    expect(await green.isVisible()).toBe(true);
+
+    // One of them alone is something else chosen
+    await choose(page, (await chosen(page)).slice(0, 1));
+    await expect(green).toBeHidden();
+    await expect(fill).toBeVisible();
+  } finally {
+    const rows = await query<{ id: number }>(
+      "SELECT id FROM brick WHERE text IN ('Kept one', 'Kept two', 'Kept three')",
+      [],
+    );
+    await remove(
+      page,
+      rows.map(({ id }) => id),
+    );
+  }
 });
 
 test('cells go from a spreadsheet to the board and back', async ({ page }) => {
