@@ -3,10 +3,22 @@
 // that the text editor (text-editor.ts) drives either; each formula is one piece in it, drawn as on paper, which
 // the caret goes over and a key deletes whole. Every edit but a composition's is made on the text itself and drawn
 // again, with an undo of its own, as the browser's knows nothing of it. Copied, a formula is what was typed; within this app it
-// is the same formula. Fetched with the first text that holds one, or the first Alt+=.
-import { RUN_MARK, splitRuns, withoutRuns, writeRun } from '@applied/contracts/rich-text';
+// is the same formula. A link (docs/specs/one-simple-app.md, items 24 and 25) is a piece too, its words as the board
+// draws them. Fetched with the first text that holds one, or the first Alt+=.
+import {
+  linkWords,
+  RUN_MARK,
+  splitRuns,
+  type TextRun,
+  withoutRuns,
+  writeLink,
+  writeRun,
+} from '@applied/contracts/rich-text';
 import { formulaDrawing } from './math-font.js';
+import { boardPaints, TEXT_ROW } from './palette-glsl.js';
 import { runIn } from './text-layout.js';
+import { linkPiece } from './text-marks.js';
+import { TEXT_TYPE } from './typed-links.js';
 
 /**
  * TextField
@@ -31,10 +43,9 @@ export type RunField = TextField & {
   fit: (fontSize: number, room: number) => void;
   rectAt: (offset: number) => DOMRect;
   onRun: ((start: number, end: number) => void) | undefined;
+  /** Asked first about what is pasted: whether it was taken. */
+  onPasted: ((data: DataTransfer | null) => boolean) | undefined;
 };
-
-/** What a text is on the clipboard for this app, its formulas with it. */
-export const TEXT_TYPE = 'application/x-applied-text';
 
 // The least space over and under a formula, as a share of the words' size, as the board leaves it (text-layout.ts)
 const GAP = 0.12;
@@ -63,13 +74,25 @@ export function runNodes(text: string): Node[] {
       return document.createTextNode(part);
     }
 
-    const piece = document.createElement('span');
-    piece.className = 'text-run';
+    const piece = part.link ? linkOf(part) : document.createElement('span');
+    piece.classList.add(part.link ? 'text-linked' : 'text-run');
     piece.contentEditable = 'false';
-    raws.set(piece, writeRun(part));
+    raws.set(piece, rawOf(part));
     return piece;
   });
 }
+
+// A formula or a link as the text holds it
+const rawOf = (part: TextRun): string =>
+  part.link ? writeLink(part.link, part.id, part.text) : writeRun(part);
+
+// A link's words, as the board shows them
+const linkOf = (part: TextRun): HTMLSpanElement =>
+  linkPiece(
+    linkWords(part),
+    { web: part.link?.kind === 'web', gone: part.link?.gone === true },
+    (index) => boardPaints.css(TEXT_ROW, index),
+  );
 
 /**
  * sizeRuns
@@ -335,6 +358,11 @@ export function makeRunField(): RunField {
   field.addEventListener('paste', (event) => {
     event.preventDefault();
     look();
+
+    if (made.onPasted?.(event.clipboardData) === true) {
+      return;
+    }
+
     const text = pasted(event.clipboardData);
 
     if (text !== '') {
@@ -375,6 +403,7 @@ export function makeRunField(): RunField {
 
   const made: RunField = Object.assign(field, {
     onRun: undefined,
+    onPasted: undefined,
     setSelectionRange: select,
     fit: (fontSize: number, room: number) => {
       if (fontSize !== size.fontSize || room !== size.room) {
@@ -394,7 +423,7 @@ export function makeRunField(): RunField {
 
       // Nothing written there: the piece beside it, or the field
       const beside = node.childNodes[Math.max(at - 1, 0)];
-      return beside instanceof HTMLElement && beside.className === 'text-run'
+      return beside instanceof HTMLElement && raws.has(beside)
         ? beside.getBoundingClientRect()
         : field.getBoundingClientRect();
     },

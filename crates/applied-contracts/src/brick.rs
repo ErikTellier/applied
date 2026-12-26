@@ -430,7 +430,7 @@ pub fn has_image_fill(shape: u8) -> bool {
 pub fn has_stroke_color(shape: u8) -> bool {
     matches!(
         shape,
-        SHAPE_RECTANGLE | SHAPE_ELLIPSE | SHAPE_DIAMOND | SHAPE_NOTE | SHAPE_FRAME
+        SHAPE_RECTANGLE | SHAPE_ELLIPSE | SHAPE_DIAMOND | SHAPE_NOTE | SHAPE_FRAME | SHAPE_GRID
     )
 }
 
@@ -487,8 +487,12 @@ pub const MAX_ICON_NAME: usize = 64;
 pub const SHAPE_TABLE: u8 = 10;
 pub const SHAPE_ENUM: u8 = 11;
 
+/// A small table of a whiteboard (docs/specs/one-simple-app.md, items 21 and 22): its cells, its columns
+/// and their fills are its text (grid.rs); a box, never turned. Not a database's table.
+pub const SHAPE_GRID: u8 = 12;
+
 /// The highest shape a brick may have.
-pub const MAX_SHAPE: u8 = SHAPE_ENUM;
+pub const MAX_SHAPE: u8 = SHAPE_GRID;
 
 /// is_icon_name
 ///

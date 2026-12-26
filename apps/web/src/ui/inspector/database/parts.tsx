@@ -15,6 +15,7 @@ import { ICONS, type IconName } from '../../../database/icons.js';
 import { PathIcon } from '../../shell/dock-icons.js';
 import { DeleteIcon } from '../../icons.js';
 import { IconButton, IconChoices, Section, type IconChoice } from '../controls.js';
+import { Part, useShown } from '../settings.js';
 
 /** An icon of the database page, as large as the panel's. */
 export const Glyph = ({ name, size = 16 }: { name: IconName; size?: number }): ReactElement => (
@@ -165,6 +166,33 @@ export const StateRow = ({
     <IconChoices<State> label="State" value={value} choices={STATES} choose={set} />
   </Labelled>
 );
+
+/** The schema something is in, shown once it has one. */
+export const SchemaRow = ({
+  value,
+  set,
+}: {
+  value: string;
+  set: (schema: string) => void;
+}): ReactElement => (
+  <Part part="schema">
+    <TextRow label="Schema" value={value} hint="None" set={set} />
+  </Part>
+);
+
+/** A section whose every row may be left out, and which then is too. */
+export function PartSection({
+  title,
+  parts,
+  children,
+}: {
+  title: string;
+  parts: readonly string[];
+  children: ReactNode;
+}): ReactElement | null {
+  const shows = useShown();
+  return parts.some(shows) ? <Section title={title}>{children}</Section> : null;
+}
 
 /** The levels of detail, `last` the name of the least: of one table, or of all of them. */
 export const levels = (last: string): readonly IconChoice<Level>[] => [

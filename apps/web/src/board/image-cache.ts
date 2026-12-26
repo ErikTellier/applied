@@ -86,6 +86,17 @@ export class ImageCache<T> {
     return this.running;
   }
 
+  /** Whether a picture of this frame is still to come: a level it wants waits, or loads. */
+  get busy(): boolean {
+    for (const { seen, state } of this.entries.values()) {
+      if (seen === this.frame && (state === 'wanted' || state === 'loading')) {
+        return true;
+      }
+    }
+
+    return false;
+  }
+
   /** The levels held. */
   get size(): number {
     return this.entries.size;

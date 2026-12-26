@@ -155,6 +155,7 @@ Approved by the user on 2026-12-20 ("Oui, construis"), and its look once they ha
 - Each "Try" of the pages added or changed was done in the app by a script, at the zoom the page opens at.
 - Play, and its key, are only there with every setting on (Ctrl+Shift+A). The example said Ctrl+Alt+P alone, which does
   nothing to someone who opens it for the first time: Welcome, the presentation, the control app and the sheet Play say both.
+  Since `one-simple-app.md` (2026-12-25) there is one mode: they say Ctrl+Alt+P alone, and Ctrl+I for the settings.
 - A step's box may say which parts of its line it shows (`shown`), and show a line of a variables page (`show`): no agents'
   tool does it, the server's own function does (`gallery_steps.rs`).
 - Test 26 also reads every function of the formulas (`Func::names`), and an e2e test moves the dashboard's slider.

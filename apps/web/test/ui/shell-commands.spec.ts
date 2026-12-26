@@ -15,7 +15,8 @@ describe('the shell commands', () => {
   it('lists the fixed commands first, in their order', () => {
     expect(FIXED.map((command) => command.action)).toEqual([
       'toggleLists',
-      'toggleMode',
+      'togglePanel',
+      'play',
       'back',
       'forward',
       'undo',
@@ -23,6 +24,7 @@ describe('the shell commands', () => {
       'cut',
       'copy',
       'duplicate',
+      'tidy',
     ]);
     expect(FIXED.every((command) => command.tab === undefined)).toBe(true);
   });
@@ -40,6 +42,8 @@ describe('the shell commands', () => {
       'line',
       'frame',
       'pencil',
+      'remark',
+      'eraser',
     ]);
     expect(TOOLS.every((command) => command.tab === 'Home')).toBe(true);
   });

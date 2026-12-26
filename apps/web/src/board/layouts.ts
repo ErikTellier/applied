@@ -50,6 +50,7 @@ import {
   SIZING_HUG,
   textSizeCode,
   MIN_SIDE,
+  SHAPE_GRID,
 } from '@applied/contracts/brick';
 import type { BrickFields } from '@applied/contracts/change';
 import { arrangeGraph, graphRoute, type GraphLink } from '@applied/contracts/graph';
@@ -1345,6 +1346,9 @@ function modeOf(fields: Pick<BrickFields, 'shape' | 'layout' | 'inside'>): numbe
     : LAYOUT_NONE;
 }
 
+// What is always as tall as what it holds: a free text its lines, a small table its rows
+const isLinesHigh = (shape: number): boolean => shape === SHAPE_TEXT || shape === SHAPE_GRID;
+
 /**
  * canHug
  *
@@ -1357,6 +1361,7 @@ function canHug(fields: BrickFields, axis: 'width' | 'height'): boolean {
   const mode = modeOf(fields);
   return (
     HUGS_TEXT.has(fields.shape) ||
+    (fields.shape === SHAPE_GRID && axis === 'height') ||
     (mode !== LAYOUT_NONE && !(mode === LAYOUT_GRID && axis === 'width'))
   );
 }
@@ -1380,7 +1385,7 @@ function childSizes(fields: BrickFields): Sizes | undefined {
 
   return {
     width: held('width'),
-    height: fields.shape === SHAPE_TEXT ? SIZING_HUG : held('height'),
+    height: isLinesHigh(fields.shape) ? SIZING_HUG : held('height'),
   };
 }
 
@@ -1425,7 +1430,7 @@ export function shownSizes(fields: BrickFields, parent: LayoutParent | undefined
       return SIZING_HUG;
     }
 
-    if (fields.shape === SHAPE_TEXT && axis === 'height') {
+    if (isLinesHigh(fields.shape) && axis === 'height') {
       return SIZING_HUG;
     }
 
@@ -1468,7 +1473,7 @@ export function offersSize(
   axis: 'width' | 'height',
   sizing: number,
 ): boolean {
-  if (isGraphMode(modeOf(fields)) || (fields.shape === SHAPE_TEXT && axis === 'height')) {
+  if (isGraphMode(modeOf(fields)) || (isLinesHigh(fields.shape) && axis === 'height')) {
     return sizing === SIZING_HUG;
   }
 
@@ -1501,7 +1506,7 @@ function huggedBox(
   const own = { width: width ?? fields.width, height: fields.height };
   const more = parseMore(fields.layoutMore);
 
-  if (!sizes || !measure || !HUGS_TEXT.has(fields.shape)) {
+  if (!sizes || !measure || !(HUGS_TEXT.has(fields.shape) || isLinesHigh(fields.shape))) {
     return own;
   }
 

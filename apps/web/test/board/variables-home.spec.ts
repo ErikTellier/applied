@@ -6,9 +6,12 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import type { Notebook, NotebookPage } from '../../src/api/notebook.js';
 import {
+  askedLine,
+  askLine,
   keepVariablesPage,
   keptVariablesPage,
   lastVariablesPage,
+  onLineAsked,
   usesWords,
   variablesPages,
 } from '../../src/board/variables-home.js';
@@ -68,5 +71,18 @@ describe('the variables page used', () => {
     expect(usesWords({ objects: 3, formulas: 2 })).toBe(
       '3 objects and 2 formulas of other pages use its lines.',
     );
+  });
+
+  it('tells the page shown of a line asked for, which leaves one that is not its own', () => {
+    const taken: (number | undefined)[] = [];
+    const stop = onLineAsked(() => {
+      taken.push(askedLine((id) => id === 7));
+    });
+    askLine(7);
+    askLine(8);
+    stop();
+    expect(taken).toEqual([7, undefined]);
+    // The next page opened takes it, once
+    expect([askedLine(), askedLine()]).toEqual([8, undefined]);
   });
 });

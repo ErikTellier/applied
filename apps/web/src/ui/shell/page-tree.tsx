@@ -34,6 +34,7 @@ import {
 } from 'react';
 import { DEFAULT_PAGE_TITLE, MAX_TITLE_LENGTH } from '@applied/contracts/title';
 import type { Notebook, NotebookOrder, PageKind } from '../../api/notebook.js';
+import type { ReplaceAsk } from '../../api/replace.js';
 import type { NewPageOptions } from '../../board/board-engine.js';
 import { isVariablesPage, usesWords, variablesPages } from '../../board/variables-home.js';
 import type { ProjectCommand, ProjectInfo } from '../../api/project.js';
@@ -102,6 +103,12 @@ export const treeSearch = loadedOnce(
   () => import('./tree-search.js').then((module) => module.TreeSearch),
   // The title's room, kept until then
   <div className="page-tree-title" />,
+  {
+    into: '.tree-search-field input',
+    close: ({ onClose }) => {
+      onClose();
+    },
+  },
 );
 
 // How long a dragged page is held over a folded row before it unfolds, in ms
@@ -134,6 +141,7 @@ export interface PageTreeHandlers {
   deletePage: (id: number) => void;
   arrange: (order: NotebookOrder) => void;
   foldPage: (id: number, folded: boolean) => void;
+  replace: (ask: ReplaceAsk) => Promise<number>;
 }
 
 /**
@@ -1334,6 +1342,7 @@ export function PageTree({
           asked={searching}
           onTyped={setTyped}
           onPick={onPick}
+          onReplace={on.replace}
           onClose={() => {
             setTyped(false);
             onSearchClose();
@@ -1428,7 +1437,7 @@ export function PageTree({
           {blocks}
         </ul>
       </div>
-      {/* The page's layers, in Advanced (docs/specs/layers-and-modes.md, item 20) */}
+      {/* The page's layers (docs/specs/layers-and-modes.md, item 20) */}
       {!(searching > 0 && typed) && layers}
       {newMenu && (
         <ListMenu

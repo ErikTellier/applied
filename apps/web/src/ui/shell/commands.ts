@@ -29,9 +29,11 @@ import {
   NoteIcon,
   OpenProjectIcon,
   PencilIcon,
+  RemarkIcon,
   RectangleIcon,
   SaveCopyIcon,
   SelectIcon,
+  SmallTableIcon,
   SwatchIcon,
   TextIcon,
   TitleIcon,
@@ -49,10 +51,13 @@ import {
   HideIcon,
   ListsIcon,
   RedoIcon,
-  SlidersIcon,
+  InspectorIcon,
   UndoIcon,
   ZoomActualIcon,
 } from '../icons.js';
+import { PATHS, PathIcon } from './dock-icons.js';
+import { PlayIcon } from './play-icons.js';
+import { TidyIcon } from './selection-icons.js';
 
 /** The tooltip of a button whose work is not there yet. */
 export const SOON = 'Coming soon';
@@ -79,10 +84,12 @@ export type RibbonAction =
   | 'cut'
   | 'copy'
   | 'duplicate'
+  | 'tidy'
   | `color:${number}`
   | `style:${LineStyle}`
   | 'library'
   | 'image'
+  | 'table'
   | 'newProject'
   | 'openProject'
   | 'saveCopy'
@@ -99,8 +106,10 @@ export type RibbonAction =
   | 'fitAll'
   | 'fitSelection'
   | 'toggleLists'
-  | 'toggleMode'
+  | 'togglePanel'
+  | 'play'
   | 'hideInterface'
+  | 'shortcuts'
   | 'checkUpdates'
   | 'installUpdate';
 
@@ -223,7 +232,8 @@ const WIDTH_NAMES = ['Fine', 'Medium', 'Bold'] as const;
  */
 export const FIXED: readonly RibbonCommand[] = [
   fixed('Pages', 'toggleLists', 'Hide the tree (Ctrl+Shift+\\)', ListsIcon),
-  fixed('Pages', 'toggleMode', 'Advanced mode (Ctrl+Shift+A)', SlidersIcon),
+  fixed('Pages', 'togglePanel', 'Show or hide the inspector (Ctrl+I)', InspectorIcon),
+  fixed('Pages', 'play', 'Play (Ctrl+Alt+P)', PlayIcon),
   fixed('Go', 'back', 'Back (Alt+Left)', BackIcon),
   fixed('Go', 'forward', 'Forward (Alt+Right)', ForwardIcon),
   fixed('History', 'undo', 'Undo (Ctrl+Z)', UndoIcon),
@@ -231,6 +241,7 @@ export const FIXED: readonly RibbonCommand[] = [
   fixed('Clipboard', 'cut', 'Cut (Ctrl+X)', CutIcon, { needs: 'selection' }),
   fixed('Clipboard', 'copy', 'Copy (Ctrl+C)', CopyIcon, { needs: 'selection' }),
   fixed('Clipboard', 'duplicate', 'Duplicate (Ctrl+D)', DuplicateIcon, { needs: 'selection' }),
+  fixed('Arrange', 'tidy', 'Tidy up', TidyIcon, { needs: 'selection' }),
 ];
 
 /** The tools, in their order: Home's first groups, and the tool button's menu. */
@@ -246,6 +257,8 @@ export const TOOLS: readonly RibbonCommand[] = [
   tool('Links', 'line', 'Line (L)', LineIcon),
   tool('Links', 'frame', 'Frame (F)', FrameIcon),
   tool('Draw', 'pencil', 'Pencil (P)', PencilIcon),
+  tool('Draw', 'remark', 'Remark (C)', RemarkIcon),
+  tool('Draw', 'eraser', 'Eraser (E)', () => createElement(PathIcon, { d: PATHS.eraser })),
 ];
 
 /** Every fixed tab's buttons, in the order they show. */
@@ -278,6 +291,7 @@ export const RIBBON_COMMANDS: readonly RibbonCommand[] = [
   ...TOOLS,
   action('Home', 'Media', 'library', 'Icon library (I)', IconsIcon),
   action('Home', 'Media', 'image', 'Image from a file', ImageIcon),
+  action('Home', 'Media', 'table', 'Table', SmallTableIcon),
   ...HOME_COLORS.map(({ index, name }) =>
     action('Home', 'Colour', `color:${String(index)}` as RibbonAction, name, swatch(index), {
       needs: 'selection',
@@ -327,6 +341,9 @@ export const RIBBON_COMMANDS: readonly RibbonCommand[] = [
   action('View', 'Focus', 'hideInterface', 'Hide interface (Ctrl+\\)', HideIcon, {
     text: 'Hide interface',
   }),
+  action('View', 'Focus', 'shortcuts', 'Keyboard shortcuts (Ctrl+/)', () =>
+    createElement(PathIcon, { d: 'M3 6h18v12H3zM7 10h.01M12 10h.01M17 10h.01M8 14h8' }),
+  ),
 ];
 
 /**

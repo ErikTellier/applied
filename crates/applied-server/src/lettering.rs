@@ -18,20 +18,24 @@
 
 use std::sync::OnceLock;
 
+use crate::text_marks::{
+    CHECK_INDENT, CHECK_SIDE, LINK_PAD, LINK_TALL, MARK_BLUE, MARK_GREY, Mark, link_pad, paint_mark,
+};
 use ab_glyph::{Font, FontRef, GlyphId, PxScale, ScaleFont, point};
 use applied_contracts::brick::{
     ALIGN_CENTER, ALIGN_LEFT, ALIGN_RIGHT, FRAME_TITLE_GAP, MAX_BRICK_SIDE, MIN_BRICK_SIDE,
-    MIN_TEXT_SIDE, SHAPE_DIAMOND, SHAPE_ELLIPSE, SHAPE_FRAME, SHAPE_NOTE, SHAPE_RECTANGLE,
-    SHAPE_TEXT, font_of, text_size_up, text_units,
+    MIN_TEXT_SIDE, SHAPE_DIAMOND, SHAPE_ELLIPSE, SHAPE_FRAME, SHAPE_GRID, SHAPE_NOTE,
+    SHAPE_RECTANGLE, SHAPE_TEXT, font_of, text_size_up, text_units,
 };
 use applied_contracts::look::{figure_text_shares, free_look_of};
 use applied_contracts::rich_text::{
-    FORMULA_COLOR, LINE_BULLET, LINE_DIVIDER, LINE_FORMULA, LINE_NAME, LINE_RESULT, LINE_SET,
-    LINE_TITLE, RUN_MARK, RichLine, RunPart, parse_lines, split_runs, tone_of, without_runs,
-    write_run,
+    FORMULA_COLOR, LINE_BULLET, LINE_DIVIDER, LINE_DONE, LINE_FORMULA, LINE_NAME, LINE_RESULT,
+    LINE_SET, LINE_TITLE, LINE_TODO, LinkKind, RUN_MARK, RichLine, RunPart, TextLink, link_words,
+    parse_lines, split_runs, tone_of, without_runs, write_link, write_run,
 };
 use applied_contracts::set_formula::{SET_LEAST, SetFormula, fit_set, read_set};
 
+use crate::grid_paint::grid_height;
 use crate::text_looks::TextLooks;
 
 // The twenty faces that have a font of their own, in their indexes' order (docs/specs/typography.md):
@@ -113,6 +117,9 @@ const TIGHT_PADDINGS: [f64; 3] = [8.0, 4.0, 2.0];
 /// The space between a free text's edge and its text, in board units.
 pub const FREE_TEXT_PADDING: f64 = 4.0;
 
+// The height of the capitals of Inter, as a share of their size
+const CAPITALS: f64 = 0.727;
+
 /// A line's height, as a share of the text's size.
 pub const LINE_HEIGHT_RATIO: f64 = 20.0 / 14.0;
 
@@ -161,7 +168,7 @@ fn lettering(face: usize) -> Option<&'static Lettering> {
                 f64::from((font.ascent_unscaled() + font.descent_unscaled()) / em)
             } else {
                 font.outline(font.glyph_id('H'))
-                    .map_or(0.727, |outline| f64::from(outline.bounds.max.y / em))
+                    .map_or(CAPITALS, |outline| f64::from(outline.bounds.max.y / em))
             };
 
             Some(Lettering {
@@ -268,6 +275,7 @@ impl Hand {
                         let (scale, set) = run_in(run.set, self.room);
                         set.width * scale
                     }
+                    RunPart::Link(link) => link_in(link, self)?.1,
                 };
             }
 
@@ -295,6 +303,21 @@ fn run_in(places: &str, room: f64) -> (f64, SetFormula) {
         (room - RUN_BESIDE).max(RUN_BESIDE) / RUN_SIZE,
     );
     (scale * RUN_SIZE, set)
+}
+
+// A link among the words: those it shows, cut when its line's room is less, and its width, with the space on each
+// side of them
+fn link_in(link: &TextLink<'_>, hand: Hand) -> Option<(String, f64)> {
+    let pad = link_pad(link);
+    let most = (hand.room - RUN_BESIDE - 2.0 * pad).max(RUN_BESIDE);
+    let whole = link_words(link);
+    let words = if hand.width(&whole)? <= most {
+        whole
+    } else {
+        fit(hand, &whole, most)?
+    };
+    let width = hand.width(&words)? + 2.0 * pad;
+    Some((words, width))
 }
 
 /// written_width
@@ -562,6 +585,11 @@ pub struct Lettered<'a> {
 ///          (text-layout.ts, textHeight), so that what an agent lays out does not move when it is
 ///          next edited
 pub fn text_height(lettered: &Lettered, width: f64) -> Option<f64> {
+    // A small table's rows (docs/specs/one-simple-app.md, item 21)
+    if lettered.shape == SHAPE_GRID {
+        return grid_height(lettered.text, lettered.size, lettered.font, width);
+    }
+
     let free = lettered.shape == SHAPE_TEXT;
     let font_size = text_units(lettered.size);
     let line_height = font_size * line_ratio(lettered.font.line_height);
@@ -742,11 +770,23 @@ fn words_of(line: &str) -> Vec<&str> {
                 from.get_or_insert(at);
                 at += write_run(&run).len();
             }
+            RunPart::Link(link) => {
+                from.get_or_insert(at);
+                at += write_link(&link).len();
+            }
         }
     }
 
     words.extend(from.map(|start| &line[start..]));
     words
+}
+
+/// wrapped
+///
+/// Args:    face: a face's index (face_of); text; room: a line's, at a size of 1
+/// Returns: its lines wrapped in it, none for an empty text; None when the face cannot be read
+pub fn wrapped(face: usize, text: &str, room: f64) -> Option<Vec<String>> {
+    wrap(Hand::new(face, 0.0), text, room, usize::MAX)
 }
 
 // A text's paragraphs wrapped at their words in the room (at a size of 1, by the hand given), a
@@ -806,6 +846,7 @@ fn fit(hand: Hand, text: &str, room: f64) -> Option<String> {
         .flat_map(|part| match part {
             RunPart::Words(words) => words.chars().map(String::from).collect(),
             RunPart::Run(run) => vec![write_run(run)],
+            RunPart::Link(link) => vec![write_link(link)],
         })
         .collect();
 
@@ -906,6 +947,11 @@ pub struct RichRow {
     pub align: u8,
     pub indent: f64,
     pub bullet: bool,
+    /// Whether its checkbox is ticked, on the first row of a line that has one.
+    pub check: Option<bool>,
+    /// For a row of a checkbox's line, the width of the widest of the neighbouring ones, indent included: they start
+    /// together whatever the alignment.
+    pub across: Option<f64>,
     pub divider: bool,
     pub underline: bool,
     pub strike: bool,
@@ -939,6 +985,8 @@ pub struct RowPart {
     pub x: f64,
     pub words: String,
     pub set: Option<(SetFormula, f64)>,
+    /// For a link, `words` being those it shows: its width, whether it is a web address, whether it leads nowhere.
+    pub link: Option<(f64, bool, bool)>,
 }
 
 // A row with formulas among its words: its parts, and its height, taller when one of them is
@@ -954,6 +1002,7 @@ fn run_row(text: &str, font_size: f64, band: f64, hand: Hand) -> Option<(f64, Ro
                     x,
                     words: words.to_owned(),
                     set: None,
+                    link: None,
                 });
                 x += (hand.width(words)? + hand.spacing) * font_size;
             }
@@ -968,7 +1017,19 @@ fn run_row(text: &str, font_size: f64, band: f64, hand: Hand) -> Option<(f64, Ro
                     x: start,
                     words: String::new(),
                     set: Some((set, size)),
+                    link: None,
                 });
+            }
+            RunPart::Link(link) => {
+                let (words, width) = link_in(&link, hand)?;
+                let width = width * font_size;
+                parts.push(RowPart {
+                    x,
+                    words,
+                    set: None,
+                    link: Some((width, link.kind == LinkKind::Web, link.gone)),
+                });
+                x += width;
             }
         }
     }
@@ -1102,6 +1163,7 @@ pub fn layout_rich(
                 .map(|part| match part {
                     RunPart::Words(words) => font.looks.drawn(words).into_owned(),
                     RunPart::Run(run) => write_run(run),
+                    RunPart::Link(link) => write_link(link),
                 })
                 .collect();
         }
@@ -1195,6 +1257,7 @@ fn rows_within(
                 height,
                 runs,
                 bullet: first.bullet && k == 0,
+                check: first.check.filter(|_| k == 0),
                 ..first.clone()
             });
         }
@@ -1221,12 +1284,39 @@ fn rows_within(
         }
     }
 
+    place_checks(&mut rows, spacing)?;
+
     Some(RichLayout {
         rows,
         room,
         offset_y: font.looks.placed_down(available, used),
         spacing,
     })
+}
+
+// Neighbouring checkboxes start together: each of their rows is told how wide the widest is (text-layout.ts too)
+fn place_checks(rows: &mut [RichRow], spacing: f64) -> Option<()> {
+    for run in rows.chunk_by_mut(|a, b| a.across.is_some() && b.across.is_some()) {
+        if run[0].across.is_none() {
+            continue;
+        }
+
+        let mut across: f64 = 0.0;
+
+        for row in run.iter() {
+            let words = match &row.runs {
+                Some(runs) => runs.width,
+                None => Hand::new(row.face, spacing).width(&row.text)? * row.font_size,
+            };
+            across = across.max(row.indent + words);
+        }
+
+        for row in run {
+            row.across = Some(across);
+        }
+    }
+
+    Some(())
 }
 
 // A line's first row, its words left out: its face, size, height, alignment (a title centred) and
@@ -1241,7 +1331,10 @@ fn rich_row(
     let (font_size, height) = rich_line_size(line.kind, text_size, font.line_height);
     let face = line_face(line, font.font);
     let bullet = line.kind == LINE_BULLET;
-    let indent = if bullet {
+    let check = matches!(line.kind, LINE_TODO | LINE_DONE).then_some(line.kind == LINE_DONE);
+    let indent = if check.is_some() {
+        (CHECK_INDENT * font_size).min(room)
+    } else if bullet {
         let spaces = BULLET.chars().count() as f64 * font.looks.spaced();
         ((measure_in(face, BULLET)? + spaces) * font_size).min(room)
     } else {
@@ -1260,10 +1353,12 @@ fn rich_row(
         },
         indent,
         bullet,
+        check,
+        across: check.map(|_| 0.0),
         divider: line.kind == LINE_DIVIDER,
         underline: line.underline,
         strike: line.strike,
-        color: if line.kind == LINE_FORMULA {
+        color: if matches!(line.kind, LINE_FORMULA | LINE_DONE) {
             FORMULA_COLOR
         } else {
             0
@@ -1298,6 +1393,8 @@ fn set_row(
         align,
         indent: 0.0,
         bullet: false,
+        check: None,
+        across: None,
         divider: false,
         underline: false,
         strike: false,
@@ -1366,9 +1463,10 @@ pub fn paint_rich(
                 .filter(|&c| tone_of(c).is_none())
                 .map(|c| scaled.glyph_id(c))
                 .collect();
-            let width = match &row.runs {
-                Some(runs) => runs.width * scale,
-                None => line_width(&scaled, &ids, spacing),
+            let width = match (row.across, &row.runs) {
+                (Some(across), _) => across * scale - indent,
+                (None, Some(runs)) => runs.width * scale,
+                (None, None) => line_width(&scaled, &ids, spacing),
             };
             let pen = left
                 + indent
@@ -1391,20 +1489,85 @@ pub fn paint_rich(
                 );
             }
 
+            // The middle of its letters as they are drawn, which a square and a link's ground are centred on
+            // whatever the font says of its own
+            let capitals = if lettering.centring > 0.0 {
+                lettering.centring
+            } else {
+                CAPITALS
+            };
+            let middle = baseline - capitals * size / 2.0;
+
+            if let Some(ticked) = row.check {
+                let (mark, color) = if ticked {
+                    (Mark::Ticked, MARK_BLUE)
+                } else {
+                    (Mark::Empty, MARK_GREY)
+                };
+                let side = CHECK_SIDE * size;
+                paint_mark(
+                    mark,
+                    pen - indent,
+                    middle,
+                    (side, side),
+                    &mut |x, y, share| {
+                        paint(x, y, share, color);
+                    },
+                );
+            }
+
             if let Some(runs) = &row.runs {
                 for part in &runs.parts {
                     let at = pen + part.x * scale;
 
                     if let Some((set, size)) = &part.set {
+                        let mut plot = |x: i64, y: i64, share: f32| paint(x, y, share, row.color);
                         draw_set(set, at, baseline, size * scale, &mut plot);
                         continue;
                     }
 
                     let ids: Vec<GlyphId> =
                         part.words.chars().map(|c| scaled.glyph_id(c)).collect();
+
+                    if let Some((width, web, gone)) = part.link {
+                        let color = if gone { MARK_GREY } else { MARK_BLUE };
+                        let mut plot = |x: i64, y: i64, share: f32| paint(x, y, share, color);
+                        let width = width * scale;
+                        let pad = if web { 0.0 } else { LINK_PAD * size };
+
+                        if !web {
+                            let ground = (width, LINK_TALL * size);
+                            paint_mark(Mark::Ground, at, middle, ground, &mut plot);
+                        }
+
+                        draw_glyphs(
+                            lettering,
+                            &scaled,
+                            &ids,
+                            at + pad,
+                            baseline,
+                            spacing,
+                            &mut plot,
+                        );
+
+                        if web || gone {
+                            let thick = (row.font_size * RULE_SHARE).max(1.0) * scale;
+                            let from = if gone {
+                                baseline - STRIKE_RISE * size - thick / 2.0
+                            } else {
+                                baseline + UNDERLINE_DROP * size
+                            };
+                            draw_rule(at + pad, width - 2.0 * pad, from, thick, &mut plot);
+                        }
+
+                        continue;
+                    }
+
+                    let mut plot = |x: i64, y: i64, share: f32| paint(x, y, share, row.color);
                     draw_glyphs(lettering, &scaled, &ids, at, baseline, spacing, &mut plot);
                 }
             } else if ids.len() == row.text.chars().count() {
+                let mut plot = |x: i64, y: i64, share: f32| paint(x, y, share, row.color);
                 draw_glyphs(lettering, &scaled, &ids, pen, baseline, spacing, &mut plot);
             } else {
                 // Its words one tone after the other (docs/specs/formulas.md)
@@ -1778,6 +1941,48 @@ mod tests {
         });
         // The middle row, from the room's left (12) to its right (188)
         assert_eq!(rule.len(), 176, "{}", rule.len());
+    }
+
+    #[test]
+    fn a_square_is_centred_on_its_letters() {
+        let shape = SHAPE_RECTANGLE;
+        let layout = layout_rich("- [ ] HHH", 1, 400.0, 200.0, shape, 0, TextFont::default())
+            .expect("built in");
+        // The rows each colour is painted on, the grey of the square and the ink of the letters
+        let mut seen = std::collections::BTreeMap::<u8, (i64, i64)>::new();
+        paint_rich(&layout, (800.0, 400.0), 4.0, |_, y, coverage, color| {
+            if coverage > 0.5 {
+                let rows = seen.entry(color).or_insert((y, y));
+                *rows = (rows.0.min(y), rows.1.max(y));
+            }
+        });
+        let middle = |(top, bottom): (i64, i64)| (top + bottom) / 2;
+        assert!(
+            (middle(seen[&MARK_GREY]) - middle(seen[&layout.rows[0].color])).abs() <= 1,
+            "{seen:?}"
+        );
+    }
+
+    #[test]
+    fn neighbouring_checkboxes_start_together() {
+        let font = TextFont::default();
+        let text = "- [ ] Ask\n- [x] A longer one\n- a bullet\n- [ ] Alone";
+        for align in [ALIGN_CENTER, ALIGN_RIGHT] {
+            let layout =
+                layout_rich(text, 1, 400.0, 200.0, SHAPE_RECTANGLE, align, font).expect("built in");
+            // The first column each row's square is painted on
+            let mut lefts = [i64::MAX; 4];
+            let height = layout.rows[0].height * 4.0;
+            paint_rich(&layout, (800.0, 400.0), 4.0, |x, y, coverage, color| {
+                if coverage > 0.5 && (color == MARK_GREY || color == MARK_BLUE) {
+                    let row = ((y as f64 - (400.0 - 2.0 * height)) / height) as usize;
+                    lefts[row] = lefts[row].min(x);
+                }
+            });
+            assert_eq!(lefts[0], lefts[1], "{lefts:?}");
+            assert!(lefts[3] > lefts[0], "{lefts:?}");
+            assert_eq!(layout.rows[2].across, None);
+        }
     }
 
     #[test]

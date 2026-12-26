@@ -17,13 +17,21 @@ import {
 } from '../../api/versions.js';
 import './versions.css';
 
-// A modal dialog: its title, its content, closed by Escape or a press outside it
-function Dialog({
+/**
+ * Dialog
+ *
+ * Args:    title: its title; wide: whether it takes the width of two columns; onClose: Escape, or a press
+ *          outside it; children: its content
+ * Returns: a modal dialog, over the whole window
+ */
+export function Dialog({
   title,
+  wide = false,
   onClose,
   children,
 }: {
   title: string;
+  wide?: boolean;
   onClose: () => void;
   children: ReactNode;
 }): ReactElement {
@@ -51,7 +59,13 @@ function Dialog({
         }
       }}
     >
-      <div className="versions-dialog" role="dialog" aria-modal="true" aria-label={title}>
+      <div
+        className="versions-dialog"
+        data-wide={wide || undefined}
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
+      >
         <h2>{title}</h2>
         {children}
       </div>

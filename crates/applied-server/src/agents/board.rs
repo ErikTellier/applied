@@ -17,9 +17,9 @@ use applied_contracts::arrow::{
 use applied_contracts::brick::{
     ALIGN_CENTER, ALIGN_LEFT, BRICK_COLORS, BRICK_FILLS, MAX_BRICK_SIDE, MAX_NAME_LENGTH,
     MAX_TEXT_LENGTH, MAX_USUAL_SIDE, MIN_BRICK_SIDE, Paints, SHAPE_CARD, SHAPE_DIAMOND,
-    SHAPE_ELLIPSE, SHAPE_FRAME, SHAPE_ICON, SHAPE_IMAGE, SHAPE_NOTE, SHAPE_RECTANGLE, SHAPE_STROKE,
-    SHAPE_TEXT, SIZING_FILL, SIZING_FIXED, SIZING_HUG, hex_of, parse_hex, text_size_code,
-    text_units,
+    SHAPE_ELLIPSE, SHAPE_FRAME, SHAPE_GRID, SHAPE_ICON, SHAPE_IMAGE, SHAPE_NOTE, SHAPE_RECTANGLE,
+    SHAPE_STROKE, SHAPE_TEXT, SIZING_FILL, SIZING_FIXED, SIZING_HUG, hex_of, parse_hex,
+    text_size_code, text_units,
 };
 use applied_contracts::change::{BrickFields, BrickRef, MAX_BATCH, parse_changes};
 use applied_contracts::chunk::cell_of;
@@ -31,9 +31,11 @@ use applied_contracts::look::{
     CORNERS_LARGE, CORNERS_PILL, DEFAULT_LOOK, FIGURE_NONE, FreeLook, Look, LookBox, NO_LOOK,
     PILL_RADIUS, anchor_on, drawn_look, free_look_of, min_side_of, pack_free_look, pack_look,
 };
+use applied_contracts::rich_text::has_rich_text;
 use rusqlite::{Connection, params};
 use serde_json::{Map, Value, json};
 
+use super::grids::{apply_grid, grid_view, height_of, no_grid};
 use super::journal::{Recorder, brick_difference, read_arrow, record};
 use super::layout::{hugged_box, relayout};
 use super::layout_args::{apply_child, child_view, layout_named, layout_view, suit_sizes};
@@ -642,6 +644,16 @@ pub(super) fn number(value: f64) -> Value {
     }
 }
 
+/// fill_view
+///
+/// Args:    fill: a paint; paints: the board's colours
+/// Returns: its name as a fill, or its hex when it is a colour of the board's own
+pub fn fill_view(fill: u8, paints: &Paints) -> Value {
+    FILL_NAMES
+        .get(usize::from(fill))
+        .map_or_else(|| json!(hex_of(paints.fill(fill))), |name| json!(name))
+}
+
 /// brick_view
 ///
 /// Args:    id, brick: a brick; region: its page's; frame: the frame holding it, if one; cards:
@@ -670,6 +682,7 @@ pub fn brick_view(
         SHAPE_STROKE => "stroke",
         SHAPE_IMAGE => "image",
         SHAPE_ICON => "icon",
+        SHAPE_GRID => "table",
         _ => "box",
     };
     let mut value = Map::new();
@@ -694,8 +707,13 @@ pub fn brick_view(
         value.insert("name".into(), json!(brick.name));
     }
 
-    if !brick.text.is_empty() && !matches!(brick.shape, SHAPE_STROKE | SHAPE_ICON) {
-        value.insert("text".into(), json!(brick.text));
+    if brick.shape == SHAPE_GRID {
+        grid_view(brick, paints, &mut value);
+    } else if !brick.text.is_empty() && !matches!(brick.shape, SHAPE_STROKE | SHAPE_ICON) {
+        value.insert(
+            "text".into(),
+            json!(crate::text_links::to_words(&brick.text)),
+        );
     }
 
     if brick.rich == Some(true) {
@@ -718,14 +736,8 @@ pub fn brick_view(
     value.insert("width".into(), number(brick.width));
     value.insert("height".into(), number(brick.height));
 
-    if matches!(kind, "box" | "note" | "frame") {
-        value.insert(
-            "fill".into(),
-            FILL_NAMES.get(usize::from(brick.fill)).map_or_else(
-                || json!(hex_of(paints.fill(brick.fill))),
-                |name| json!(name),
-            ),
-        );
+    if matches!(kind, "box" | "note" | "frame") || brick.shape == SHAPE_GRID {
+        value.insert("fill".into(), fill_view(brick.fill, paints));
     }
 
     if brick.color != 0 {
@@ -1367,12 +1379,13 @@ pub fn new_brick(
         },
         "note" => (SHAPE_NOTE, NO_LOOK),
         "text" => (SHAPE_TEXT, NO_LOOK),
+        "table" => (SHAPE_GRID, NO_LOOK),
         "frame" => (SHAPE_FRAME, NO_LOOK),
         "icon" => (SHAPE_ICON, NO_LOOK),
         "picture" | "image" => (SHAPE_IMAGE, NO_LOOK),
         other => {
             return refuse(format!(
-                "kind: \"{other}\" is not box, note, text, frame, icon or picture (page cards: place_page_card)"
+                "kind: \"{other}\" is not box, note, text, table, frame, icon or picture (page cards: place_page_card)"
             ));
         }
     };
@@ -1380,6 +1393,7 @@ pub fn new_brick(
     let note = shape == SHAPE_NOTE;
     let free = shape == SHAPE_TEXT;
     let bare = matches!(shape, SHAPE_ICON | SHAPE_IMAGE);
+    let grid = shape == SHAPE_GRID;
     let text = brick_text(args, shape)?;
     let text = match (shape, icon_given(args)?) {
         (SHAPE_ICON, Some(icon)) => icon,
@@ -1389,6 +1403,7 @@ pub fn new_brick(
         (_, Some(_)) => return refuse("icon: only for kind icon"),
         _ => text.unwrap_or_default(),
     };
+    let (text, rich) = linked_text(connection, text, shape)?;
 
     if shape == SHAPE_IMAGE && text_arg(args, "image")?.is_none() {
         return refuse("image: missing (the hash upload_image gives)");
@@ -1434,7 +1449,8 @@ pub fn new_brick(
         } else {
             BORDER_THIN
         },
-        border_width: 0,
+        // A table's lines, lighter than its words, as the board draws a new one
+        border_width: if grid { 2 } else { 0 },
         text_px: 0,
         dashed: flag_arg(args, "dashed")?.unwrap_or(false),
         text,
@@ -1456,14 +1472,14 @@ pub fn new_brick(
         inside_scale: None,
         layout: (layout != 0).then_some(layout),
         look: (look != NO_LOOK).then_some(look),
-        rich: None,
+        rich,
         font: 0,
         line_height: 0,
         shadow: 0,
         sizing: 0,
         image_fit: 0,
         dotted: false,
-        stroke_color: None,
+        stroke_color: grid.then_some(1),
         parent: BrickRef::None,
         absolute: false,
         clip: flag_arg(args, "clip")?.unwrap_or(false),
@@ -1482,6 +1498,14 @@ pub fn new_brick(
     }
 
     apply_visual(connection, page, args, &mut brick)?;
+
+    if grid {
+        brick.width = width.unwrap_or(0.0).clamp(0.0, MAX_BRICK_SIDE);
+        apply_grid(connection, args, &mut brick, width.is_some())?;
+    } else {
+        no_grid(args)?;
+    }
+
     let fitted = if frame {
         FRAME_SIZE
     } else if note {
@@ -1490,6 +1514,8 @@ pub fn new_brick(
         (ICON_SIDE, ICON_SIDE)
     } else if shape == SHAPE_IMAGE {
         picture_side(picture_size(connection, &brick.image)?)
+    } else if grid {
+        (brick.width, brick.height)
     } else {
         fit_box(
             &brick.text,
@@ -1500,6 +1526,8 @@ pub fn new_brick(
             TextFont::of(brick.font, brick.line_height, &brick.style_more),
         )
     };
+    // A table is as tall as its rows, whatever it is given
+    let height = height.filter(|_| !grid);
     (brick.width, brick.height) = sides_of(&brick, width, height, fitted);
 
     // Given a width alone, it is as tall as its text wrapped in it
@@ -1549,6 +1577,10 @@ fn brick_text(args: &Value, shape: u8) -> Result<Option<String>, ToolError> {
         return Ok(None);
     };
 
+    if shape == SHAPE_GRID {
+        return refuse("text: a table's texts are its rows");
+    }
+
     if matches!(shape, SHAPE_ICON | SHAPE_IMAGE | SHAPE_STROKE) {
         return if text.is_empty() {
             Ok(None)
@@ -1568,6 +1600,26 @@ fn brick_text(args: &Value, shape: u8) -> Result<Option<String>, ToolError> {
     } else {
         text
     }))
+}
+
+// A text an agent gives, its links as a text holds them, and the rich flag it takes for them or for its checkboxes
+// (docs/specs/one-simple-app.md, items 23 to 25); a frame's title has none
+fn linked_text(
+    connection: &Connection,
+    text: String,
+    shape: u8,
+) -> Result<(String, Option<bool>), ToolError> {
+    if !has_rich_text(shape) || shape == SHAPE_FRAME {
+        return Ok((text, None));
+    }
+
+    match crate::text_links::from_words(connection, &text)? {
+        Ok((text, _)) if text.chars().count() > MAX_TEXT_LENGTH => refuse(format!(
+            "text: {MAX_TEXT_LENGTH} characters at most with its links; split it into several bricks"
+        )),
+        Ok((text, rich)) => Ok((text, rich.then_some(true))),
+        Err(refused) => refuse(format!("text: {refused}")),
+    }
 }
 
 // A picture's size on the board, from its file's in pixels, as one a person drops lands
@@ -1615,7 +1667,7 @@ fn sides_of(
 }
 
 // How tall a brick must be for its text wrapped in its width
-fn wrapped_height(brick: &BrickFields) -> f64 {
+pub(crate) fn wrapped_height(brick: &BrickFields) -> f64 {
     let sizes = Sizes {
         width: SIZING_FIXED,
         height: SIZING_HUG,
@@ -1656,9 +1708,8 @@ fn brick_update(
     let mut after = brick.clone();
 
     if let Some(text) = brick_text(args, brick.shape)? {
-        after.text = text;
-        // A rich text written again by an agent is plain text
-        after.rich = None;
+        // A rich text written again by an agent is plain text, but for its links and its checkboxes
+        (after.text, after.rich) = linked_text(connection, text, brick.shape)?;
     }
 
     if let Some(icon) = icon_given(args)? {
@@ -1770,6 +1821,16 @@ fn brick_update(
             };
             (after.width, after.height) = hugged_box(&after, Some(sizes), None);
         }
+    }
+
+    if after.shape == SHAPE_GRID {
+        if ["rows", "columns", "cells"].into_iter().any(given) {
+            apply_grid(connection, args, &mut after, width.is_some())?;
+        } else {
+            after.height = height_of(&after);
+        }
+    } else {
+        no_grid(args)?;
     }
 
     // A free text of a width of its own is as tall as its lines in it
@@ -2616,7 +2677,10 @@ fn frame_of(
 }
 
 // Whether a frame around a brick is locked: what it holds is locked with it (docs/specs/lock.md)
-fn locked_around(connection: &Connection, brick: &BrickFields) -> Result<bool, ToolError> {
+pub(crate) fn locked_around(
+    connection: &Connection,
+    brick: &BrickFields,
+) -> Result<bool, ToolError> {
     let mut at = brick.parent_id();
 
     for _ in 0..MAX_FRAME_DEPTH {
@@ -2638,7 +2702,7 @@ fn locked_around(connection: &Connection, brick: &BrickFields) -> Result<bool, T
 }
 
 // Whether both ends of an arrow are on bricks locked frames hold
-fn arrow_held(connection: &Connection, arrow: &ArrowFields) -> Result<bool, ToolError> {
+pub(crate) fn arrow_held(connection: &Connection, arrow: &ArrowFields) -> Result<bool, ToolError> {
     for end in [arrow.start.brick, arrow.end.brick] {
         let held = match end {
             Some(id) => match read_brick(connection, id as i64)? {

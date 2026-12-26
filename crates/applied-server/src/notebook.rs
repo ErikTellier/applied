@@ -251,6 +251,8 @@ fn all_pages(connection: &Connection) -> Result<Vec<PageRow>, DbError> {
 
 fn bump(connection: &Connection) -> Result<(), DbError> {
     connection.execute("UPDATE board SET notebook_rev = notebook_rev + 1", [])?;
+    // A page renamed, deleted or back: the texts that cite it say so (docs/specs/one-simple-app.md, item 24)
+    crate::text_links::refresh(connection, None)?;
     Ok(())
 }
 

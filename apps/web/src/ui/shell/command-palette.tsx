@@ -32,6 +32,7 @@ export { paletteCommandsMatch, type PaletteCommand } from './palette-match.js';
  *   - notebook: the project's sections and pages (the Pages group); page: the page shown, whose
  *               texts are "On this page"
  *   - commands: every command, as data, in the order to list them while nothing is typed
+ *   - settings: those of what is chosen that some words find, as commands
  *   - pageTitle: a page's title by id (a text found names its page)
  *   - onOpenPage: a page picked; onPick: a text picked (a Pick, for
  *               engine.notebook.find); a command picked runs itself
@@ -43,6 +44,7 @@ export interface CommandPaletteProps {
   notebook: Notebook;
   page?: number | undefined;
   commands: readonly PaletteCommand[];
+  settings?: (words: string) => readonly PaletteCommand[];
   pageTitle: (id: number) => string;
   onOpenPage: (id: number) => void;
   onPick: (pick: Pick) => void;
@@ -61,6 +63,7 @@ export function CommandPalette({
   notebook,
   page,
   commands,
+  settings,
   pageTitle,
   onOpenPage,
   onPick,
@@ -113,8 +116,9 @@ export function CommandPalette({
       palettePagesMatch(typed, notebook),
       texts,
       paletteCommandsMatch(typed, commands),
+      settings?.(typed),
     );
-  }, [found, typed, page, pageTitle, notebook, commands]);
+  }, [found, typed, page, pageTitle, notebook, commands, settings]);
   const items = useMemo(() => groups.flatMap((group) => group.items), [groups]);
   // The current entry, kept on one that can run as the list changes
   const at = items[current] && runnable(items[current]) ? current : nextRunnable(items, -1, 1);

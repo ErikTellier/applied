@@ -109,10 +109,12 @@ import {
   SHAPE_IMAGE,
   SHAPE_STROKE,
   SHAPE_TABLE,
+  SHAPE_GRID,
   isDatabaseBlock,
   SHAPE_TEXT,
   TEXT_SIZES,
 } from './board.brick.js';
+import { MAX_GRID_LENGTH } from './board.grid.js';
 import { isLayout, NO_LAYOUT } from './board.layout.js';
 import { isLook, lookRule, NO_LOOK } from './board.look.js';
 import { hasRichText } from './board.rich-text.js';
@@ -309,6 +311,9 @@ const RICH_BIT = 3;
 export const LETTERING_SIZE_MASK = 0b111;
 const ALIGN_SHIFT = 3;
 const ALIGN_MASK = 0b11;
+// The alignment no text has, which says a brick is a grid (its columns have their own): the board's
+// shaders, which do not read it, draw its box as a rectangle's
+const GRID_ALIGN = 0b11;
 const FREE_TEXT_BIT = 5;
 const FRAME_BIT = 6;
 const APART_BIT = 7;
@@ -628,9 +633,11 @@ export function letteringParts(lettering: number): {
   frame: number;
   apart: number;
 } {
+  const align = (lettering >>> ALIGN_SHIFT) & ALIGN_MASK;
+
   return {
     textSize: lettering & LETTERING_SIZE_MASK,
-    align: (lettering >>> ALIGN_SHIFT) & ALIGN_MASK,
+    align: align === GRID_ALIGN ? ALIGN_CENTER : align,
     free: (lettering >>> FREE_TEXT_BIT) & 1,
     frame: (lettering >>> FRAME_BIT) & 1,
     apart: (lettering >>> APART_BIT) & 1,
@@ -650,6 +657,11 @@ export function shapeBytes(shape: number): {
   apart: number;
   bits: number;
 } {
+  // A grid is a rectangle; its lettering's alignment says what it is (shapeAlign)
+  if (shape === SHAPE_GRID) {
+    return { free: 0, frame: 0, apart: 0, bits: 0 };
+  }
+
   // A table and an enum are both free and apart, a pair no other brick has; their style bits 0 and 2
   // are those the shader draws no picture nor card for
   if (isDatabaseBlock(shape)) {
@@ -669,6 +681,16 @@ export function shapeBytes(shape: number): {
 }
 
 /**
+ * shapeAlign
+ *
+ * Args:    shape, align: a brick's
+ * Returns: the alignment its lettering holds: its own, or for a grid the one that says it is a grid
+ */
+export function shapeAlign(shape: number, align: number): number {
+  return shape === SHAPE_GRID ? GRID_ALIGN : align;
+}
+
+/**
  * letteringShape
  *
  * Args:    lettering, style: a brick's two bytes, as a chunk or the GPU instance holds them
@@ -676,6 +698,10 @@ export function shapeBytes(shape: number): {
  * for a brick drawn apart, else the style's
  */
 export function letteringShape(lettering: number, style: number): number {
+  if (((lettering >>> ALIGN_SHIFT) & ALIGN_MASK) === GRID_ALIGN) {
+    return SHAPE_GRID;
+  }
+
   if (((lettering >>> APART_BIT) & 1) !== 0) {
     if (((lettering >>> FREE_TEXT_BIT) & 1) !== 0) {
       return SHAPE_TABLE + ((style >>> (SHAPE_SHIFT + 1)) & 1);
@@ -694,6 +720,10 @@ export function letteringShape(lettering: number, style: number): number {
 
   return (style >>> SHAPE_SHIFT) & SHAPE_MASK;
 }
+
+// The longest text of a brick: a grid's holds its cells
+const mostOf = (shape: number): number =>
+  shape === SHAPE_GRID ? MAX_GRID_LENGTH : MAX_TEXT_LENGTH;
 
 /**
  * encodeChunk
@@ -722,8 +752,10 @@ export function encodeChunk(
   const texts = bricks.text.map((text, i) => {
     // Code points, as the server counts them (a Rust char)
     // eslint-disable-next-line @typescript-eslint/no-misused-spread -- code points are what is counted
-    if ([...text].length > MAX_TEXT_LENGTH) {
-      throw new RangeError(`Brick ${String(i)}: a text longer than ${String(MAX_TEXT_LENGTH)}.`);
+    if (text.length > MAX_TEXT_LENGTH && [...text].length > mostOf(at(bricks.shape, i))) {
+      throw new RangeError(
+        `Brick ${String(i)}: a text longer than ${String(mostOf(at(bricks.shape, i)))}.`,
+      );
     }
 
     return encoder.encode(text);
@@ -1075,7 +1107,7 @@ export function encodeChunk(
     const { free, frame, apart, bits } = shapeBytes(shape);
     // A dotted border is dashed in the style, its dots in the extras
     chunk.style[i] = styleOf(border, dashed === 0 ? 0 : 1, 0, bits, handSized, rich);
-    chunk.lettering[i] = letteringOf(textSize, align, free, frame, apart);
+    chunk.lettering[i] = letteringOf(textSize, shapeAlign(shape, align), free, frame, apart);
     chunk.textOffsets[i] = offset;
     // i is within the texts (the loop's bound): the fallback is never taken
     /* v8 ignore next */

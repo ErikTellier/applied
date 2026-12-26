@@ -163,6 +163,8 @@ describe('inspectorStateOf', () => {
         strike: false,
         mono: false,
         bullet: false,
+        check: false,
+        number: false,
       },
       lettering: { spacing: 0, case: 'typed', vertical: 'middle', lines: 0 },
       // No shadow yet, no picture (docs/specs/shadow-and-image-fill.md)
@@ -235,6 +237,8 @@ describe('inspectorStateOf', () => {
         strike: false,
         mono: false,
         bullet: false,
+        check: false,
+        number: false,
       },
       lettering: { spacing: 0, case: 'typed', vertical: 'middle', lines: 0 },
       // No shadow yet, no picture (docs/specs/shadow-and-image-fill.md)

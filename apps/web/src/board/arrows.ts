@@ -158,6 +158,19 @@ const MAX_HOSTS = 16;
 /** The frames as the arrows read them: which slot cuts an arrow, and what is hidden. */
 export type ArrowClips = Pick<ClipTable, 'shared' | 'clipsOf' | 'hidesAll' | 'hiddenSlot'>;
 
+/** What an arrow's fields leave out when it has none of its own: said in an update, or the server would keep the one it
+ * had (a dotted line made dashed, an arrow brought back over every brick). */
+export const PLAIN_ARROW = {
+  lineWidth: 0,
+  textPx: 0,
+  lineHeight: 0,
+  dotted: false,
+  order: null,
+  hidden: false,
+  name: '',
+  definition: '',
+};
+
 /**
  * Label
  *
@@ -494,6 +507,10 @@ const DELETED = 2;
 // longer route, shaped by hand, is kept apart: longRoutes)
 const ROUTE_FLOATS = MAX_ROUTE_POINTS * 2;
 
+// The bits kept of a brick's id to tell quickly that no arrow is anchored to it: 2^20 bits, 128 KB.
+// Two ids may share one, which only costs a lookup in the map
+const ANCHORED_MASK = (1 << 20) - 1;
+
 // The slots and the bricks' rectangles held at first; doubled when full
 const FIRST_SLOTS = 64;
 
@@ -647,6 +664,9 @@ export class ArrowStore {
   // The arrows anchored to each brick: by id (a slot, or several), by reference
   private readonly anchorsById = new Map<number, number | number[]>();
   private readonly anchorsByRef = new Map<string, Set<number>>();
+  // A bit an id, folded: 0 when no arrow was ever anchored to that brick. Read before `anchorsById`
+  // for every brick of a chunk that arrives: a million lookups in a map were a tenth of the opening
+  private readonly anchoredBits = new Uint32Array((ANCHORED_MASK + 1) >> 5);
   // The ids of the bricks created on the page and saved since, by the reference they were made
   // by: the page goes on naming such a brick by its reference while it stays in the live layer,
   // so an arrow drawn to it after its save is anchored by its id, which still finds it once it
@@ -967,6 +987,12 @@ export class ArrowStore {
 
     for (let i = 0; i < ids.length; i += 1) {
       const id = ids[i] ?? 0;
+
+      const bit = id & ANCHORED_MASK;
+
+      if (((this.anchoredBits[bit >> 5] ?? 0) & (1 << (bit & 31))) === 0) {
+        continue;
+      }
 
       if (!this.anchorsById.has(id)) {
         continue;
@@ -3141,6 +3167,8 @@ export class ArrowStore {
 
     if (anchored === undefined) {
       this.anchorsById.set(id, slot);
+      const bit = id & ANCHORED_MASK;
+      this.anchoredBits[bit >> 5] = (this.anchoredBits[bit >> 5] ?? 0) | (1 << (bit & 31));
 
       if (!this.deferring && !this.baked.has(id)) {
         const box = this.lookup(id);

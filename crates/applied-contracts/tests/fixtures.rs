@@ -16,6 +16,9 @@ use applied_contracts::database_layout::{
 };
 use applied_contracts::fold::fold;
 use applied_contracts::graph::{GraphLink, arrange_graph};
+use applied_contracts::grid::{
+    cell_text, column_align, grid_plain, is_number_cell, read_grid, write_grid,
+};
 use applied_contracts::layout::{
     Flow, LayoutBox, LayoutChild, SizedChild, Spacing, hidden_places, hidden_slots, pack_layout,
     place_children, place_sized, read_order, sizes_of, slot_at, unpack_layout, with_spacing,
@@ -25,7 +28,10 @@ use applied_contracts::layout_more::{
 };
 use applied_contracts::look::{LookBox, LookPoint, anchor_on, look_distance, outline};
 use applied_contracts::numbers::json_number;
-use applied_contracts::rich_text::{RichLine, parse_lines, rich_plain, write_lines};
+use applied_contracts::rich_text::{
+    LinkKind, RichLine, RunPart, TextLink, link_words, parse_lines, rich_plain, split_runs,
+    without_runs, write_lines, write_link,
+};
 use applied_contracts::stroke::to_base64;
 use applied_contracts::style_more::{format_style, is_style_more, parse_style};
 use applied_contracts::title::parse_title;
@@ -1168,6 +1174,51 @@ fn reads_each_rich_text_as_recorded_and_writes_its_lines_back() {
 }
 
 #[test]
+fn reads_and_writes_each_grid_as_recorded() {
+    let cases = read("grids");
+    assert!(cases.len() >= 40);
+
+    for case in cases {
+        let text = case["text"].as_str().expect("text");
+
+        // What is typed in a cell
+        if let Some(typed) = case["typed"].as_str() {
+            assert_eq!(cell_text(typed), text);
+            assert_eq!(json!(is_number_cell(text)), case["number"], "{text}");
+            continue;
+        }
+
+        let grid = read_grid(text);
+        assert_eq!(grid.is_some(), case["grid"].is_object(), "{text}");
+        assert_eq!(json!(grid_plain(text)), case["plain"]);
+
+        let Some(grid) = grid else { continue };
+        let columns: Vec<Value> = (grid.columns.iter())
+            .map(|column| match column.align {
+                Some(align) => json!({ "width": column.width, "align": align }),
+                None => json!({ "width": column.width }),
+            })
+            .collect();
+        let rows: Vec<Vec<Value>> = (grid.rows.iter())
+            .map(|row| {
+                row.iter()
+                    .map(|cell| match cell.fill {
+                        Some(fill) => json!({ "text": cell.text, "fill": fill }),
+                        None => json!({ "text": cell.text }),
+                    })
+                    .collect()
+            })
+            .collect();
+        let aligns: Vec<u8> = (0..columns.len())
+            .map(|column| column_align(&grid, column))
+            .collect();
+        assert_eq!(json!({ "columns": columns, "rows": rows }), case["grid"]);
+        assert_eq!(json!(write_grid(&grid)), case["written"]);
+        assert_eq!(json!(aligns), case["aligns"], "{text}");
+    }
+}
+
+#[test]
 fn folds_each_text_as_recorded() {
     let cases = read("fold");
     assert!(cases.len() >= 10);
@@ -1179,5 +1230,37 @@ fn folds_each_text_as_recorded() {
             case["folded"].as_str().expect("folded"),
             "{text}"
         );
+    }
+}
+
+#[test]
+fn reads_each_link_of_a_text_as_recorded_and_writes_it_back() {
+    for case in read("text-links") {
+        let name = &case["name"];
+        let said = |key: &str| case[key].as_str().unwrap();
+        let link = TextLink {
+            kind: match case["link"]["kind"].as_str().unwrap() {
+                "page" => LinkKind::Page,
+                "object" => LinkKind::Object,
+                "value" => LinkKind::Value,
+                _ => LinkKind::Web,
+            },
+            id: case["link"]["id"].as_i64().unwrap(),
+            url: case["link"]["url"].as_str().unwrap_or(""),
+            gone: case["link"]["gone"] == json!(true),
+            text: said("text"),
+        };
+        assert_eq!(write_link(&link), said("written"), "{name}");
+        assert_eq!(
+            split_runs(&format!("a {} b", said("written"))),
+            [
+                RunPart::Words("a "),
+                RunPart::Link(link.clone()),
+                RunPart::Words(" b")
+            ],
+            "{name}"
+        );
+        assert_eq!(link_words(&link), said("shown"), "{name}");
+        assert_eq!(without_runs(said("written")), said("text"), "{name}");
     }
 }

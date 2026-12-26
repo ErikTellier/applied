@@ -30,6 +30,10 @@
   box-shadow: var(--shadow-bar);
 }
 
+.versions-dialog[data-wide] {
+  width: min(800px, calc(100vw - 32px));
+}
+
 .versions-dialog h2 {
   margin: 0;
   font-size: var(--text-md);

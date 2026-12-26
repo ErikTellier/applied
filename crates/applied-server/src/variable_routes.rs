@@ -54,11 +54,12 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/v1/blocks", post(blocks_post))
         .route("/v1/text-formulas", post(text_formula_post))
         .route("/v1/text-formulas/{id}", get(text_formula_get))
+        .route("/v1/links/{kind}/{id}", get(link_get))
         .route("/v1/pages/{id}/colours", get(colours_get))
         .route("/v1/pages/{id}/recolour", post(recolour_post))
 }
 
-fn ok(value: &Value) -> Answer {
+pub(crate) fn ok(value: &Value) -> Answer {
     Ok(json_response(
         StatusCode::OK,
         serde_json::to_vec(value).unwrap_or_default(),
@@ -75,7 +76,7 @@ fn refusal(error: DbError) -> HttpError {
 
 // A write in one transaction of the writer; the baker woken when a brick was logged or the
 // preview is to be painted again
-async fn write<T: Send + 'static>(
+pub(crate) async fn write<T: Send + 'static>(
     app: &Arc<App>,
     work: impl FnOnce(&Connection) -> Result<T, DbError> + Send + 'static,
 ) -> Result<T, HttpError> {
@@ -673,4 +674,23 @@ async fn recolour_post(
     .await?;
 
     ok(&done)
+}
+
+// What a link among the words of a text leads to (crate::text_links::target): `{ text, page, object?, box? }`
+async fn link_get(
+    State(app): State<Arc<App>>,
+    UrlPath((kind, id)): UrlPath<(String, String)>,
+) -> Answer {
+    let id = integer(&id)?;
+    let found = blocking(move || {
+        let Some(kind) = crate::text_links::kind_named(&kind) else {
+            return Ok(None);
+        };
+        let connection = reading(&app.reader)?;
+        crate::text_links::target(&connection, kind, id)
+    })
+    .await?
+    .ok_or_else(|| HttpError::new(404, "Not there any more."))?;
+
+    ok(&found)
 }

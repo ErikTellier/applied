@@ -25,10 +25,12 @@ test('opens the menu from the pill: − and + keep it open, a percent typed sets
   const corner = await emptyCorner();
   const screen = await viewAt(page, corner.x, corner.y, { texts: false });
 
-  // At its place, the board's top right, reading the zoom
+  // At its place, the end of the top bar (one-simple-app.md, item 2), reading the zoom
   const box = await pill(page).boundingBox();
-  expect((box?.x ?? 0) + (box?.width ?? 0)).toBeCloseTo(screen.size.x + screen.size.width - 14, 0);
-  expect(box?.y ?? 0).toBeCloseTo(screen.size.y + 10, 0);
+  const right = screen.size.x + screen.size.width - (box?.x ?? 0) - (box?.width ?? 0);
+  expect(right).toBeGreaterThanOrEqual(0);
+  expect(right).toBeLessThan(60);
+  expect((box?.y ?? 0) + (box?.height ?? 0)).toBeLessThanOrEqual(screen.size.y);
   await expect(pill(page)).toHaveText('100%');
 
   await pill(page).click();
@@ -148,7 +150,7 @@ test('comes back to 100 % with Ctrl+0, hides and shows the interface with Ctrl+\
 
   const shell = [
     page.locator('.top-bar'),
-    page.getByRole('toolbar', { name: 'Move and draw' }),
+    page.getByRole('toolbar', { name: 'Tools' }),
     page.getByRole('navigation', { name: 'Notebook' }),
     page.getByRole('complementary', { name: 'Inspector' }),
   ];

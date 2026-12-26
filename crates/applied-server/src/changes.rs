@@ -51,6 +51,7 @@ impl std::error::Error for BatchError {}
 ///
 /// Usage:  the answer to a batch: its last change's number, and the ids of what it created, by
 /// the page's reference, in the order they were created.
+#[derive(Clone, Debug)]
 pub struct SavedBatch {
     pub seq: i64,
     pub ids: Vec<(String, i64)>,
@@ -269,6 +270,17 @@ pub fn apply_changes_with(
     if let Some(last) = crate::blocks::after_batch(transaction, changes, &created, parts)? {
         seq = seq.max(last);
     }
+
+    // The remarks of an object made again (docs/specs/one-simple-app.md, item 27)
+    crate::remarks::after_batch(transaction, changes, &created, parts)?;
+
+    // The texts that cite an object renamed, deleted or made again (docs/specs/one-simple-app.md, item 24)
+    seq = seq.max(crate::text_links::after_batch(
+        transaction,
+        changes,
+        &created,
+        parts,
+    )?);
 
     Ok(SavedBatch { seq, ids: created })
 }

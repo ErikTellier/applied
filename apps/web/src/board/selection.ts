@@ -24,6 +24,7 @@ import {
   SIZING_FIXED,
   SIZING_HUG,
   textSizeCode,
+  SHAPE_GRID,
 } from '@applied/contracts/brick';
 import {
   MAX_BRICK_SIDE,
@@ -109,6 +110,7 @@ import {
 } from './snap.js';
 import type { SnapGrid } from './page-look.js';
 import { parseStyle } from '@applied/contracts/style-more';
+import { refitted } from './refit.js';
 import { fitBox, fitFreeText, textHeight, type Measure } from './text-layout.js';
 import { handleAt as connectHandleAt, keepsHandles, showsHandles } from './quick-connect.js';
 
@@ -651,7 +653,7 @@ export class Selection {
 
     if (single) {
       // A frame has none, nor a table, an enum or a named type
-      if (single.shape === SHAPE_FRAME || isDatabaseBlock(single.shape)) {
+      if (single.shape === SHAPE_FRAME || neverTurned(single.shape)) {
         return undefined;
       }
 
@@ -674,7 +676,7 @@ export class Selection {
       return fields !== undefined && fields.shape !== SHAPE_FRAME;
     });
     // Nor several with one of these among them: it would have to turn too
-    const tables = keys.some((key) => isDatabaseBlock(this.editor.fieldsOf(key)?.shape ?? 0));
+    const tables = keys.some((key) => neverTurned(this.editor.fieldsOf(key)?.shape ?? 0));
     const box = keys.length > 0 && !tables ? this.boxOf([...this.selected]) : undefined;
 
     if (!box) {
@@ -1721,7 +1723,8 @@ export class Selection {
       shape === SHAPE_STROKE ||
       shape === SHAPE_IMAGE ||
       shape === SHAPE_ICON ||
-      (shape !== undefined && isDatabaseBlock(shape)) ||
+      // A small table's cells are written in place (grid-desk.ts)
+      (shape !== undefined && neverTurned(shape)) ||
       this.isLocked(key)
     ) {
       return false;
@@ -2780,6 +2783,15 @@ export class Selection {
       };
     }
 
+    // A small table's height follows its rows in the same way (docs/specs/one-simple-app.md, item 21)
+    if (fields.shape === SHAPE_GRID) {
+      next = {
+        ...next,
+        y: start.minY,
+        ...refitted(fields, { ...fields, width: next.width }, measure),
+      };
+    }
+
     // A turned brick: the new box placed so that what the handle held stays where it was
     if (angle !== 0) {
       const placed = resizedTurned(
@@ -3050,6 +3062,9 @@ export class Selection {
           width,
           height,
           handSized: true,
+          ...(member?.shape === SHAPE_GRID
+            ? refitted(member, { ...member, width }, this.measure())
+            : {}),
         },
       });
     }
@@ -3342,6 +3357,9 @@ export function squared(
 
   return { x, y, width: side, height: side };
 }
+
+// What has no angle: a table of a database page, its enums, and a small table
+const neverTurned = (shape: number): boolean => shape === SHAPE_GRID || isDatabaseBlock(shape);
 
 /**
  * handLeast

@@ -10,7 +10,7 @@ import { INSIDE_ORIGIN, insideOrigin } from '@applied/contracts/brick';
 import { expect, test, type Page } from '../support/test.js';
 import { E2E } from '../servers.js';
 import { query } from '../support/board-view.js';
-import { inspector, section } from '../support/inspector.js';
+import { inspector, section, shown } from '../support/inspector.js';
 import type { Hooks } from '../support/test-bricks.js';
 import { pageRows, rowMenu, tree } from '../support/tree.js';
 
@@ -119,7 +119,8 @@ async function newVariablesPage(page: Page, title: string): Promise<void> {
 // The inspector's "All variables…", under the page's colours
 async function variablesEntry(page: Page): Promise<void> {
   const colours = await section(page, 'Colours');
-  await colours.getByRole('button', { name: 'All variables…' }).click();
+  const all = colours.getByRole('button', { name: 'All variables…' });
+  await (await shown(page, all, 'Names of the colours')).click();
 }
 
 test('makes a variables page from New page, its icon in the tree, undone by Ctrl+Z', async ({

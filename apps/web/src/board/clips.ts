@@ -118,6 +118,23 @@ function clipRadius(
 }
 
 /**
+ * frameCorners
+ *
+ * Args:    frame: a frame
+ * Returns: its corners' radii as they are drawn, in board units
+ */
+export function frameCorners(
+  frame: Pick<BrickFields, 'x' | 'y' | 'width' | 'height' | 'look'> & {
+    styleMore?: string | undefined;
+  },
+): Corners {
+  const asked = parseStyle(frame.styleMore).corners;
+  const one = asked ? 0 : clipRadius(frame, frame.look ?? 0);
+
+  return asked ? cornersIn(frame.width, frame.height, asked) : [one, one, one, one];
+}
+
+/**
  * clipHolds
  *
  * Args:    clip: an outline; x, y: a board point
@@ -941,11 +958,7 @@ export class ClipTable {
     styleMore: string | undefined,
   ): void {
     const p = slot * PLACE;
-    const asked = parseStyle(styleMore).corners;
-    const one = asked ? 0 : clipRadius({ x, y, width, height }, look);
-    const [tl, tr, br, bl]: Corners = asked
-      ? cornersIn(width, height, asked)
-      : [one, one, one, one];
+    const [tl, tr, br, bl] = frameCorners({ x, y, width, height, look, styleMore });
 
     if (
       this.places[p] === x &&

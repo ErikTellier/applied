@@ -2,16 +2,12 @@
 // by, and in a calculation, whether it is an input, a step or a result, whether its value is given to the
 // arrows, and whether each arrow may have its own. And the copies of a calculation, each with its inputs
 // (docs/specs/variables-pages.md, item 23).
-//
-// The tolerance and the arrows are Advanced's: Simplified calculates with them all the same, and says so when
-// one is set.
 import type { ReactElement } from 'react';
 import type { VariableSection } from '../../api/lines.js';
 import type { NotebookPage } from '../../api/notebook.js';
 import type { LinePart, Variable, VariableChange } from '../../api/variables.js';
 import { copyLines } from '../../board/blocks.js';
 import { Switch } from '../inspector/controls.js';
-import { useSimplified } from '../shell/mode.js';
 import { TypedField } from './typed-field.js';
 import { nameOf } from '../../board/lines.js';
 
@@ -19,7 +15,7 @@ import { nameOf } from '../../board/lines.js';
  * Tolerance
  *
  * Args:    line: a value given; onSet: its tolerance kept, null for none
- * Returns: the field of what it may be off by; nothing in Simplified for a value without any
+ * Returns: the field of what it may be off by
  */
 export function Tolerance({
   line,
@@ -27,13 +23,7 @@ export function Tolerance({
 }: {
   line: Variable;
   onSet: (tolerance: string | null) => void;
-}): ReactElement | null {
-  const simplified = useSimplified();
-
-  if (simplified && line.tolerance === undefined) {
-    return null;
-  }
-
+}): ReactElement {
   return (
     <section className="line-inspector-section" aria-label="Tolerance">
       <TypedField
@@ -70,7 +60,6 @@ export function CalculationMarks({
   line: Variable;
   onChange: (change: VariableChange) => void;
 }): ReactElement {
-  const simplified = useSimplified();
   const { id, part = 'step', given, perArrow = false } = line;
 
   return (
@@ -93,7 +82,7 @@ export function CalculationMarks({
           ))}
         </select>
       </label>
-      {!simplified && part === 'input' && (
+      {part === 'input' && (
         <Switch
           label="Each arrow may have its own"
           tip="Set on an arrow with the arrow selected: 3 on one, 1 on another"
@@ -103,7 +92,7 @@ export function CalculationMarks({
           }}
         />
       )}
-      {!simplified && part !== 'input' && (
+      {part !== 'input' && (
         <label className="formula-field">
           <span>Given to</span>
           <select

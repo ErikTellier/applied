@@ -41,6 +41,10 @@ export interface InspectorActions {
   onPictureFill?: (file: File) => void;
   /** The crop of the picture selected opened on the board (docs/specs/inspector-looks.md). */
   onCrop?: () => void;
+  /** Several objects put in rows and columns (docs/specs/one-simple-app.md, item 30). */
+  onTidy?: () => void;
+  /** The address of the object selected alone copied (docs/specs/one-simple-app.md, item 26). */
+  onCopyLink?: () => void;
   onPortal?: (action: PortalAction) => void;
   onAlign?: (edge: AlignEdge) => void;
   onDistribute?: (axis: DistributeAxis) => void;
@@ -103,6 +107,7 @@ export const colourOf = (value: Common<number>, edit: Edit): ColourProps => ({
   entries: COLORS,
   palette: 'Colours',
   prefix: 'Colour',
+  tries: 'color',
   set: (paint) => {
     edit('color', paint);
   },
@@ -121,22 +126,3 @@ export const ALIGNS: readonly IconChoice<number>[] = [
 // The presets of a field in percents
 export const percents = (values: readonly number[]): { label: string; value: number }[] =>
   values.map((value) => ({ label: `${value < 0 ? '−' : ''}${String(Math.abs(value))} %`, value }));
-
-/**
- * nearestIndex
- *
- * Args:    values: a preset's values, by index; value: one typed
- * Returns: the index of the value nearest it: the fields whose values are presets still
- *          (arrows' and strokes' widths) take the one nearest what is typed
- */
-export function nearestIndex(values: readonly number[], value: number): number {
-  let best = 0;
-
-  values.forEach((preset, index) => {
-    if (Math.abs(preset - value) < Math.abs((values[best] ?? 0) - value)) {
-      best = index;
-    }
-  });
-
-  return best;
-}

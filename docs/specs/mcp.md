@@ -69,7 +69,8 @@ diagram, in a local notebook with no account.
    command, Claude Desktop among them). Copy setup gives the stdio form, which survives a restart
    of the app (its port changes at each launch).
 3. **The open project.** Agents work on the project open in applied. With applied closed, every
-   call answers "applied is not open: open it and turn agents on (File › Agents)". Opening another
+   call answers "applied is not open: open it and turn agents on" and names the menu
+   under the project's name. Opening another
    project moves the agents to it; a tool's answer names the project it worked on.
 
 ### What an agent can do (the tools)

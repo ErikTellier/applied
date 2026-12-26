@@ -48,6 +48,11 @@ export async function boardFrame(page: Page): Promise<BoardFrame> {
 export async function pressBoardCorner(page: Page): Promise<void> {
   const frame = await boardFrame(page);
   await page.mouse.click(frame.x + 5, frame.y + 5);
+
+  // With nothing chosen before, a click there opens a line to write in: left, empty
+  if ((await page.locator('.writing-line').count()) > 0) {
+    await page.keyboard.press('Escape');
+  }
 }
 
 // The zoom of a wheel with Ctrl: e^(0.002 × px), as board-controls.ts
@@ -144,6 +149,24 @@ function readRow(row: Record<string, SQLOutputValue>): Record<string, unknown> {
   return read;
 }
 
+// The board has its place in the window: the inspector, whose code comes after the board, takes a part of it
+// where it is remembered as shown, and the canvas has then its host's size
+async function laidOut(page: Page): Promise<void> {
+  if (await page.evaluate(() => localStorage.getItem('applied.panel') === 'shown')) {
+    await expect(page.getByRole('complementary', { name: 'Inspector' })).toBeVisible();
+  }
+
+  await expect
+    .poll(async () => {
+      const [host, canvas] = [
+        await boardFrame(page),
+        await page.getByTestId('board-host').locator('canvas').first().boundingBox(),
+      ];
+      return Math.abs(host.width - (canvas?.width ?? 0)) < 1;
+    })
+    .toBe(true);
+}
+
 /**
  * viewAt
  *
@@ -166,6 +189,7 @@ export async function viewAt(
       return stats.chunks > 0 && stats.loadedChunks === stats.chunks && stats.drawn >= E2E_SQUARES;
     })
     .toBe(true);
+  await laidOut(page);
   const size = await boardFrame(page);
 
   // To zoom 100 %, around the centre

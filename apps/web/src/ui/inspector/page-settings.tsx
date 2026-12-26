@@ -35,7 +35,7 @@ import {
   MIN_GRID_STEP,
 } from '../../board/page-look.js';
 import { ColourPicker, cssOf } from '../colour-picker.js';
-import { useSimplified } from '../shell/mode.js';
+import { useShown } from './settings.js';
 import {
   IconButton,
   IconChoices,
@@ -128,7 +128,7 @@ const GRIDS: readonly IconChoice<number>[] = [
  *               list alone (a panel drawn without a board)
  *
  * Returns: the sections Background (and Light or Dark), Grid, Colours, Text styles and Agents;
- *          in Simplified, the first two and the board's Colours section (its swatches alone)
+ *          the first two and the board's Colours section always, the rest once used or asked for
  */
 export function PageSettingsSections({
   settings,
@@ -145,7 +145,7 @@ export function PageSettingsSections({
   light?: boolean;
   colours?: ReactNode;
 }): ReactElement {
-  const simplified = useSimplified();
+  const shows = useShown();
 
   return (
     <>
@@ -195,7 +195,7 @@ export function PageSettingsSections({
           }}
         />
       </Section>
-      {(!simplified || settings.mm !== 1) && (
+      {shows('scale') && (
         <Section title="Scale">
           <Row>
             <NumberField
@@ -215,26 +215,24 @@ export function PageSettingsSections({
         </Section>
       )}
       {colours}
-      {!simplified && (
-        <>
-          {colours === undefined && <Colours settings={settings} set={set} />}
-          <TextStyles settings={settings} set={set} />
-          <Section title="Agents">
-            <div className="insp-row insp-switch-row">
-              <span>Through MCP</span>
-              <span className="insp-grow" />
-              <button
-                type="button"
-                data-agents-opener=""
-                className="insp-field insp-button-field insp-agents"
-                title="What agents may do in this notebook"
-                onClick={onAgents}
-              >
-                {agents === undefined ? 'Agents…' : MODES[agents]}
-              </button>
-            </div>
-          </Section>
-        </>
+      {colours === undefined && <Colours settings={settings} set={set} />}
+      {shows('textStyles') && <TextStyles settings={settings} set={set} />}
+      {shows('agents') && (
+        <Section title="Agents">
+          <div className="insp-row insp-switch-row">
+            <span>Through MCP</span>
+            <span className="insp-grow" />
+            <button
+              type="button"
+              data-agents-opener=""
+              className="insp-field insp-button-field insp-agents"
+              title="What agents may do in this notebook"
+              onClick={onAgents}
+            >
+              {agents === undefined ? 'Agents…' : MODES[agents]}
+            </button>
+          </div>
+        </Section>
       )}
     </>
   );

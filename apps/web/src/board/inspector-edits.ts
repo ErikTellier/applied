@@ -36,6 +36,7 @@ import {
   SIZING_FILL,
   SIZING_FIXED,
   SIZING_HUG,
+  SHAPE_GRID,
 } from '@applied/contracts/brick';
 import type { BrickFields } from '@applied/contracts/change';
 import { formatStyle, parseStyle } from '@applied/contracts/style-more';
@@ -85,14 +86,7 @@ import type { PictureProperty } from './shadow-edits.js';
 import { pointsOf } from './stroke-shape.js';
 import { refitted } from './refit.js';
 import { fitBox, fitFreeText, textHeight, type Measure } from './text-layout.js';
-import {
-  CLICK_HEIGHT,
-  CLICK_WIDTH,
-  DIAMOND_CLICK_HEIGHT,
-  DIAMOND_CLICK_WIDTH,
-  ELLIPSE_CLICK_HEIGHT,
-  ELLIPSE_CLICK_WIDTH,
-} from './creation.js';
+import { CLICK_SIZES } from './click-sizes.js';
 import { LINE_STYLES, linesOf, stylesOf, toggleAll, type LineStyle } from './rich-edits.js';
 
 /** How far a copy lies from its brick, right and down, in board units: a step of the dots. */
@@ -172,6 +166,9 @@ export type InspectorProperty =
   | 'arrowTextPx'
   | 'follows'
   | 'form'
+  // Of a small table's cells chosen (grid-desk.ts)
+  | 'cellFill'
+  | 'cellAlign'
   | 'absolute'
   | 'clip'
   | FontProperty
@@ -389,13 +386,6 @@ const DOT_SIDE = 16;
 
 // The shapes the Shape place turns into one another; a note, a free text, a frame keep theirs
 const BOXES: ReadonlySet<number> = new Set([SHAPE_RECTANGLE, SHAPE_ELLIPSE, SHAPE_DIAMOND]);
-
-// The size a brick leaving a dot takes: a click's, of its new shape (creation.ts)
-export const CLICK_SIZES: Readonly<Record<number, { width: number; height: number }>> = {
-  [SHAPE_RECTANGLE]: { width: CLICK_WIDTH, height: CLICK_HEIGHT },
-  [SHAPE_ELLIPSE]: { width: ELLIPSE_CLICK_WIDTH, height: ELLIPSE_CLICK_HEIGHT },
-  [SHAPE_DIAMOND]: { width: DIAMOND_CLICK_WIDTH, height: DIAMOND_CLICK_HEIGHT },
-};
 
 // Whether a brick is a dot: a pill of DOT_SIDE a side
 const isDot = (fields: Pick<BrickFields, 'shape' | 'look' | 'width' | 'height'>): boolean =>
@@ -725,8 +715,10 @@ export function layoutBoxEdits(
 
     const wide = property === 'width' || property === 'widthRatio';
 
-    // A free text's height is its text's
-    if (free && !wide) {
+    const grid = fields.shape === SHAPE_GRID;
+
+    // A free text's height is its text's, a small table's its rows'
+    if ((free || grid) && !wide) {
       continue;
     }
 
@@ -736,7 +728,7 @@ export function layoutBoxEdits(
     const side = held(value);
     const ratio =
       fields.shape === SHAPE_ICON ||
-      (!free && (property === 'widthRatio' || property === 'heightRatio'));
+      (!free && !grid && (property === 'widthRatio' || property === 'heightRatio'));
     let width = wide ? side : fields.width;
     let height = wide ? fields.height : side;
 
@@ -763,6 +755,10 @@ export function layoutBoxEdits(
       );
     }
 
+    if (grid) {
+      height = refitted(fields, { ...fields, width }, measure).height ?? height;
+    }
+
     if (width === fields.width && height === fields.height) {
       continue;
     }
@@ -778,7 +774,7 @@ export function layoutBoxEdits(
           fields,
           parentOf(key),
           width !== fields.width,
-          !free && height !== fields.height,
+          !free && !grid && height !== fields.height,
         ),
       },
     });
@@ -1176,6 +1172,9 @@ export function inspectorEdits(
       // A picture takes its border, its colour and its angle alone (docs/specs/images.md)
       (fields.shape === SHAPE_IMAGE && property !== 'border' && property !== 'borderWidth') ||
       (property === 'shape' && value === SHAPE_IMAGE) ||
+      // A small table keeps its shape, its columns have their own alignments
+      (fields.shape === SHAPE_GRID && (property === 'shape' || property === 'align')) ||
+      (property === 'shape' && value === SHAPE_GRID) ||
       // An icon takes its colour alone; no shape becomes one (docs/specs/icon-library.md)
       fields.shape === SHAPE_ICON ||
       (property === 'shape' && value === SHAPE_ICON)
@@ -1228,6 +1227,12 @@ export function inspectorEdits(
       );
       change.width = box.width;
       change.height = box.height;
+      changes.push({ op: 'update', id: target(key), fields: change });
+      continue;
+    }
+
+    if (fields.shape === SHAPE_GRID) {
+      Object.assign(change, refitted(fields, { ...fields, ...change }, measure));
       changes.push({ op: 'update', id: target(key), fields: change });
       continue;
     }
@@ -1304,6 +1309,9 @@ function colourChange(
 // The Angle row's changes (docs/specs/rotation.md, Key functionality 5): 'angle' gives each brick
 // but a frame that angle; 'turnBy' turns the whole set by that much about the centre of the box
 // that holds it, a frame's centre moving round without turning it
+// What is never turned: a frame and a small table
+const STANDING: readonly number[] = [SHAPE_FRAME, SHAPE_GRID];
+
 function turnEdits(
   bricks: readonly Picked[],
   property: 'angle' | 'turnBy',
@@ -1315,7 +1323,7 @@ function turnEdits(
     const angle = normalAngle(value);
 
     for (const { key, fields } of bricks) {
-      if (fields.shape !== SHAPE_FRAME && fields.angle !== angle) {
+      if (!STANDING.includes(fields.shape) && fields.angle !== angle) {
         changes.push({ op: 'update', id: target(key), fields: { angle } });
       }
     }
@@ -1346,7 +1354,7 @@ function turnEdits(
       fields: {
         x: next.x,
         y: next.y,
-        angle: fields.shape === SHAPE_FRAME ? fields.angle : next.angle,
+        angle: STANDING.includes(fields.shape) ? fields.angle : next.angle,
       },
     });
   }

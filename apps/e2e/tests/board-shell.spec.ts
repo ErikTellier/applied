@@ -41,7 +41,7 @@ import { dockTool } from '../support/commands.js';
 import { folderRows, pageRows, tree } from '../support/tree.js';
 
 // The design's values (board-grid.ts; whiteboard-shell.md, item 1: the tree 280 px wide, the
-// inspector as well; layers-and-modes.md, item 8: the top bar 52 px high, as the panels' headers; item 7: the zoom at the board's top right)
+// inspector as well; layers-and-modes.md, item 8: the top bar 52 px high, as the panels' headers; one-simple-app.md, item 2: the zoom in it)
 const DOT = 0xd5d9df;
 const GRID_STEP = 20;
 
@@ -54,8 +54,8 @@ const OTHER_PAGE_MS = 3_000;
 const TREE_WIDTH = 280;
 const TOP_BAR_HEIGHT = 52;
 const INSPECTOR_WIDTH = 280;
-// How far from the board's top right corner the zoom's pill may sit, in px
-const ZOOM_CORNER_PX = 40;
+// How far from the board's right side the zoom may end, in px: the panel's button is after it
+const ZOOM_CORNER_PX = 60;
 
 const savedState = (page: Page) => tree(page).locator('.page-tree-save');
 const inspectorPanel = (page: Page) => page.getByRole('complementary', { name: 'Inspector' });
@@ -151,13 +151,11 @@ test('shows the tree, the top bar, the dock, the inspector and the zoom where th
     inspectorPanel(page).getByRole('button', { name: 'Hide the inspector (Ctrl+I)' }),
   ).toBeVisible();
 
-  // No ribbon, no tab (acceptance criterion 1); the dock's four blocks, Select pressed
+  // No ribbon, no tab (acceptance criterion 1); one dock of six tools (one-simple-app.md, item 4), Select pressed
   await expect(page.getByRole('tab')).toHaveCount(0);
-  for (const name of ['Insert', 'Move and draw', "The page's tools", 'Note']) {
-    await expect(page.getByRole('toolbar', { name, exact: true })).toBeVisible();
-  }
+  await expect(page.getByRole('toolbar', { name: 'Tools' }).getByRole('button')).toHaveCount(6);
   await expect(dockTool(page, 'Select (V)')).toHaveAttribute('aria-pressed', 'true');
-  await expect(dockTool(page, 'Shapes (R, O, D)')).toHaveAttribute('aria-pressed', 'false');
+  await expect(dockTool(page, 'Shape (R, O, D)')).toHaveAttribute('aria-pressed', 'false');
 
   // The tree hidden from its header, shown again from the top bar, whose button is there only then
   const show = page.getByRole('button', { name: 'Show the tree (Ctrl+Shift+\\)' });
@@ -175,14 +173,13 @@ test('shows the tree, the top bar, the dock, the inspector and the zoom where th
     DEFAULT_PAGE_TITLE,
   );
 
-  // The zoom's pill at the board's top right (whiteboard-shell.md, item 7)
+  // The zoom at the end of the top bar, over the board's right (one-simple-app.md, item 2)
   const pill = page.getByRole('button', { name: 'Zoom 100%, menu' });
   const zoom = await pill.boundingBox();
   const right = (zoom?.x ?? 0) + (zoom?.width ?? 0);
   expect(right).toBeLessThanOrEqual(size.x + size.width);
   expect(right).toBeGreaterThan(size.x + size.width - ZOOM_CORNER_PX);
-  expect(zoom?.y ?? 0).toBeGreaterThanOrEqual(size.y);
-  expect(zoom?.y ?? 0).toBeLessThan(size.y + ZOOM_CORNER_PX);
+  expect(zoom?.y ?? 0).toBeLessThan(TOP_BAR_HEIGHT);
   await expect(pill).toHaveText('100%');
 
   // At 100%, a dot on the grid's point, the board's background half a step away
@@ -212,7 +209,7 @@ test('draws a brick by a click and by a drag, its text typed at once, on every p
     // A click: a brick of 176 × 72 centred on it, selected, its text open at once
     const click = at(corner.x - 200, corner.y);
     await page.keyboard.press('r');
-    await expect(dockTool(page, 'Shapes (R, O, D)')).toHaveAttribute('aria-pressed', 'true');
+    await expect(dockTool(page, 'Shape (R, O, D)')).toHaveAttribute('aria-pressed', 'true');
     await page.mouse.click(click.x, click.y);
     await page.keyboard.type(texts[0] ?? '');
     await expect(page.locator('textarea.brick-text-field')).toHaveValue(texts[0] ?? '');
@@ -364,8 +361,8 @@ test.describe('an empty board', () => {
     await page.waitForFunction(() => (window as unknown as Hooks).__board !== undefined);
     const size = await boardFrame(page);
 
-    await expect(page.getByText(/An empty whiteboard\. Draw with the tools below/)).toBeVisible();
-    await expect(dockTool(page, 'Shapes (R, O, D)')).toBeVisible();
+    await expect(page.getByText(/An empty whiteboard\. Click anywhere and write/)).toBeVisible();
+    await expect(dockTool(page, 'Shape (R, O, D)')).toBeVisible();
     expect((await readStats(page)).scale).toBe(1);
 
     // The first brick, drawn by a click left of the hint

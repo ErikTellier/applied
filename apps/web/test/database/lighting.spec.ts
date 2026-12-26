@@ -109,9 +109,6 @@ describe('the desk', () => {
   beforeEach(async () => {
     page = await opened();
   });
-  afterEach(() => {
-    vi.unstubAllGlobals();
-  });
 
   it('lights a role until something is selected on the board', async () => {
     const { desk, tables, selection } = page;

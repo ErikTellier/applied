@@ -7,12 +7,16 @@
 // and the vertex shader turns it about that centre. A rich text's rows (docs/specs/rich-text.md)
 // are written each in its face and size, a bullet's mark before its text, a divider as the font's
 // solid patch stretched across the room, as an underline and the rule through a line are. The space a
-// look adds between its letters (docs/specs/inspector-looks.md, item 13) moves the pen.
+// look adds between its letters (docs/specs/inspector-looks.md, item 13) moves the pen. A checkbox and the ground of
+// a link (docs/specs/one-simple-app.md, items 23 and 24) are one quad each, whose shape the shader draws.
 import { toneOf } from '@applied/contracts/rich-text';
 import type { SetFormula } from '@applied/contracts/set-formula';
 import {
   BULLET,
+  CHECK_SIDE,
   DIVIDER_THICKNESS,
+  LINK_PAD,
+  LINK_TALL,
   lineStart,
   rowStart,
   ruleThickness,
@@ -22,6 +26,14 @@ import {
   UNDERLINE_DROP,
 } from './text-layout.js';
 import { MATH_FACE } from './text-faces.js';
+import {
+  MARK_BLUE,
+  MARK_EMPTY,
+  MARK_GREY,
+  MARK_GROUND,
+  MARK_STEP,
+  MARK_TICKED,
+} from './text-marks.js';
 
 /**
  * Glyph
@@ -76,6 +88,14 @@ export const GLYPH_CLIP = 12;
 /** The step of the colour in a glyph's u0. */
 export const COLOR_STEP = 2;
 
+/** What is added to a glyph's colour for a fill's paint, and for a line's drawn lighter, in place of a
+ * text's shade: a small table's (docs/specs/one-simple-app.md, item 21). */
+export const FILLS_INK = 1024;
+export const LINES_INK = 1280;
+
+/** How much of its colour a small table's line between its cells keeps. */
+export const LINES_FADE = 0.4;
+
 /** The step of the atlas's page in a glyph's v0 (docs/specs/typography.md): PAGE_STEP times its page
  * above its coordinate on it, which lies from 0 to 1. */
 export const PAGE_STEP = 2;
@@ -123,6 +143,8 @@ export function titleTurn(title: TitleAnchor): number {
  *   - angle:    how far the brick is turned about its centre, in turns (docs/specs/rotation.md)
  *   - title:    a frame's title: its glyphs carry its anchor, grown by the shader
  *   - clip:     the slot of the frame the brick is drawn within (clips.ts), 0 for none
+ *   - lines:    the colour of a small table's lines, its text's when left out
+ *   - border:   the width of its border, in board units
  *
  * Returns: the glyphs written
  */
@@ -137,6 +159,8 @@ export function writeGlyphs(
   angle = 0,
   title?: TitleAnchor,
   clip = 0,
+  lines = color,
+  border = 0,
 ): number {
   if (layout.rows) {
     return writeRows(
@@ -151,10 +175,12 @@ export function writeGlyphs(
       angle,
       title,
       clip,
+      lines,
+      border,
     );
   }
 
-  const { lines, fontSize, lineHeight } = layout;
+  const { fontSize, lineHeight } = layout;
   // A plain text's lines are in one face, its brick's font (docs/specs/typography.md)
   const face = layout.face ?? 0;
   const spacing = layout.spacing ?? 0;
@@ -163,11 +189,11 @@ export function writeGlyphs(
   let baseline =
     centreY +
     layout.offsetY -
-    (lines.length * lineHeight) / 2 +
+    (layout.lines.length * lineHeight) / 2 +
     (lineHeight + centring(font, face) * fontSize) / 2;
   let written = 0;
 
-  for (const line of lines) {
+  for (const line of layout.lines) {
     const characters = Array.from(line);
     const width =
       (characters.reduce((sum, c) => sum + (font.glyphOf(c, face)?.advance ?? 0), 0) +
@@ -233,6 +259,8 @@ function writeRows(
   angle: number,
   title: TitleAnchor | undefined,
   clip: number,
+  lines: number,
+  border: number,
 ): number {
   const last = rows[rows.length - 1];
   // The block's height: the layout's, or its last row's bottom
@@ -257,6 +285,13 @@ function writeRows(
     out.push(anchorX, anchorY, turn, clip);
     written += 1;
   };
+
+  // A small table's fills and lines, under its words (grid-layout.ts)
+  for (const rect of font.solid ? (layout.rects?.(border) ?? []) : []) {
+    ink = rect.line ? LINES_INK + lines : FILLS_INK + rect.paint;
+    /* v8 ignore next */
+    quad(centreX + rect.x, centreY + rect.y, rect.width, rect.height, font.solid ?? NONE);
+  }
 
   // A formula set as on paper: each letter at its place, its rules of the solid patch
   const writeSet = (set: SetFormula, size: number, start: number, baseline: number): void => {
@@ -335,6 +370,17 @@ function writeRows(
       (row.lead ?? 0) +
       ((row.band ?? row.height) + centring(font, row.face) * size) / 2;
     const start = rowStart(row, centreX, layout);
+    // The middle of the words' line, which a square and a link's ground are centred on
+    const middle = top + row.top + (row.lead ?? 0) + (row.band ?? row.height) / 2;
+
+    const mark = (kind: number, tint: number, x: number, width: number, height: number): void => {
+      if (font.solid) {
+        const was = ink;
+        ink = tint + kind * MARK_STEP;
+        quad(x, middle - height / 2, width, height, font.solid);
+        ink = was;
+      }
+    };
 
     const writeText = (text: string, from: number): void => {
       let pen = from;
@@ -371,9 +417,33 @@ function writeRows(
       writeText(BULLET, start);
     }
 
+    if (row.check !== undefined) {
+      const [kind, tint] = row.check ? [MARK_TICKED, MARK_BLUE] : [MARK_EMPTY, MARK_GREY];
+      mark(kind, tint, start, CHECK_SIDE * size, CHECK_SIDE * size);
+    }
+
     if (row.parts) {
-      for (const { text, x, set, size: own } of row.parts) {
-        if (set) {
+      for (const { text, x, width, set, size: own, link } of row.parts) {
+        if (link) {
+          const from = start + row.indent + x;
+          const pad = link.web ? 0 : LINK_PAD * size;
+          const was = ink;
+          ink = link.gone ? MARK_GREY : MARK_BLUE;
+
+          if (!link.web) {
+            mark(MARK_GROUND, ink, from, width, LINK_TALL * size);
+          }
+
+          writeText(text, from + pad);
+
+          if (font.solid && (link.web || link.gone)) {
+            const rule = ruleThickness(size);
+            const under = link.gone ? -STRIKE_RISE * size - rule / 2 : UNDERLINE_DROP * size;
+            quad(from + pad, baseline + under, width - 2 * pad, rule, font.solid);
+          }
+
+          ink = was;
+        } else if (set) {
           writeSet(set, own, start + row.indent + x, baseline);
         } else {
           writeText(text, start + row.indent + x);

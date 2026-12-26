@@ -12,6 +12,7 @@
 import { readFileSync } from 'node:fs';
 import { FONT_FAMILIES, fontOf } from '@applied/contracts/brick';
 import { expect, test } from '../support/test.js';
+import { ask } from '../support/inspector.js';
 import { viewAt, zoomTo } from '../support/board-view.js';
 import { readStats } from '../support/stats.js';
 import { brick, create, emptyCorner, fieldsOn, onScreen, remove } from '../support/test-bricks.js';
@@ -206,6 +207,7 @@ test('sets the family, the weight and the line height from the inspector', async
     const panel = page.getByRole('region', { name: 'Text' });
     const element = page.locator(`.brick-text[data-key="#${String(id)}"]`);
 
+    await ask(page, 'Font');
     await panel.getByRole('button', { name: 'Font: Inter' }).click();
     await page.getByRole('menuitemradio', { name: 'Font Source Serif 4' }).click();
     await panel.getByRole('button', { name: 'Weight: Regular' }).click();
@@ -214,6 +216,7 @@ test('sets the family, the weight and the line height from the inspector', async
     await expect(element).toHaveCSS('font-weight', '600');
 
     // 200 %: four lines of 28 and the padding, the box grown to them; Auto: as it was
+    await ask(page, 'Line height');
     const height = panel.getByRole('textbox', { name: 'Line height' });
     await expect(height).toHaveValue('Auto');
     await height.fill('200');

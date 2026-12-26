@@ -38,7 +38,6 @@ import {
   ChangesRefused,
   fetchArrows,
   fetchDescriptionSince,
-  postChanges,
   type BoardDescription,
   type ChunkPlace,
 } from '../api/client.js';
@@ -92,7 +91,8 @@ import { BoardGrid } from './board-grid.js';
 import type { NotebookPage } from '../api/notebook.js';
 import { ARROWS, DRAW, END, LAYOUT, PLOTS, REST, TEXTS, UPLOADS, probe } from '../session/probe.js';
 import { DEFAULT_LOOK, mix, pageLook, type PageLook } from './page-look.js';
-import { plotCode, surfaceCode, withPlots } from './plot-code.js';
+import type { LinkPages } from './link-list.js';
+import { plotCode, surfaceCode, untilLoaded, withPlots } from './plot-code.js';
 import { BoardTexts } from './board-texts.js';
 import { cutPreview, loadPreview } from './board-tiles.js';
 import { installBrickFont, type BrickFont } from './brick-font.js';
@@ -112,6 +112,7 @@ import { boardPrograms } from './board-programs.js';
 import { boardStyles } from './styles-glsl.js';
 import { brickAt, bricksMeeting, bricksWithin, type Hit, type HitSource } from './hit-test.js';
 import type { ClipTable } from './clips.js';
+import { Saver } from './leaving.js';
 import { LiveLayer, writeLiveInstance } from './live-layer.js';
 import type { Rect } from './rect.js';
 import { Creation } from './creation.js';
@@ -126,7 +127,7 @@ import { SelectionOverlay } from './selection-overlay.js';
 import { History } from './history.js';
 import { HtmlTexts, type TextsMode } from './html-texts.js';
 import type { BlockDesk } from './blocks.js';
-import { TextEditor } from './text-editor.js';
+import type { TextEditor } from './text-editor.js';
 import type { Measure } from './text-layout.js';
 import { unturned } from './rotation.js';
 import { ENTER_FADE_MS, InsideTable, spaceOf } from './insides.js';
@@ -385,12 +386,19 @@ export class BoardRenderer {
   isRead: (brick: number) => boolean = () => false;
   /** Called when what the shell shows may have changed: the description, the saving's state. */
   onShell: () => void = () => undefined;
+  /** Called once a frame is drawn, which happens only when something changed: what stands over the
+   * board follows it (docs/specs/one-simple-app.md, C). Not for a picture taken aside. */
+  onDrawn: () => void = () => undefined;
   /** Called when the selection changes (the inspector follows it). */
   onSelection: () => void = () => undefined;
   private readonly overlay: SelectionOverlay;
   // The field a brick's text is written in (docs/specs/text-editing.md), once the canvas is in
   // the page; the font that measures the texts, once loaded
+  private readonly saver: Saver;
   private textEditor: TextEditor | undefined;
+  private gone = false;
+  /** What "@" lists in a text, given by the engine as it starts. */
+  linkPages: LinkPages | undefined;
   /** The blocks that calculate (docs/specs/formulas.md), given by the engine. */
   blocks: BlockDesk | undefined;
 
@@ -398,6 +406,10 @@ export class BoardRenderer {
   private htmlTexts: HtmlTexts | undefined;
   // While a snapshot is drawn the GPU draws the texts, which the browser's are not part of
   private gpuTexts = false;
+  // While a picture is taken aside (picture): neither the dots, the selection nor onDrawn, and
+  // whether all it shows was there
+  private aside = false;
+  private settled = false;
   private chunksVersion = 0;
   // The dots under the board (docs/specs/interface-shell.md), made once PixiJS is initialised
   private grid: BoardGrid | undefined;
@@ -441,8 +453,9 @@ export class BoardRenderer {
     this.pending = [...board.chunks];
     this.previewRev = board.preview.rev;
     this.live = new LiveLayer();
+    this.saver = new Saver(() => this.board.version);
     this.editor = new BoardEditor(this.live, (changes, parts, links, arrows) =>
-      postChanges(this.board.version, changes, parts, links, arrows).then(
+      this.saver.send(changes, parts, links, arrows).then(
         (answer) => {
           // A box read by a formula: what it gives is asked for now, not at the next tick
           if (changes.some((change) => 'id' in change && this.isRead(change.id))) {
@@ -454,6 +467,7 @@ export class BoardRenderer {
         (error: unknown) => {
           // The board was seeded again: the page starts over with the new one
           if (error instanceof ChangesRefused && error.status === 409) {
+            this.editor.stop();
             window.location.reload();
           }
 
@@ -603,7 +617,8 @@ export class BoardRenderer {
     return this.board;
   }
 
-  /** The field a brick's text is written in: the Lines row styles its lines (rich-text.md). */
+  /** The field a brick's text is written in: the Lines row styles its lines (rich-text.md); undefined until its
+   * code, fetched as the board starts, is there. */
   get textField(): TextEditor | undefined {
     return this.textEditor;
   }
@@ -630,51 +645,108 @@ export class BoardRenderer {
     return this.live;
   }
 
+  /** A number that changes with what the board holds: its edits and its chunks. */
+  get revision(): number {
+    return this.live.edits + this.chunksVersion;
+  }
+
+  /** The chunks put on the GPU so far. */
+  get chunksRevision(): number {
+    return this.chunksVersion;
+  }
+
+  /** The colour behind the board now, 0xRRGGBB. */
+  get ground(): number {
+    return this.background;
+  }
+
   /**
-   * snapshot
+   * picture
    *
-   * Args:    rect: a part of the canvas, in CSS pixels
-   * Returns: that part as it is drawn now, the frame drawn first, in a canvas of its own at the
-   *          device's pixels; undefined before the board is shown
-   * Purpose: what Play keeps of a screen while the next comes (docs/specs/variables-and-prefabs.md,
-   *          item 33): the drawing buffer is read in the task it is drawn in, before it is shown
+   * Args:    box: a part of the plane, on any page; width: the picture's, in its own pixels; around:
+   *          what is set before it is drawn and put back after, for a Play's scrolls and variants
+   * Returns: that part drawn aside, as the board draws it but without the dots nor the selection, its
+   *          texts by the GPU, and whether all it shows was there: a picture, an icon, a font or the
+   *          bricks may still be loading, and it is to be asked for again; undefined before the board
+   *          is shown
+   * Purpose: what a Play shows in a frame and what is downloaded (docs/specs/one-simple-app.md, C). The
+   *          board's own canvas is lent for it, a part of PICTURE_SIDE at a time so that any size is
+   *          exact, then the frame shown is drawn again in the same task: nobody sees it
    */
-  snapshot(rect: Rect): HTMLCanvasElement | undefined {
-    if (!this.ready) {
+  picture(
+    box: Rect,
+    width: number,
+    around: (draw: () => void) => void = (draw) => {
+      draw();
+    },
+  ): { canvas: HTMLCanvasElement; settled: boolean } | undefined {
+    if (!this.ready || this.asleep) {
       return undefined;
     }
 
+    const { view } = this;
+    const { width: screenWidth, height: screenHeight } = this.viewport;
+    const ratio = this.gl.resolution;
+    const scale = width / (box.maxX - box.minX);
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = Math.max(1, Math.round((box.maxY - box.minY) * scale));
+    const context = canvas.getContext('2d');
+    // The canvas lent as it is when the picture fits in it: a size changed is a buffer made again
+    const fits =
+      ratio === 1 && canvas.width <= screenWidth && canvas.height <= Math.floor(screenHeight);
+    const across = fits ? screenWidth : Math.min(PICTURE_SIDE, canvas.width);
+    const down = fits ? screenHeight : Math.min(PICTURE_SIDE, canvas.height);
+    // Set in the function below, which the type checker does not follow
+    let settled = true as boolean;
+    this.aside = true;
     this.gpuTexts = true;
 
     try {
-      this.draw();
+      if (!fits) {
+        this.gl.resize(across, down, 1);
+      }
+
+      around(() => {
+        for (let y = 0; y < canvas.height; y += down) {
+          for (let x = 0; x < canvas.width; x += across) {
+            this.view = {
+              centerX: box.minX + (x + across / 2) / scale,
+              centerY: box.minY + (y + down / 2) / scale,
+              scale,
+            };
+            this.draw();
+            settled &&= this.settled;
+            context?.drawImage(this.gl.canvas, x, y);
+          }
+        }
+      });
     } finally {
       this.gpuTexts = false;
-      // The next frame is the browser's texts again
-      this.requestFrame();
+
+      if (!fits) {
+        this.gl.resize(screenWidth, screenHeight, ratio);
+      }
+
+      this.view = view;
+      this.draw();
+      this.aside = false;
     }
 
-    const ratio = this.gl.resolution;
-    const copy = document.createElement('canvas');
-    const width = Math.max(1, Math.round((rect.maxX - rect.minX) * ratio));
-    const height = Math.max(1, Math.round((rect.maxY - rect.minY) * ratio));
-    copy.width = width;
-    copy.height = height;
-    copy
-      .getContext('2d')
-      ?.drawImage(
-        this.gl.canvas,
-        Math.round(rect.minX * ratio),
-        Math.round(rect.minY * ratio),
-        width,
-        height,
-        0,
-        0,
-        width,
-        height,
-      );
+    return { canvas, settled: settled && this.loadedWithin(box) };
+  }
 
-    return copy;
+  // Whether all that the frame just drawn shows was there to be drawn
+  private allThere(more: boolean): boolean {
+    return (
+      !more &&
+      this.arrived.length === 0 &&
+      !this.images.busy &&
+      !this.icons.busy &&
+      (!this.fontAsked || this.brickFont?.faces.complete === true) &&
+      (!this.effectsAsked || this.effects !== undefined) &&
+      (!this.backdropAsked || this.backdrop?.ready === true)
+    );
   }
 
   /**
@@ -756,17 +828,37 @@ export class BoardRenderer {
     this.requestFrame();
   }
 
+  /** Whether something is not saved that the page's last request may not save either (leaving.ts). */
+  get asksToStay(): boolean {
+    return this.saver.asks(this.editor.leaving(), this.editor.retrying);
+  }
+
+  /**
+   * leave
+   *
+   * Purpose: the page goes: it is sent in one last request, and nothing after it (leaving.ts)
+   */
+  leave(): void {
+    const leaving = this.editor.leaving();
+    this.editor.stop();
+
+    if (leaving) {
+      this.saver.leave(leaving);
+    }
+  }
+
   /**
    * destroy
    *
    * Purpose: stops the loads and the worker, removes the canvas, frees the GPU's resources
    */
   destroy(): void {
+    this.gone = true;
     this.stopCounting();
     this.textEditor?.destroy();
     this.htmlTexts?.destroy();
     this.stopLoads();
-    this.editor.stop();
+    this.leave();
     window.clearInterval(this.syncTimer);
     this.observer?.disconnect();
     this.stopDensity?.();
@@ -907,19 +999,36 @@ export class BoardRenderer {
 
     // Over the canvas, under the text field and the cards
     this.htmlTexts = new HtmlTexts(this.host, this.gl.canvas.nextSibling);
-    this.textEditor = new TextEditor(
-      this.host,
-      this.gl.canvas,
-      this.selection,
-      this.editor,
-      this.editor.arrows,
-      () => this.measure,
-      () => this.blocks,
-    );
-    // The Lines row follows the caret in the text written (docs/specs/rich-text.md, item 5)
-    this.textEditor.onCaret = () => {
-      this.onSelection();
-    };
+    // Outside the first script: a text opened before it came has its field as soon as it does
+    const { canvas } = this.gl;
+    void untilLoaded(
+      () => import('./text-editor.js'),
+      () => {
+        // Nowhere to write: the text is closed, and the board has its keys
+        this.selection.close();
+      },
+    ).then((code) => {
+      if (this.gone) {
+        return;
+      }
+
+      const field = new code.TextEditor(
+        this.host,
+        canvas,
+        this.selection,
+        this.editor,
+        this.editor.arrows,
+        () => this.measure,
+        () => this.blocks,
+      );
+      field.links.pages = this.linkPages;
+      // The Lines row follows the caret in the text written (docs/specs/rich-text.md, item 5)
+      field.onCaret = () => {
+        this.onSelection();
+      };
+      this.textEditor = field;
+      this.requestFrame();
+    });
     // The depth test passes when nearer or equal: each brick over those before it, each text over
     // its own brick (depth.ts); PixiJS never sets the function itself
     const context = this.gl.gl;
@@ -1013,6 +1122,8 @@ export class BoardRenderer {
   // emptied gone, the new preview asked for, the other pages' changes drawn
   private applyBoard(board: BoardDescription): void {
     if (board.version !== this.board.version) {
+      // What is not saved yet was made on a board that is no more
+      this.editor.stop();
       window.location.reload();
       return;
     }
@@ -1515,7 +1626,18 @@ export class BoardRenderer {
     const drawCalls = drawn.calls;
     this.styled.holdBack();
     this.effects?.holdBack();
-    this.renderStage(viewport);
+
+    if (this.gpuTexts && this.aside && this.grid) {
+      this.settled = this.allThere(more);
+      this.grid.mesh.renderable = false;
+      this.overlay.layer.renderable = false;
+      this.renderStage(viewport);
+      this.grid.mesh.renderable = true;
+      this.overlay.layer.renderable = true;
+    } else {
+      this.renderStage(viewport);
+    }
+
     this.stats.drawCalls = drawCalls;
     this.stats.liveBricks = this.editor.live;
     this.stats.pendingChanges = this.editor.pending;
@@ -1534,6 +1656,10 @@ export class BoardRenderer {
     // beyond this frame's budget) drawn at the next one
     if (this.arrived.length > 0 || more || this.editor.arrows.working) {
       this.requestFrame();
+    }
+
+    if (!this.aside) {
+      this.onDrawn();
     }
   }
 
@@ -2549,6 +2675,9 @@ export class BoardRenderer {
 }
 
 const NO_RECTS: readonly Rect[] = [];
+
+// The side of the parts a picture is drawn in, in pixels: every graphics card holds it
+const PICTURE_SIDE = 2_048;
 
 /**
  * boundsOf

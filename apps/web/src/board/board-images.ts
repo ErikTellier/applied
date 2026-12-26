@@ -389,6 +389,11 @@ export class BoardImages {
     return (this.flatCount > 0 ? 1 : 0) + this.texturedCount + this.fills.end();
   }
 
+  /** Whether a picture of the last frame is still to come. */
+  get busy(): boolean {
+    return this.cache.busy;
+  }
+
   /** The textures held, in bytes. */
   get textureBytes(): number {
     return this.cache.bytes;

@@ -72,10 +72,11 @@ use crate::brick::{
     BORDER_WIDTHS, Bricks, DASH_DOTTED, FIRST_BOARD_COLOR, MAX_ALIGN, MAX_BRICK_SIDE, MAX_FONT,
     MAX_IMAGE_FIT, MAX_INSIDE_ID, MAX_INSIDE_SCALE, MAX_ORDER, MAX_PAINT, MAX_SHAPE,
     MAX_TEXT_LENGTH, MAX_USUAL_SIDE, MIN_INSIDE_SCALE, MIN_STROKE_SIDE, ORDER_STEP, SHAPE_CARD,
-    SHAPE_ENUM, SHAPE_FRAME, SHAPE_IMAGE, SHAPE_STROKE, SHAPE_TABLE, SHAPE_TEXT, TEXT_SIZES,
-    group_rule, has_image_fill, has_stroke_color, is_border_width, is_image_hash, is_line_height,
-    is_shadow, is_sizing, is_text_px,
+    SHAPE_ENUM, SHAPE_FRAME, SHAPE_GRID, SHAPE_IMAGE, SHAPE_STROKE, SHAPE_TABLE, SHAPE_TEXT,
+    TEXT_SIZES, group_rule, has_image_fill, has_stroke_color, is_border_width, is_image_hash,
+    is_line_height, is_shadow, is_sizing, is_text_px,
 };
+use crate::grid::MAX_GRID_LENGTH;
 use crate::layout::{NO_LAYOUT, is_layout};
 use crate::look::{NO_LOOK, is_look, look_rule};
 use crate::numbers::js_round;
@@ -294,6 +295,9 @@ fn point_offsets_at(count: usize, text_length: usize) -> usize {
     (CHUNK_HEADER_BYTES + count * CHUNK_BRICK_BYTES + 4 + text_length).div_ceil(4) * 4
 }
 
+// The alignment no text has, which says a brick is a grid (its columns have their own)
+const GRID_ALIGN: u8 = 0b11;
+
 /// encode_chunk
 ///
 /// Args:
@@ -311,10 +315,15 @@ pub fn encode_chunk(cx: i64, cy: i64, bricks: &Bricks, ids: &[u64]) -> Result<Ve
     }
 
     for (i, text) in bricks.text.iter().enumerate() {
-        if text.chars().count() > MAX_TEXT_LENGTH {
-            return Err(ChunkError(format!(
-                "Brick {i}: a text longer than {MAX_TEXT_LENGTH}."
-            )));
+        // A grid's holds its cells
+        let most = if bricks.shape[i] == SHAPE_GRID {
+            MAX_GRID_LENGTH
+        } else {
+            MAX_TEXT_LENGTH
+        };
+
+        if text.chars().count() > most {
+            return Err(ChunkError(format!("Brick {i}: a text longer than {most}.")));
         }
     }
 
@@ -626,8 +635,11 @@ pub fn encode_chunk(cx: i64, cy: i64, bricks: &Bricks, ids: &[u64]) -> Result<Ve
         let block = shape == SHAPE_TABLE || shape == SHAPE_ENUM;
         let free = shape == SHAPE_TEXT || block;
         let frame = shape == SHAPE_FRAME;
-        let apart = shape >= SHAPE_STROKE;
-        let styled = if block {
+        let grid = shape == SHAPE_GRID;
+        let apart = shape >= SHAPE_STROKE && !grid;
+        let styled = if grid {
+            0
+        } else if block {
             (shape - SHAPE_TABLE) << 1
         } else if free || frame {
             0
@@ -639,7 +651,13 @@ pub fn encode_chunk(cx: i64, cy: i64, bricks: &Bricks, ids: &[u64]) -> Result<Ve
         // A dotted border says dashed in the style, its dots in the extras
         let dashed = u8::from(dashed != 0);
         out[narrow(2) + i] = style_of(border, dashed, 0, styled, hand_sized, rich);
-        out[narrow(3) + i] = lettering_of(text_size, align, free, frame, apart);
+        out[narrow(3) + i] = lettering_of(
+            text_size,
+            if grid { GRID_ALIGN } else { align },
+            free,
+            frame,
+            apart,
+        );
         put_u32(&mut out, offsets_at + i * 4, offset as u32);
         let text = bricks.text[i].as_bytes();
         let texts_at = narrow(4);
@@ -1164,7 +1182,10 @@ pub fn decode_chunk(bytes: &[u8]) -> Result<DecodedChunk, ChunkError> {
         if lettered {
             let lettering = bytes[narrow(3) + i];
             bricks.text_size.push(lettering & 0b111);
-            bricks.align.push((lettering >> 3) & 0b11);
+            let align = (lettering >> 3) & 0b11;
+            bricks
+                .align
+                .push(if align == GRID_ALIGN { 0 } else { align });
             bricks.shape.push(shape_of(style, lettering));
         } else {
             bricks.text_size.push((style >> 3) & 0b11);
@@ -1552,7 +1573,9 @@ fn sized_text(bytes: &[u8], at: usize, wide: bool) -> Option<&[u8]> {
 
 // A brick's shape, from its style and lettering bytes (version 7 on)
 fn shape_of(style: u8, lettering: u8) -> u8 {
-    if lettering & 0b1010_0000 == 0b1010_0000 {
+    if (lettering >> 3) & 0b11 == GRID_ALIGN {
+        SHAPE_GRID
+    } else if lettering & 0b1010_0000 == 0b1010_0000 {
         // Drawn apart and free at once: a table (bits 0) or an enum (bits 2)
         SHAPE_TABLE + ((style >> 6) & 1)
     } else if lettering & 0b1000_0000 != 0 {

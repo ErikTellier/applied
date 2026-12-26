@@ -26,7 +26,7 @@
           "y": -90,
           "width": 1500,
           "height": 30,
-          "text": "Press Ctrl+Shift+A (every setting), Ctrl+Alt+P, then anywhere on the slides. Seven slides, two minutes. Escape stops.",
+          "text": "Press Ctrl+Alt+P, then anywhere on the slides. Seven slides, two minutes. Escape stops.",
           "textSize": 18,
           "color": "#5B6472",
           "align": "left"

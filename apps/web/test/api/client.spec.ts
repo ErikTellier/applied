@@ -18,6 +18,7 @@ import {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 describe('fetchDescription', () => {
@@ -430,21 +431,28 @@ describe('postChanges', () => {
       .spyOn(globalThis, 'fetch')
       .mockResolvedValue(Response.json({ seq: 12, ids: { a: 40 } }));
 
-    expect(await postChanges(4, [{ op: 'delete', id: 3 }])).toEqual({ seq: 12, ids: { a: 40 } });
+    expect(await postChanges(4, { batch: 'page-1', changes: [{ op: 'delete', id: 3 }] })).toEqual({
+      seq: 12,
+      ids: { a: 40 },
+    });
     expect(fetchSpy).toHaveBeenCalledWith(
       '/v1/board/4/changes',
       expect.objectContaining({
         method: 'POST',
-        body: JSON.stringify({ changes: [{ op: 'delete', id: 3 }] }),
+        body: JSON.stringify({ batch: 'page-1', changes: [{ op: 'delete', id: 3 }] }),
       }),
     );
   });
 
   it('throws a ChangesRefused on a 4xx, another error on a 5xx', async () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status: 404 }));
-    await expect(postChanges(4, [{ op: 'delete', id: 3 }])).rejects.toBeInstanceOf(ChangesRefused);
+    await expect(
+      postChanges(4, { batch: 'page-1', changes: [{ op: 'delete', id: 3 }] }),
+    ).rejects.toBeInstanceOf(ChangesRefused);
 
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status: 500 }));
-    await expect(postChanges(4, [{ op: 'delete', id: 3 }])).rejects.toThrow('answered 500');
+    await expect(
+      postChanges(4, { batch: 'page-1', changes: [{ op: 'delete', id: 3 }] }),
+    ).rejects.toThrow('answered 500');
   });
 });

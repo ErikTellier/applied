@@ -16,25 +16,23 @@ use super::looks;
 use super::text_looks::text_looks_schema;
 use super::{
     AgentMode, ToolError, ToolResult, board, database, diagram, effects, formulas, page_style,
-    pictures, prefab_tools, tools, variables, visual,
+    pictures, prefab_tools, remarks, tools, variables, visual,
 };
 use crate::http::App;
 use crate::trace::{reading, writing};
-use applied_contracts::brick::{FONT_FAMILIES, FONT_WEIGHTS, MAX_NAME_LENGTH};
+use applied_contracts::brick::{FONT_FAMILIES, FONT_WEIGHTS, MAX_NAME_LENGTH, MAX_TEXT_LENGTH};
 
 /// The protocol's revisions applied answers, the latest first.
 pub const PROTOCOL_VERSIONS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 
 /// What agents are told when applied is not open.
-pub const NOT_OPEN: &str =
-    "applied is not open: ask the person to open it and turn agents on (File â€º Agents).";
+pub const NOT_OPEN: &str = "applied is not open: ask the person to open it and turn agents on (the menu under the project's name, Agents).";
 
 /// What agents are told when the person has not let them in.
-pub const AGENTS_OFF: &str =
-    "Agents are off in applied: ask the person to turn them on (File â€º Agents).";
+pub const AGENTS_OFF: &str = "Agents are off in applied: ask the person to turn them on (the menu under the project's name, Agents).";
 
 /// What agents are told when they may only read.
-pub const READ_ONLY: &str = "applied lets agents read only: ask the person to choose Read and write in File â€º Agents to let you write.";
+pub const READ_ONLY: &str = "applied lets agents read only: ask the person to choose Read and write to let you write (the menu under the project's name, Agents).";
 
 /// The guidance sent at the start (the initialize answer's instructions).
 pub const INSTRUCTIONS: &str = "applied is the person's whiteboard notebook, open on their computer: a project of sections, each \
@@ -46,7 +44,7 @@ Good practice: call outline first to see the project. Search before writing, and
 Draw structure (architectures, flows, org charts, mind maps, data models) with draw_diagram, one diagram per idea, and let its \
 layout place the boxes rather than giving coordinates. Keep box texts short (a few words; a brick holds 5 000 characters); put longer \
 explanations in sticky notes or free texts beside the diagram. Prefer edit_whiteboard to redrawing a page whole. Coordinates are a \
-page's own, in units (a box is about 120 Ã— 56); a brick is 1 to 32 000 units a side.\n\
+page's own, in units (a box is about 120 × 56); a brick is 1 to 32 000 units a side.\n\
 A visual proof of concept (a screen, a slide, a card) is drawn with edit_whiteboard as a designer would in Figma: set_page_style \
 first (background, colours, text styles), then a frame for the screen and frames with a column or row layout nested in it, each \
 brick added into its frame by the frame's key, sized fixed, hug or fill (one that only arranges takes stroke \"none\" and opacity 0), and given a name for what it is (Header, \
@@ -79,6 +77,8 @@ never deleted\"): never give its code. A page holds one database: make \
 a page for each, and a group for each domain or schema of it. An id kept from another database is an ordinary column, whose purpose may say what it \
 identifies, never a relation. Mark \"enforced\": false only a relation between two tables of the same database whose foreign key was left out on purpose, \
 because the code or the person says so: never from the names alone without telling the person that it is a guess.\n\
+Remarks: the person pins questions and wishes on what is drawn. When asked to look at them, list_remarks, do what each \
+asks, answer_remark in a sentence saying what you did, and leave the settling to the person unless they asked for it.\n\
 Before a large change (several screens or pages redrawn, a page replaced whole, many objects deleted), call save_version with a \
 name saying what comes next, so the person can go back to the project as it was.";
 
@@ -97,7 +97,7 @@ pub struct Tool {
 /// TOOLS
 ///
 /// Usage:  every tool, in the order the list gives them: those that read, then those that write.
-pub const TOOLS: [Tool; 21] = [
+pub const TOOLS: [Tool; 25] = [
     Tool {
         name: "outline",
         title: "Project outline",
@@ -210,6 +210,75 @@ pub const TOOLS: [Tool; 21] = [
         schema: || json!({ "type": "object", "properties": {}, "additionalProperties": false }),
     },
     Tool {
+        name: "list_remarks",
+        title: "List the remarks",
+        description: "The remarks still open in the project: what the person, or an agent, pinned on an object or a place of a page, each with its page, what it is on (a brick's id and name, or x and y) and its thread, the oldest text first. The settled ones too with settled.",
+        writes: false,
+        schema: || {
+            json!({
+                "type": "object",
+                "properties": {
+                    "page": { "type": "integer", "description": "Only this page's." },
+                    "settled": { "type": "boolean", "description": "The settled ones too." },
+                },
+                "additionalProperties": false,
+            })
+        },
+    },
+    Tool {
+        name: "pin_remark",
+        title: "Pin a remark",
+        description: "A remark on a brick, or on a place of a page, for the person to answer: a question, something that is missing. It changes nothing of what is drawn.",
+        writes: true,
+        schema: || {
+            json!({
+                "type": "object",
+                "properties": {
+                    "page": { "type": "integer" },
+                    "brick": { "type": "integer", "description": "The brick it is on, which it follows." },
+                    "x": { "type": "number", "description": "Without a brick: its place on the page." },
+                    "y": { "type": "number" },
+                    "text": { "type": "string", "description": "@[page 12] or @[object 34] in it is a link there." },
+                    "agent": { "type": "string", "description": "Your name, as the person knows you: it signs the text." },
+                },
+                "required": ["page", "text"],
+                "additionalProperties": false,
+            })
+        },
+    },
+    Tool {
+        name: "answer_remark",
+        title: "Answer a remark",
+        description: "A text at the end of an open remark's thread. The person sees it at once.",
+        writes: true,
+        schema: || {
+            json!({
+                "type": "object",
+                "properties": {
+                    "remark": { "type": "integer" },
+                    "text": { "type": "string", "description": "@[page 12] or @[object 34] in it is a link there." },
+                    "agent": { "type": "string", "description": "Your name, as the person knows you: it signs the text." },
+                },
+                "required": ["remark", "text"],
+                "additionalProperties": false,
+            })
+        },
+    },
+    Tool {
+        name: "settle_remark",
+        title: "Settle a remark",
+        description: "Puts a remark away, its thread kept: only when what it asks is done, or the person said so.",
+        writes: true,
+        schema: || {
+            json!({
+                "type": "object",
+                "properties": { "remark": { "type": "integer" } },
+                "required": ["remark"],
+                "additionalProperties": false,
+            })
+        },
+    },
+    Tool {
         name: "create_section",
         title: "Make a section",
         description: "A new section at the end of the notebook, or a folder inside the section given as parent.",
@@ -310,7 +379,7 @@ pub const TOOLS: [Tool; 21] = [
                             "type": "object",
                             "properties": with_visual(json!({
                                 "key": { "type": "string", "description": "Names the node for the edges." },
-                                "text": { "type": "string", "maxLength": 5000 },
+                                "text": words_schema(),
                                 "kind": { "type": "string", "enum": ["box", "note", "text", "icon", "picture"], "default": "box" },
                                 "shape": shape_schema(),
                                 "fill": fill_schema(),
@@ -389,11 +458,14 @@ pub const TOOLS: [Tool; 21] = [
                                 "op": { "type": "string", "enum": ["add", "update", "delete", "add_arrow", "update_arrow", "delete_arrow"] },
                                 "id": { "type": "integer", "description": "update, delete, update_arrow, delete_arrow: what to change." },
                                 "key": { "type": "string", "description": "add, add_arrow: names what is added for later changes of the call." },
-                                "kind": { "type": "string", "enum": ["box", "note", "text", "frame", "icon", "picture"], "description": "add: box by default." },
+                                "kind": { "type": "string", "enum": ["box", "note", "text", "table", "frame", "icon", "picture"], "description": "add: box by default." },
                                 "shape": shape_schema(),
-                                "text": { "type": "string", "maxLength": 5000 },
+                                "text": words_schema(),
                                 "x": { "type": "number" }, "y": { "type": "number" },
                                 "width": { "type": ["number", "string"], "description": "A brick's; add_arrow, update_arrow: the line's, 0.5 to 12 (1.5 by default). A number variable as \"$Name\" too." },
+                                "rows": super::grids::rows_schema(),
+                                "columns": super::grids::columns_schema(),
+                                "cells": super::grids::cells_schema(),
                                 "height": { "type": ["number", "string"] },
                                 "fill": fill_schema(),
                                 "color": color_schema(),
@@ -729,6 +801,11 @@ fn side_schema(description: &str) -> Value {
 
 fn clip_schema() -> Value {
     json!({ "type": "boolean", "description": "A frame's: true shows what it holds, at any depth, within its outline alone, rounded corners included (a screen, a card, a map). Off by default. read_whiteboard says clipped: true of a brick with a part hidden." })
+}
+
+// What a brick's text takes beside its words (docs/specs/one-simple-app.md, items 23 to 25)
+fn words_schema() -> Value {
+    json!({ "type": "string", "maxLength": MAX_TEXT_LENGTH, "description": "Lines of words. A line starting with \"- [ ] \" is a checkbox, \"- [x] \" a ticked one. A link is written \"@[page 12: The plan]\", \"@[object 34: Judge]\", \"@[value 5: Mass]\" (the id counts: the words are what it is called now, rewritten when that changes), \"[the shop](https://...)\" or a web address. read_whiteboard gives them back so; with one of them, \"- \" is a bullet and \"# \" a title." })
 }
 
 fn name_schema() -> Value {
@@ -1244,6 +1321,10 @@ fn run(connection: &Connection, name: &str, args: &Value, project: &str) -> Tool
         "set_page_style" => page_style::set_page_style(connection, args),
         "make_prefab" => prefab_tools::make_prefab_tool(connection, args),
         "list_prefabs" => prefab_tools::list_prefabs_tool(connection),
+        "list_remarks" => remarks::list_remarks_tool(connection, args),
+        "pin_remark" => remarks::pin_remark_tool(connection, args),
+        "answer_remark" => remarks::answer_remark_tool(connection, args),
+        "settle_remark" => remarks::settle_remark_tool(connection, args),
         _ => Err(ToolError(format!("Unknown tool: {name}"))),
     }
 }

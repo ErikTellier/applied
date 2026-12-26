@@ -1,10 +1,9 @@
-// The dock (docs/specs/whiteboard-shell.md, §3): four detached blocks at the board's bottom centre,
-// as on the design canvas ("Applied interface", page 2). Insert, a dark + alone, opens a menu of
-// Image, Icon and Page card; Move and draw holds Select, Hand and Draw; the page's tools (the only
-// block that changes with the page's kind) hold, on a whiteboard, Shapes, Arrow, Text and Frame;
-// Note stands alone. The tool in use is filled with the accent. React, outside the board's loop:
-// it renders when the tool or the Shapes' kind changes, never per frame.
-import { useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react';
+// The dock (docs/specs/one-simple-app.md, items 2 and 3): one block of six at the board's bottom centre:
+// Select, Shape, Arrow, Text, Note, then Everything else, whose card (everything.tsx) has the others; they
+// keep their keys. A database page has the same six places, its own objects in them; a variables page has no
+// dock. The tool in use is filled with the accent; one that is in the card lights the last button. React,
+// outside the board's loop: it renders when the tool or the Shape's kind changes, never per frame.
+import { useCallback, useEffect, useState, type ReactElement } from 'react';
 import type { Tool } from '../../board/shell-store.js';
 import { shapeToolOf, type ShapeKind } from '../../board/tool-settings.js';
 import { loadedOnce } from '../loaded.js';
@@ -17,16 +16,15 @@ import './dock.css';
  * Usage:  what the dock shows, and the commands it gives.
  * Fields:
  *   - tool:       the tool in use (shell.tool)
- *   - shape:      the Shapes tool's kind (toolSettings.shapes.shape): its icon, and the tool
- *                 the Shapes button takes (the last shape chosen)
+ *   - shape:      the Shape tool's kind (toolSettings.shapes.shape): its icon, and the tool
+ *                 its button takes (the last shape chosen)
  *   - database:   whether the page is a database's, whose own tools take the place of the shapes
  *                 (docs/specs/database-diagram.md, item 4)
  *   - onTool:     a tool made the one in use (engine.setTool)
- *   - onImage:    Insert › Image: the image file picker opened
- *   - onIcons:    Insert › Icon: the icon library opened
- *   - onPageCard: Insert › Page card; left out, the item is disabled and says how cards are made
- *                 (a page dragged from the tree)
- *   - onDone:     the keyboard given back to the board once a menu item ran
+ *   - onImage:    a picture: the image file picker opened
+ *   - onIcons:    the icon library opened
+ *   - onTable:    a small table added, its first cell opened; left out where there is none
+ *   - onDone:     the keyboard given back to the board once the card is closed
  */
 export interface DockProps {
   tool: Tool;
@@ -35,23 +33,52 @@ export interface DockProps {
   onTool: (tool: Tool) => void;
   onImage: () => void;
   onIcons: () => void;
-  onPageCard?: (() => void) | undefined;
+  onTable?: (() => void) | undefined;
   onDone?: (() => void) | undefined;
 }
 
-// A database page's tools, fetched with the first one: a whiteboard's first script does without them
-const databaseTools = loadedOnce(() =>
-  import('./database-tools.js').then((module) => module.DatabaseTools),
+const everything = loadedOnce(
+  () => import('./everything.js').then((module) => module.Everything),
+  null,
+  {
+    into: '.everything input',
+    close: ({ onClose }) => {
+      onClose(true);
+    },
+  },
 );
 
-// The shapes' tools: Shapes is pressed for any of them
-const SHAPE_TOOLS: ReadonlySet<Tool> = new Set<Tool>(['rectangle', 'ellipse', 'diamond']);
+interface Place {
+  tool: Tool;
+  label: string;
+  d: string;
+  /** The tools it is lit for, itself alone by default. */
+  lit?: readonly Tool[];
+}
+
+// A database page's objects, in the shapes' places (database/icons.ts's paths, which come with the page)
+const TABLES: readonly Place[] = [
+  { tool: 'table', label: 'Table (T)', d: PATHS.table },
+  { tool: 'relation', label: 'Relation (R)', d: PATHS.relation },
+  { tool: 'text', label: 'Text (X)', d: PATHS.text },
+];
+
+const placesOf = (shape: ShapeKind): readonly Place[] => [
+  {
+    tool: shapeToolOf(shape),
+    label: 'Shape (R, O, D)',
+    d: PATHS[shape],
+    lit: ['rectangle', 'ellipse', 'diamond'],
+  },
+  { tool: 'arrow', label: 'Arrow (A)', d: PATHS.arrow, lit: ['arrow', 'line'] },
+  { tool: 'text', label: 'Text (T)', d: PATHS.text },
+];
 
 /**
  * Dock
  *
  * Args:    props: DockProps
- * Returns: the four blocks, and the Insert menu above its + while open
+ * Returns: the six buttons, and the card over the last while it is open
  */
 export function Dock({
   tool,
@@ -60,121 +87,98 @@ export function Dock({
   onTool,
   onImage,
   onIcons,
-  onPageCard,
+  onTable,
   onDone,
 }: DockProps): ReactElement {
-  const [insertOpen, setInsertOpen] = useState(false);
+  const [open, setOpen] = useState(false);
+  const places: readonly Place[] = [
+    { tool: 'select', label: 'Select (V)', d: PATHS.select },
+    ...(database ? TABLES : placesOf(shape)),
+    { tool: 'note', label: 'Note (N)', d: PATHS.note },
+  ];
+  const isLit = ({ tool: own, lit = [own] }: Place): boolean => lit.includes(tool);
+  const close = useCallback(
+    (done: boolean) => {
+      setOpen(false);
+
+      if (done) {
+        onDone?.();
+      }
+    },
+    [onDone],
+  );
+
+  // The / key, but in a text being written: a line nothing is written in yet is none
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent): void => {
+      const { target } = event;
+      const typing =
+        target instanceof HTMLElement &&
+        (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/u.test(target.tagName)) &&
+        !(
+          target instanceof HTMLInputElement &&
+          target.value === '' &&
+          target.closest('.writing-line')
+        );
+
+      if (event.key === '/' && !event.ctrlKey && !event.metaKey && !typing) {
+        event.preventDefault();
+        event.stopPropagation();
+        setOpen(true);
+      }
+    };
+
+    window.addEventListener('keydown', onKey, true);
+    return () => {
+      window.removeEventListener('keydown', onKey, true);
+    };
+  }, []);
 
   return (
     <div className="shell-dock">
-      <div role="toolbar" aria-label="Insert" className="shell-dock-block">
+      <div role="toolbar" aria-label="Tools" className="shell-dock-block">
+        {places.map((place) => (
+          <ToolButton
+            key={place.label}
+            label={place.label}
+            d={place.d}
+            on={isLit(place)}
+            press={() => {
+              onTool(place.tool);
+            }}
+          />
+        ))}
         <button
           type="button"
-          className="shell-dock-button insert"
-          aria-label="Insert"
-          title="Insert: image, icon, page card"
-          aria-haspopup="menu"
-          aria-expanded={insertOpen}
+          className="shell-dock-button"
+          aria-label="Everything else (/)"
+          title="Everything else (/)"
+          aria-haspopup="dialog"
+          aria-expanded={open}
+          aria-pressed={!places.some(isLit)}
           onClick={() => {
-            setInsertOpen((open) => !open);
+            setOpen(!open);
           }}
         >
-          <PathIcon d={PATHS.plus} width={2.4} />
+          <PathIcon d={PATHS.plus} />
         </button>
-        {insertOpen && (
-          <InsertMenu
-            onClose={() => {
-              setInsertOpen(false);
-            }}
+        {open && (
+          <everything.Slot
+            database={database}
+            onClose={close}
+            onTool={onTool}
             onImage={onImage}
             onIcons={onIcons}
-            onPageCard={onPageCard}
-            onDone={onDone}
+            onTable={onTable}
           />
         )}
-      </div>
-      <div role="toolbar" aria-label="Move and draw" className="shell-dock-block">
-        <ToolButton
-          label="Select (V)"
-          d={PATHS.select}
-          on={tool === 'select'}
-          press={() => {
-            onTool('select');
-          }}
-        />
-        <ToolButton
-          label="Hand (H)"
-          d={PATHS.hand}
-          on={tool === 'hand'}
-          press={() => {
-            onTool('hand');
-          }}
-        />
-        <ToolButton
-          label="Draw (P)"
-          d={PATHS.draw}
-          on={tool === 'pencil'}
-          press={() => {
-            onTool('pencil');
-          }}
-        />
-      </div>
-      <div role="toolbar" aria-label="The page's tools" className="shell-dock-block page-tools">
-        {database ? (
-          <databaseTools.Slot tool={tool} onTool={onTool} />
-        ) : (
-          <>
-            <ToolButton
-              label="Shapes (R, O, D)"
-              d={PATHS[shape]}
-              on={SHAPE_TOOLS.has(tool)}
-              press={() => {
-                onTool(shapeToolOf(shape));
-              }}
-            />
-            <ToolButton
-              label="Arrow (A)"
-              d={PATHS.arrow}
-              on={tool === 'arrow' || tool === 'line'}
-              press={() => {
-                onTool('arrow');
-              }}
-            />
-            <ToolButton
-              label="Text (T)"
-              d={PATHS.text}
-              on={tool === 'text'}
-              press={() => {
-                onTool('text');
-              }}
-            />
-            <ToolButton
-              label="Frame (F)"
-              d={PATHS.frame}
-              on={tool === 'frame'}
-              press={() => {
-                onTool('frame');
-              }}
-            />
-          </>
-        )}
-      </div>
-      <div role="toolbar" aria-label="Note" className="shell-dock-block">
-        <ToolButton
-          label="Note (N)"
-          d={PATHS.note}
-          on={tool === 'note'}
-          press={() => {
-            onTool('note');
-          }}
-        />
       </div>
     </div>
   );
 }
 
-/** A tool's button: its name and key in the tooltip and the label, pressed while it is in use. */
-export function ToolButton({
+// A tool's button: its name and key in the tooltip and the label, pressed while it is in use
+function ToolButton({
   label,
   d,
   on,
@@ -195,103 +199,6 @@ export function ToolButton({
       onClick={press}
     >
       <PathIcon d={d} />
-    </button>
-  );
-}
-
-// The Insert menu, above its +: closed by a pick, Escape or a press outside it
-function InsertMenu({
-  onClose,
-  onImage,
-  onIcons,
-  onPageCard,
-  onDone,
-}: {
-  onClose: () => void;
-  onImage: () => void;
-  onIcons: () => void;
-  onPageCard: (() => void) | undefined;
-  onDone: (() => void) | undefined;
-}): ReactElement {
-  const menu = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    const outside = (event: PointerEvent): void => {
-      const block = menu.current?.parentElement;
-
-      if (block && event.target instanceof Node && !block.contains(event.target)) {
-        onClose();
-      }
-    };
-    const escape = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape') {
-        event.stopPropagation();
-        onClose();
-        onDone?.();
-      }
-    };
-
-    window.addEventListener('pointerdown', outside, true);
-    window.addEventListener('keydown', escape, true);
-    menu.current?.querySelector<HTMLButtonElement>('button:not([aria-disabled="true"])')?.focus();
-
-    return () => {
-      window.removeEventListener('pointerdown', outside, true);
-      window.removeEventListener('keydown', escape, true);
-    };
-  }, [onClose, onDone]);
-
-  const pick = (run: () => void) => () => {
-    onClose();
-    run();
-    onDone?.();
-  };
-
-  return (
-    <div ref={menu} role="menu" aria-label="Insert" className="shell-dock-menu">
-      <MenuItem label="Image" d={PATHS.image} run={pick(onImage)} />
-      <MenuItem label="Icon" shortcut="I" d={PATHS.icon} run={pick(onIcons)} />
-      <MenuItem
-        label="Page card"
-        d={PATHS.pageCard}
-        run={onPageCard ? pick(onPageCard) : undefined}
-        hint="Drag a page from the tree"
-      />
-    </div>
-  );
-}
-
-// An item of the Insert menu: its icon, name and key; inert without a command, its hint in
-// the tooltip then
-function MenuItem({
-  label,
-  shortcut,
-  d,
-  run,
-  hint,
-}: {
-  label: string;
-  shortcut?: string;
-  d: string;
-  run: (() => void) | undefined;
-  hint?: string;
-}): ReactElement {
-  const key: ReactNode = shortcut ? <span className="shell-dock-menu-key">{shortcut}</span> : null;
-
-  return (
-    <button
-      type="button"
-      role="menuitem"
-      aria-label={label}
-      className="shell-dock-menu-item"
-      // aria-disabled rather than disabled, so its tooltip still shows how cards are made
-      aria-disabled={run === undefined}
-      title={run === undefined ? hint : shortcut ? `${label} (${shortcut})` : label}
-      onClick={run}
-    >
-      <PathIcon d={d} size={16} />
-      <span className="shell-dock-menu-label">{label}</span>
-      {key}
     </button>
   );
 }

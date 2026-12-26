@@ -43,11 +43,15 @@ export const PATHS = {
   select: 'M5 3l13 8-6 1.5L9 19z',
   hand: 'M8 12V5a2 2 0 014 0v6M12 11V4a2 2 0 014 0v8M16 12V7a2 2 0 014 0v7a7 7 0 01-14 0v-3a2 2 0 014 0',
   draw: 'M3 17c2-5 4.5-8 6.5-7s-.5 5.5 1.5 6.5 3.5-6 5.5-6.5 1.5 3 4.5 2',
+  eraser: 'M8 19h12M5 14L14 5l6 6-8 8H8zM9.5 9.5l6 6',
   arrow: 'M5 19L19 5M10 5h9v9',
   text: 'M5 5h14M12 5v14',
   frame: 'M7 3v18M17 3v18M3 7h18M3 17h18',
   note: 'M4 4h16v11l-5 5H4zM15 20v-5h5',
-  // The Insert menu
+  // A database page's own (the same as database/icons.ts's, which come with the page)
+  table: 'M4 5h16v14H4zM4 10h16M10 10v9',
+  relation: 'M4 4h5v5H4zM15 15h5v5h-5zM9 6.5h3.5v11H15',
+  // Everything else
   image: 'M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4M15 9h.01',
   icon: 'M12 3l2.6 5.6 6 .7-4.5 4.1 1.2 6L12 16.5 6.7 19.4l1.2-6L3.4 9.3l6-.7z',
   pageCard: 'M5 4h14v16H5zM9 9h6M9 13h6M9 17h3',

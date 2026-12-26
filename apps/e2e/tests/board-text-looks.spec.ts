@@ -6,9 +6,9 @@
 // - the browser and the GPU draw the letters' spacing, the capitals, the place from top to bottom,
 //   the cut and the two rules the same, at the zoom where either draws them.
 import { SHAPE_FRAME } from '@applied/contracts/brick';
-import { expect, test, type Page } from '../support/test.js';
+import { expect, test } from '../support/test.js';
 import { query, savedChanges, viewAt, zoomTo } from '../support/board-view.js';
-import { inspector, typeInto } from '../support/inspector.js';
+import { inspector, section, typeInto } from '../support/inspector.js';
 import { brick, create, emptyCorner, onScreen, remove } from '../support/test-bricks.js';
 import { card, expectSame, HEIGHT, inksAt, WIDTH } from '../support/text-inks.js';
 
@@ -28,14 +28,6 @@ const saved = async (id: number | undefined): Promise<Row | undefined> =>
     )
   )[0];
 
-async function advanced(page: Page): Promise<void> {
-  const button = page.getByRole('button', { name: 'Advanced', exact: true });
-
-  if ((await button.count()) > 0 && (await button.getAttribute('aria-pressed')) !== 'true') {
-    await button.click();
-  }
-}
-
 test('keeps a child pinned right at its frame’s edge as the frame is dragged wider', async ({
   page,
 }) => {
@@ -54,10 +46,9 @@ test('keeps a child pinned right at its frame’s edge as the frame is dragged w
     const at = (x: number, y: number) => onScreen(screen, corner.x + x, corner.y + y);
     const inside = at(190, 50);
     await page.mouse.click(inside.x, inside.y);
-    await advanced(page);
 
     // From left to both, then the left let go: the right alone
-    const square = inspector(page).getByRole('group', { name: 'Pins', exact: true });
+    const square = await section(page, 'Pins');
     await square.getByRole('button', { name: 'Pin right', exact: true }).click();
     await square.getByRole('button', { name: 'Pin left', exact: true }).focus();
     await page.keyboard.press('Enter');
@@ -116,7 +107,6 @@ test('cuts a text at two lines, whole in its editor', async ({ page }) => {
     expect(await lines.count()).toBeGreaterThan(2);
 
     await page.mouse.click(middle.x, middle.y);
-    await advanced(page);
     await typeInto(page, 'Lines at most', '2');
     await expect(lines).toHaveCount(2);
     expect((await lines.allTextContents())[1]).toMatch(/…$/u);

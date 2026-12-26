@@ -31,6 +31,7 @@ import {
   MAX_SHAPE,
   MAX_DEFINITION_LENGTH,
   SHAPE_TABLE,
+  SHAPE_GRID,
   definitionKind,
   isDatabaseBlock,
   ORDER_TOP,
@@ -62,6 +63,7 @@ import {
   MIN_LINE_HEIGHT,
 } from './board.brick.js';
 import { CHUNK_STEP } from './board.chunk.js';
+import { GRID_MARK, readGrid } from './board.grid.js';
 import { isLayout, NO_LAYOUT } from './board.layout.js';
 import { isLayoutMore } from './board.layout-more.js';
 import { isStyleMore } from './board.style-more.js';
@@ -220,7 +222,8 @@ export interface BrickFields {
  * border and a text has a border's colour of its own (docs/specs/stroke-colour.md); a frame and a
  * card have no name but their title (docs/specs/layers-and-modes.md); a table and an enum have their
  * definition, no text, no fill, no border and no angle, and keep their shape; of the others, only a
- * frame may have a definition, a group's (docs/specs/database-diagram.md).
+ * frame may have a definition, a group's (docs/specs/database-diagram.md); a grid's text is its cells and
+ * no other brick's is, it is not turned, and it keeps its shape (docs/specs/one-simple-app.md, item 21).
  * The text, the points, the angle, the image, the inside, the layout, the look, the rich flag, the
  * image fit and the border's colour are checked only when given (an update may leave them).
  */
@@ -273,6 +276,20 @@ export function brickRule(
       (brick.angle ?? 0) !== 0)
   ) {
     return 'a table and an enum have no text, name, fill, border, points nor angle';
+  }
+
+  const grid = brick.shape === SHAPE_GRID;
+
+  if (was !== undefined && (was === SHAPE_GRID) !== grid) {
+    return 'a grid cannot become another shape, nor another shape a grid';
+  }
+
+  if (brick.text !== undefined && brick.text.startsWith(GRID_MARK) !== grid) {
+    return "a grid's text is its cells, no other brick's is";
+  }
+
+  if (grid && (brick.angle ?? 0) !== 0) {
+    return 'a grid is not turned';
   }
 
   // A picture fills a box's shapes too (docs/specs/shadow-and-image-fill.md): a box of
@@ -505,6 +522,15 @@ const FIELDS: { [K in keyof BrickFields]-?: (value: unknown, path: string) => Br
   text: (value, path) => {
     if (typeof value !== 'string') {
       throw new ChangeError(path, 'not a string');
+    }
+
+    // A grid's cells (docs/specs/one-simple-app.md, item 21): checked whole, longer than a text may be
+    if (value.startsWith(GRID_MARK)) {
+      if (!readGrid(value)) {
+        throw new ChangeError(path, 'not a grid');
+      }
+
+      return value;
     }
 
     // In code points, as the server counts (a Rust char)

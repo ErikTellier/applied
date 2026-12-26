@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 
 use applied_contracts::brick::{Bricks, inside_at};
 use applied_contracts::fold::{fold, fold_into};
+use applied_contracts::grid::{GRID_MARK, grid_plain};
 use applied_contracts::rich_text::rich_plain;
 use rusqlite::Connection;
 use rusqlite::functions::FunctionFlags;
@@ -22,8 +23,19 @@ use crate::agents::{AgentLink, AgentMode};
 use crate::database_search::{DatabaseHit, find_in_databases};
 use crate::db::{DbError, migrate, open};
 use crate::gallery::{GALLERY_TITLE, draw_new_project, holds_gallery, seed_gallery};
+use crate::notebook::create_page;
 use crate::rebake::bake_changes;
 use crate::store::{replace_bricks, write_title};
+
+/// NewProject
+///
+/// Usage:  a new project as it is asked for (docs/specs/one-simple-app.md, item 13): its name, empty when it
+/// is given with its file, and the pages it starts with, `{ title, kind }` each: none for the welcome page.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct NewProject {
+    pub name: String,
+    pub pages: Vec<Value>,
+}
 
 /// ProjectAction
 ///
@@ -33,7 +45,7 @@ use crate::store::{replace_bricks, write_title};
 /// app then starts again).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ProjectAction {
-    New,
+    New(NewProject),
     Open,
     Recent(PathBuf),
     SaveCopy,
@@ -140,6 +152,47 @@ pub fn write_new_project(connection: &mut Connection, name: &str) -> Result<(), 
     draw_new_project(connection)
 }
 
+/// write_started_project
+///
+/// Args:    connection: a new project's file, migrated; name: the project's; pages: `{ title, kind }` each,
+///          one at least
+/// Returns: once it holds these pages, empty, in their order; an error for one that is not a page
+/// Purpose: a project starts with the pages of what it is about (docs/specs/one-simple-app.md, item 13)
+pub fn write_started_project(
+    connection: &mut Connection,
+    name: &str,
+    pages: &[Value],
+) -> Result<(), DbError> {
+    replace_bricks(connection, &Bricks::default(), &[], &mut |_, _| {})?;
+    write_title(connection, name)?;
+    let (first, section): (i64, i64) =
+        connection.query_row("SELECT id, section FROM page WHERE region = 0", [], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })?;
+
+    for (at, page) in pages.iter().enumerate() {
+        let title = page.get("title").and_then(Value::as_str);
+        let kind = page.get("kind").and_then(Value::as_str);
+
+        // The page every file has is the first, a whiteboard
+        if at == 0 && matches!(kind, None | Some("whiteboard")) {
+            connection.execute(
+                "UPDATE page SET title = ?2 WHERE id = ?1",
+                rusqlite::params![
+                    first,
+                    title.unwrap_or(applied_contracts::title::DEFAULT_PAGE_TITLE)
+                ],
+            )?;
+            continue;
+        }
+
+        let asked = json!({ "section": section, "title": title, "kind": kind });
+        create_page(connection, &asked)?.map_err(|refused| refused.message)?;
+    }
+
+    Ok(())
+}
+
 /// bake_project
 ///
 /// Args:    path: a project's file just written, that no server holds
@@ -244,11 +297,24 @@ pub fn check_project_file(path: &Path) -> Result<(), DbError> {
 
 /// action_named
 ///
-/// Args:    name: the route's last part; body: its JSON (a recent project's `path`)
+/// Args:    name: the route's last part; body: its JSON (a recent project's `path`, a new one's `name`
+///          and `pages`)
 /// Returns: the action, None for a name the API does not know or a recent one with no path
 pub fn action_named(name: &str, body: &Value) -> Option<ProjectAction> {
     match name {
-        "new" => Some(ProjectAction::New),
+        "new" => Some(ProjectAction::New(NewProject {
+            name: body
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .trim()
+                .to_owned(),
+            pages: body
+                .get("pages")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default(),
+        })),
         "open" => Some(ProjectAction::Open),
         "copy" => Some(ProjectAction::SaveCopy),
         "example" => Some(ProjectAction::Example),
@@ -446,13 +512,14 @@ fn pages_titled(
 
 // The texts folded by SQLite as it reads them, one buffer for them all, so a text that does not
 // hold the words is never copied out
-fn register_fold(connection: &Connection) -> Result<(), DbError> {
+pub(crate) fn register_fold(connection: &Connection) -> Result<(), DbError> {
     connection.create_scalar_function(
         "holds_folded",
         2,
         FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
         |context| {
-            let text = context.get_raw(0).as_str().unwrap_or("");
+            // A small table's words alone, not how it is stored
+            let text = grid_plain(context.get_raw(0).as_str().unwrap_or(""));
             let wanted = context.get_raw(1).as_str().unwrap_or("");
             Ok(FOLDED.with(|folded| {
                 let mut folded = folded.borrow_mut();
@@ -489,12 +556,12 @@ impl Group {
 // The objects whose name or text holds the words: the bricks, then the arrows by their label. An arrow's
 // box goes from one end to the other, an anchored end at its brick's middle: the place kept with
 // it is the one it had when it was last written
-const BRICKS_HOLDING: &str =
+pub(crate) const BRICKS_HOLDING: &str =
     "SELECT b.id, b.text, b.x, b.y, b.width, b.height, f.text, b.rich, b.name
      FROM brick b LEFT JOIN brick f ON f.id = b.parent
      WHERE (b.text <> '' AND holds_folded(b.text, ?1))
         OR (b.name <> '' AND holds_folded(b.name, ?1)) ORDER BY b.id";
-const ARROWS_HOLDING: &str =
+pub(crate) const ARROWS_HOLDING: &str =
     "SELECT id, text, min(ax, bx), min(ay, by), abs(ax - bx), abs(ay - by), NULL, 0, name
      FROM (SELECT a.id, a.text, a.name,
                   coalesce(s.x + s.width / 2, a.start_x) AS ax,
@@ -546,6 +613,8 @@ pub fn search_from(connection: &Connection, query: &str, page: i64) -> Result<Va
             let mut text: String = row.get(1)?;
             if row.get::<_, i64>(7)? != 0 {
                 text = rich_plain(&text);
+            } else if text.starts_with(GRID_MARK) {
+                text = grid_plain(&text).to_owned();
             }
             // Its name, when that is what was found
             let name: String = row.get(8)?;

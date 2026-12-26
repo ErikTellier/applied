@@ -14,7 +14,7 @@ import { INSIDE_ORIGIN, insideOrigin } from '@applied/contracts/brick';
 import { expect, test, type Page } from '../support/test.js';
 import { E2E } from '../servers.js';
 import { boardFrame, distance, pixelsOf, query, rgb, savedChanges } from '../support/board-view.js';
-import { inspector, section } from '../support/inspector.js';
+import { inspector, section, shown } from '../support/inspector.js';
 import { hideStats, readStats } from '../support/stats.js';
 import { onScreen, type Hooks, type Place } from '../support/test-bricks.js';
 
@@ -321,7 +321,13 @@ async function pipette(page: Page, region: number): Promise<void> {
   const middleBox = await boxAt(page, region, 1);
   await page.mouse.click(middleBox.x, middleBox.y);
   const card = inspector(page);
-  await card.getByRole('button', { name: /^Fill: [0-9A-F]{6}, choose a colour$/u }).click();
+  await (
+    await shown(
+      page,
+      card.getByRole('button', { name: /^Fill: [0-9A-F]{6}, choose a colour$/u }),
+      'Fill colour code',
+    )
+  ).click();
   await card.getByRole('button', { name: 'Any fill' }).click();
   await card.getByRole('button', { name: 'Pick a colour in the window' }).click();
 }

@@ -55,6 +55,11 @@ function shown(tables?: object[]) {
     editor.apply(history[which](ref)?.changes ?? [], true);
   };
   database.show({ id: 1, region: 0 });
+  // Or the marks asked for 350 ms after the last edit are asked of the next file's server
+  onTestFinished(() => {
+    database.destroy();
+    editor.stop();
+  });
 
   return { editor, history, database, revert, reached };
 }

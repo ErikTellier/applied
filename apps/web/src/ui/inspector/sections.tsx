@@ -6,7 +6,6 @@ export {
   type PanelProps,
   colourOf,
   BODY_SIZES,
-  nearestIndex,
 } from './shared.js';
 export { CornerChoices, LayoutSection } from './layout-section.js';
 export { FillSection } from './fill-section.js';

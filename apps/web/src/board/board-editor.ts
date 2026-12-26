@@ -23,13 +23,14 @@ import {
   arrowKeyOf,
   isArrowKey,
   pageArrowOf,
+  PLAIN_ARROW,
   type ArrowRoute,
   type BrickBox,
   type Label,
   type PageArrow,
 } from './arrows.js';
 import { Obstacles } from './arrow-obstacles.js';
-import { ChangeQueue, type Keeping, type Send, type Timers } from './change-queue.js';
+import { ChangeQueue, type Keeping, type Leaving, type Send, type Timers } from './change-queue.js';
 import {
   dropFrame,
   isFrame,
@@ -125,19 +126,6 @@ interface Glide {
 // A brick's state before its first change not saved yet: its baked copy (no live brick then),
 // nothing (a brick created), or its live state
 type Base = { kind: 'baked' } | { kind: 'none' } | { kind: 'live'; fields: BrickFields | null };
-
-// What an arrow's fields leave out when it has none of its own: said in an update, or the server
-// would keep the one it had (a dotted line made dashed, an arrow brought back over every brick)
-const PLAIN_ARROW = {
-  lineWidth: 0,
-  textPx: 0,
-  lineHeight: 0,
-  dotted: false,
-  order: null,
-  hidden: false,
-  name: '',
-  definition: '',
-};
 
 // A brick's state under what Play lays over it: its live state, or its baked copy alone, or nothing
 type Under = { kind: 'live'; fields: BrickFields | null } | { kind: 'baked' } | { kind: 'none' };
@@ -353,6 +341,11 @@ export class BoardEditor {
     const id = Number(key.slice(1));
     const live = this.layer.byIdOf(id);
     return live ? (live.fields ?? undefined) : this.layer.bakedFields(id);
+  }
+
+  /** Whether a brick of the page was deleted since its chunk was baked. */
+  isDeleted(key: string): boolean {
+    return (this.layer.get(key) ?? this.layer.byIdOf(Number(key.slice(1))))?.fields === null;
   }
 
   /**
@@ -919,6 +912,27 @@ export class BoardEditor {
     this.layer.put(at, this.idOf(at), next, seq);
     this.touch(key);
     this.onChange();
+  }
+
+  /**
+   * showArrow
+   *
+   * Args:    key: an arrow's; patch: fields shown otherwise
+   * Purpose: a colour tried on it, drawn at once: nothing is sent
+   */
+  showArrow(key: string, patch: Partial<PageArrow>): void {
+    const held = this.arrows.get(key)
+      ? key
+      : key.startsWith('a#')
+        ? this.arrows.byIdOf(Number(key.slice(2)))?.key
+        : undefined;
+    const entry = held === undefined ? undefined : this.arrows.get(held);
+
+    if (held !== undefined && entry?.fields) {
+      this.arrows.put(held, entry.id, { ...entry.fields, ...patch }, 0);
+      this.touch(held);
+      this.onChange();
+    }
   }
 
   /**
@@ -1533,6 +1547,11 @@ export class BoardEditor {
       : (this.arrows.get(key)?.id ?? this.arrowIds.get(key));
   }
 
+  /** What is not saved yet, for the page's last request; undefined when all is (ChangeQueue.leaving). */
+  leaving(): Leaving | undefined {
+    return this.queue.leaving();
+  }
+
   /** Sends nothing more (the page goes). */
   stop(): void {
     this.queue.stop();
@@ -1541,6 +1560,11 @@ export class BoardEditor {
   // A brick's rectangle from the live layer, by id or by any of its keys: null once deleted,
   // undefined when the layer has none (the arrows' store reads its chunk then)
   private liveBoxOf(brick: number | string): BrickBox | null | undefined {
+    // Nothing changed since the bake, as at most openings: no key written for each end of each arrow
+    if (this.layer.size === 0) {
+      return undefined;
+    }
+
     const key = typeof brick === 'number' ? keyOf(brick) : brick;
     const id =
       typeof brick === 'number'

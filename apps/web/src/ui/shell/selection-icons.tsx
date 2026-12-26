@@ -43,6 +43,8 @@ export const AlignBottomsIcon = pathIcon('M4 20h16M8 6v10M16 10v6');
 export const DistributeAcrossIcon = pathIcon('M4 4v16M20 4v16M10 8h4v8h-4z');
 /** Distribute down. */
 export const DistributeDownIcon = pathIcon('M4 4h16M4 20h16M8 10h8v4H8z');
+/** Tidy up: four squares in rows and columns. */
+export const TidyIcon = pathIcon('M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z');
 /** Group. */
 export const GroupIcon = pathIcon('M4 4h7v7H4zM13 13h7v7h-7zM14 4h6v6M4 14v6h6');
 /** Ungroup: the two squares apart, no frame. */
@@ -61,6 +63,10 @@ export const PasteLookIcon = pathIcon('M5 4h14v6H5zM12 10v4M10 14h4v6h-4z');
 export const RulersIcon = pathIcon('M4 20V4h4v12h12v4zM4 8h2M4 12h2M12 16v2M16 16v2');
 /** Paste: a clipboard. */
 export const PasteIcon = pathIcon('M9 4h6v3H9zM7 5H5v15h14V5h-2');
+/** Copy the link: two rings. */
+export const LinkIcon = pathIcon(
+  'M10 14a4 4 0 005.7 0l3-3a4 4 0 00-5.7-5.7l-1 1M14 10a4 4 0 00-5.7 0l-3 3a4 4 0 005.7 5.7l1-1',
+);
 /** Duplicate. */
 export const DuplicateMenuIcon = pathIcon('M4 4h11v11H4zM9 9h11v11H9z');
 /** Bring to front. */

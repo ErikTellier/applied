@@ -66,6 +66,7 @@ const typed = async (words = 'reunion', found = FOUND) => {
     onTyped: vi.fn(),
     onPick: vi.fn(),
     onClose: vi.fn(),
+    onReplace: vi.fn(() => Promise.resolve(3)),
   };
   const drawn = (page: number) => (
     <TreeSearch notebook={NOTEBOOK} page={page} asked={1} {...calls} />
@@ -202,5 +203,24 @@ describe('TreeSearch', () => {
     expect(opened(1)).toBeUndefined();
     expect(opened(3)).toEqual({ kind: 'role', id: 4 });
     expect(opened(3)).toBeUndefined();
+  });
+
+  it('lists the remarks by their name, and none of them while words are replaced', async () => {
+    const remark = { id: 1, page: 2, title: 'Plan', x: 0, y: 0, settled: false };
+    const texts = [{ id: 1, author: '', text: 'Who decides?', at: '2026-12-25T10:00:00.000Z' }];
+    vi.stubGlobal('fetch', () =>
+      Promise.resolve({
+        ok: true,
+        json: () => Promise.resolve({ rev: 1, remarks: [{ ...remark, texts }] }),
+      }),
+    );
+    await typed('remarks');
+    expect(screen.getByRole('group', { name: 'Open remarks' }).textContent).toContain(
+      'Who decides?',
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Replace words' }));
+    expect(screen.queryByRole('group', { name: 'Open remarks' })).toBeNull();
+    vi.unstubAllGlobals();
   });
 });

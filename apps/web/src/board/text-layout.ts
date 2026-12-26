@@ -19,18 +19,22 @@
 // letters, capitals, its place from top to bottom, and the most lines it shows.
 import {
   FORMULA_COLOR,
+  isCheckLine,
   LINE_BULLET,
   LINE_DIVIDER,
+  LINE_DONE,
   LINE_FORMULA,
   LINE_NAME,
   LINE_RESULT,
   LINE_SET,
   LINE_TITLE,
+  linkWords,
   parseLines,
   type RichLine,
   RUN_MARK,
   SET_MARK,
   splitRuns,
+  type TextRun,
   untoned,
   withoutRuns,
   writeRun,
@@ -47,6 +51,7 @@ import {
   SHAPE_DIAMOND,
   SHAPE_ELLIPSE,
   SHAPE_FRAME,
+  SHAPE_GRID,
   SHAPE_NOTE,
   SHAPE_RECTANGLE,
   SHAPE_TEXT,
@@ -56,6 +61,8 @@ import {
 } from '@applied/contracts/brick';
 import { FIGURE_NONE, figureOf, figureTextBox } from '@applied/contracts/look';
 import { NO_STYLE, type StyleMore } from '@applied/contracts/style-more';
+import { readGrid } from '@applied/contracts/grid';
+import { drawGrid, gridFace, type GridPlaces, type GridRect, placeGrid } from './grid-layout.js';
 import { codeOf, holdsPlot, holdsSurface } from './plot-code.js';
 import type { PlotArea, PlotWords } from './plots.js';
 import { faceOf, MATH_FACE, mediumOf, PLOT_FACE, SURFACE_FACE } from './text-faces.js';
@@ -132,6 +139,16 @@ export type Measure = (text: string, face?: number) => number;
 /** A bullet's mark, drawn at the start of a bullet line (docs/specs/rich-text.md). */
 export const BULLET = '•';
 
+/** The side of a checkbox's square, and where its line's text starts, as shares of its size
+ * (docs/specs/one-simple-app.md, item 23; lettering.rs has them too). */
+export const CHECK_SIDE = 1.1;
+export const CHECK_INDENT = 1.75;
+
+/** What a link to a page, an object or a value stands on (the same spec, item 24), as shares of its words' size: the
+ * space on each side of them, and its height. */
+export const LINK_PAD = 0.3;
+export const LINK_TALL = 1.4;
+
 /** A divider's rule, its thickness in board units (docs/specs/rich-text.md). */
 export const DIVIDER_THICKNESS = 1.5;
 
@@ -165,6 +182,8 @@ export interface RowPart {
   width: number;
   size: number;
   set?: SetFormula | undefined;
+  /** For a link, `text` being the words it shows: whether it is a web address, and whether what it led to is gone. */
+  link?: { web: boolean; gone: boolean } | undefined;
 }
 
 /**
@@ -184,6 +203,10 @@ export interface TextRow {
   height: number;
   indent: number;
   bullet: boolean;
+  /** Whether its checkbox is ticked; none when left out. */
+  check?: boolean | undefined;
+  /** For a row of a checkbox's line: the width of the widest of the neighbouring ones, which start together. */
+  across?: number | undefined;
   divider: boolean;
   centred: boolean;
   underline: boolean;
@@ -228,6 +251,9 @@ export interface TextLayout {
   rows?: TextRow[] | undefined;
   /** The space kept between its shape's text box and the text (negative for a line wider). */
   padding?: number | undefined;
+  /** A small table's fills, then its lines, drawn under its words (grid-layout.ts), from its brick's centre and within its
+   * border, whose width it is given in board units. */
+  rects?: ((border: number) => readonly GridRect[]) | undefined;
   /** The rows' height together, in board units: a rich text's block. */
   blockHeight?: number | undefined;
 }
@@ -250,7 +276,9 @@ export function blockHeightOf(layout: TextLayout): number {
  *          alignment places it
  */
 export function rowStart(row: TextRow, centreX: number, layout: TextLayout): number {
-  return row.centred ? centreX - row.width / 2 : lineStart(row.width, centreX, layout);
+  return row.centred
+    ? centreX - row.width / 2
+    : lineStart(row.across ?? row.width, centreX, layout);
 }
 
 /**
@@ -433,6 +461,10 @@ export function layoutText(
     return layoutTitle(text, textSize, width, height, measure, rich, font);
   }
 
+  if (shape === SHAPE_GRID) {
+    return layoutGrid(text, textSize, width, height, measure, font, line);
+  }
+
   const within = (padding: number): TextLayout =>
     layoutWithin(
       padding,
@@ -488,6 +520,66 @@ export function layoutText(
 
   /* v8 ignore next */
   return tightest;
+}
+
+// Every line of a text in a room, for the cells of a small table
+const wrapAll = (text: string, room: number, measure: Measure): string[] =>
+  wrap(text, room, measure, Infinity);
+
+// A small table's cells (docs/specs/one-simple-app.md, item 21): its head's words and the others' as two rows of
+// words placed over the whole of it, as a plot's numbers are, and what is drawn under them
+function layoutGrid(
+  text: string,
+  textSize: number,
+  width: number,
+  height: number,
+  measure: Measure,
+  font: number,
+  line: number,
+): TextLayout {
+  const fontSize = textSizeOf(textSize);
+  const ratio = lineRatio(line);
+  const drawn = drawGrid(text, textSize, ratio, width, height, measure, wrapAll, font);
+  const rows = [drawn.head, drawn.body].map((marks, i): TextRow => ({
+    text: '',
+    face: gridFace(font, i === 0),
+    fontSize,
+    top: 0,
+    height: i === 0 ? 0 : height,
+    indent: 0,
+    bullet: false,
+    divider: false,
+    centred: true,
+    underline: false,
+    strike: false,
+    width,
+    marks,
+  }));
+
+  return {
+    ...richLayout(rows, fontSize, fontSize * ratio, ALIGN_CENTER, width),
+    padding: 0,
+    rects: drawn.rects,
+  };
+}
+
+/**
+ * gridPlaces
+ *
+ * Args:    text: a grid's; textSize, width, height, measure, font, line: as layoutText's
+ * Returns: where its cells lie as it is drawn (grid-layout.ts); undefined for a text that is no grid
+ */
+export function gridPlaces(
+  text: string,
+  textSize: number,
+  width: number,
+  height: number,
+  measure: Measure,
+  font = 0,
+  line = 0,
+): GridPlaces | undefined {
+  const grid = readGrid(text);
+  return grid && placeGrid(grid, textSize, lineRatio(line), width, height, measure, wrapAll, font);
 }
 
 // How wide an ellipse or a diamond is at the top and the bottom of one line of that font size in its
@@ -698,6 +790,11 @@ export function textHeight(
   const padding = paddingOf(shape);
   const least = shape === SHAPE_TEXT ? MIN_TEXT_SIDE : MIN_BRICK_SIDE;
 
+  if (shape === SHAPE_GRID) {
+    const needed = gridPlaces(text, textSize, width, 0, measure, font, line)?.needed ?? 0;
+    return Math.min(Math.max(Math.ceil(needed), 1), MAX_BRICK_SIDE);
+  }
+
   // A rich text's rows, unbounded: their heights together (docs/specs/rich-text.md)
   if (rich) {
     const roomWidth = Math.max(width * across - 2 * padding, 0);
@@ -803,6 +900,15 @@ export function fitBox(
   const fontSize = textSizeOf(textSize);
   const { across } = textSharesOf(shape, look);
   const note = shape === SHAPE_NOTE;
+
+  // A small table is as tall as its rows, whatever it was; its width is its own
+  if (shape === SHAPE_GRID) {
+    return {
+      width,
+      height: textHeight(text, textSize, width, measure, shape, false, 0, font, line),
+    };
+  }
+
   // A rich text's rows unwrapped, each in its face and size (docs/specs/rich-text.md)
   let longest = rich ? widestRow(text, textSize, measure, font, style) : 0;
   const faced = inFace(spacedMeasure(measure, style.spacing), faceOf(false, false, false, font));
@@ -965,6 +1071,10 @@ function runMeasure(measure: Measure, room: number, spacing: number): Measure {
         return sum + measure(part, face) + spacing;
       }
 
+      if (part.link) {
+        return sum + linkIn(part, room, (words) => measure(words, face)).width;
+      }
+
       const { scale, set } = runIn(part.set, room);
       return sum + set.width * scale;
     }, 0);
@@ -987,6 +1097,20 @@ export function runIn(places: string, room: number): { scale: number; set: SetFo
   return { scale: scale * RUN_SIZE, set };
 }
 
+// A link among the words: those it shows, cut when its line's room (at a size of 1) is less, and its width, with the
+// space on each side of them
+function linkIn(
+  run: TextRun,
+  room: number,
+  measure: (part: string) => number,
+): { words: string; width: number } {
+  const pad = run.link?.kind === 'web' ? 0 : LINK_PAD;
+  const most = Math.max(room - RUN_BESIDE - 2 * pad, RUN_BESIDE);
+  const whole = linkWords(run);
+  const words = measure(whole) <= most ? whole : fit(whole, most, measure, ELLIPSIS);
+  return { words, width: measure(words) + 2 * pad };
+}
+
 // What a row with formulas among its words takes: its parts, and its height, taller when one of them is
 function runRow(
   text: string,
@@ -1006,6 +1130,15 @@ function runRow(
     if (typeof part === 'string') {
       const width = (measure(part) + spacing) * fontSize;
       parts.push({ text: part, x, width, size: fontSize });
+      x += width;
+      continue;
+    }
+
+    if (part.link) {
+      const { kind, gone = false } = part.link;
+      const { words, width: wide } = linkIn(part, room, measure);
+      const width = wide * fontSize;
+      parts.push({ text: words, x, width, size: fontSize, link: { web: kind === 'web', gone } });
       x += width;
       continue;
     }
@@ -1053,7 +1186,7 @@ export function layoutRows(
   const toned = tonedMeasure(spacedMeasure(measure, style.spacing), text);
   const spacing = (style.spacing ?? 0) / 100;
 
-  if (running) {
+  if (running && splitRuns(text).some((part) => typeof part !== 'string' && !part.link)) {
     // Asks for the formulas' font, which no width is measured in: the text waits for it
     measure('x', MATH_FACE);
   }
@@ -1105,7 +1238,12 @@ export function layoutRows(
     const bare = (part: string): number => toned(part, face);
     const bullet = line.kind === LINE_BULLET;
     // The space after a letter comes after the mark's own space too
-    const indent = bullet ? (bare(`${BULLET} `) + (style.spacing ?? 0) / 100) * fontSize : 0;
+    const check = isCheckLine(line.kind);
+    const indent = check
+      ? CHECK_INDENT * fontSize
+      : bullet
+        ? (bare(`${BULLET} `) + (style.spacing ?? 0) / 100) * fontSize
+        : 0;
     const room = Math.max(roomWidth - indent, 0) / fontSize;
     const faced = running ? runMeasure(bare, room, spacing) : bare;
     const wrapped = line.text.trim() === '' ? [''] : wrap(line.text, room, faced, Infinity);
@@ -1119,12 +1257,14 @@ export function layoutRows(
         height,
         indent,
         bullet: bullet && i === 0,
+        ...(check && i === 0 ? { check: line.kind === LINE_DONE } : {}),
+        ...(check ? { across: 0 } : {}),
         divider: false,
         centred: title,
         underline: line.underline,
         strike: line.strike,
         width: indent + faced(part) * fontSize,
-        ...(line.kind === LINE_FORMULA ? { color: FORMULA_COLOR } : {}),
+        ...(line.kind === LINE_FORMULA || line.kind === LINE_DONE ? { color: FORMULA_COLOR } : {}),
         ...(part.includes(RUN_MARK) ? runRow(part, fontSize, height, room, bare, spacing) : {}),
       };
       rows.push(row);
@@ -1155,7 +1295,29 @@ export function layoutRows(
     }
   }
 
+  placeChecks(kept);
   return kept;
+}
+
+// Neighbouring checkboxes start together, whatever the alignment: each of their rows is told how wide the widest is
+function placeChecks(rows: TextRow[]): void {
+  let from = 0;
+
+  while (from < rows.length) {
+    let to = from;
+    let across = 0;
+
+    for (let row = rows[to]; row?.across !== undefined; row = rows[to]) {
+      across = Math.max(across, row.width);
+      to += 1;
+    }
+
+    for (const row of rows.slice(from, to)) {
+      row.across = across;
+    }
+
+    from = to + 1;
+  }
 }
 
 // A plot's rows (docs/specs/plots-and-algebra.md, items 6 and 15b): its block's title over it, then its numbers, placed

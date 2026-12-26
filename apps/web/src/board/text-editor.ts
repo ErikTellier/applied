@@ -16,8 +16,15 @@
 // A block that calculates, or a text where "=" is typed first, is not written here: the field gives way
 // to the block's own editor (docs/specs/formulas.md, items 18 to 20); `'=` writes a text that starts so.
 // Alt+= puts a formula where the caret is (docs/specs/formulas-for-people.md, item 35): the text is then written in a
-// field that can hold one (run-field.ts), as one that has some already is.
-import { isRichMarker, RUN_END, RUN_MARK, splitRuns } from '@applied/contracts/rich-text';
+// field that can hold one (run-field.ts), as one that has some already is. "@" opens the list of what a text may lead
+// to, and a web address typed or pasted is a link (docs/specs/one-simple-app.md, items 24 to 26; typed-links.ts).
+import {
+  isRichMarker,
+  RUN_END,
+  RUN_MARK,
+  splitRuns,
+  withoutRuns,
+} from '@applied/contracts/rich-text';
 import { parseStyle } from '@applied/contracts/style-more';
 import { SHAPE_CARD, SHAPE_FRAME, textSizeCode } from '@applied/contracts/brick';
 import type { BrickFields } from '@applied/contracts/change';
@@ -28,8 +35,10 @@ import { TILE_LINE, TILE_NAME_SIZE, TILE_PAD, tileLayout, tileStep } from './car
 import {
   coveredStyles,
   enterInList,
+  isNumbered,
   markerSpans,
   toggleCovered,
+  typedList,
   type LineStyle,
   type TextSelection,
 } from './rich-edits.js';
@@ -49,6 +58,7 @@ import {
   type Measure,
 } from './text-layout.js';
 import { placedDown } from './text-looks.js';
+import { addressAt, askedAt, pastedLink, TypedLinks } from './typed-links.js';
 
 // The title a box's text starts with, its line whole; "" for none
 const titleLine = (text: string): string => /^\u{E001}[^\n]*\n/u.exec(text)?.[0] ?? '';
@@ -99,6 +109,7 @@ const MIRRORED = [
  * Args:    event: a key pressed in the field
  * Returns: the line style it toggles (docs/specs/rich-text.md, Key functionality 4): Ctrl+B bold,
  *          Ctrl+I italic, Ctrl+U underlined, Ctrl+E mono, Ctrl+Alt+1 title, Ctrl+Shift+8 bullet,
+ *          Ctrl+Shift+9 checkbox, Ctrl+Shift+7 number,
  *          Ctrl+Shift+X struck through; undefined for another key. The digits are read by their place on the keyboard, so a layout whose
  *          digits need Shift still has them
  */
@@ -113,8 +124,10 @@ export function styleKey(
     return 'title';
   }
 
-  if (event.shiftKey && !event.altKey && event.code === 'Digit8') {
-    return 'bullet';
+  const list = event.shiftKey && !event.altKey ? LIST_KEYS[event.code] : undefined;
+
+  if (list) {
+    return list;
   }
 
   const key = event.key.toLowerCase();
@@ -125,6 +138,13 @@ export function styleKey(
 
   return event.altKey || event.shiftKey ? undefined : STYLE_KEYS[key];
 }
+
+// The digits that make a line one of a list with Ctrl+Shift
+const LIST_KEYS: Readonly<Partial<Record<string, LineStyle>>> = {
+  Digit7: 'number',
+  Digit8: 'bullet',
+  Digit9: 'check',
+};
 
 // The letters that toggle a line's style with Ctrl
 const STYLE_KEYS: Readonly<Partial<Record<string, LineStyle>>> = {
@@ -137,9 +157,9 @@ const STYLE_KEYS: Readonly<Partial<Record<string, LineStyle>>> = {
 // How long a formula that starts there is, in the text
 const runLength = (text: string, at: number): number => text.indexOf(RUN_END, at) + 1 - at;
 
-// How many lines start with a marker (a title, a bullet, a divider)
+// How many lines start with a marker (a title, a bullet, a divider) or a list's number
 const markedLines = (text: string): number =>
-  text.split('\n').filter((line) => isRichMarker(line)).length;
+  text.split('\n').filter((line) => isRichMarker(line) || isNumbered(line)).length;
 
 /**
  * TextEditor
@@ -165,6 +185,9 @@ export class TextEditor {
   private among = false;
   // What is typed between Alt+= and the formula's editor, whose code may be on its way
   private ahead: { typed: string; ended: boolean } | undefined;
+
+  /** The list "@" opens, given what it lists by the board. */
+  readonly links = new TypedLinks();
 
   /** Told when the caret or the selection moves in the field: the Lines row follows it. */
   onCaret: (() => void) | undefined;
@@ -264,7 +287,13 @@ export class TextEditor {
     }
 
     this.placed = state;
-    field.style.textAlign = align;
+    // A text of checkboxes alone starts them together, as the board does; a field aligns every line alike
+    const checks = align === 'left' ? 0 : this.checksWidth(field.value, face) * fontSize;
+    const free = checks === 0 ? 0 : Math.max(box.width - checks - 1, 0);
+    const shift = align === 'center' ? free / 2 : free;
+    box.x += shift;
+    box.width -= shift;
+    field.style.textAlign = checks === 0 ? align : 'left';
     field.style.font = `${faceFont(face, fontSize, lineHeight)}, sans-serif`;
     field.style.left = `${String(box.x)}px`;
     // The space the browser adds after a line's last letter too: room for it, as the board leaves it
@@ -293,6 +322,15 @@ export class TextEditor {
     if (this.mirror && holdsRuns(field)) {
       runCode?.sizeRuns(this.mirror, fontSize, box.width, false);
     }
+  }
+
+  // How wide the lines of a text of checkboxes alone are as they are written, for a size of 1; 0 for another text
+  private checksWidth(text: string, face: number): number {
+    const lines = text.split('\n');
+    const measure = this.measure();
+    return measure && lines.every((line) => /^- \[[ x]\] /u.test(line))
+      ? Math.max(...lines.map((line) => measure(withoutRuns(line), face)))
+      : 0;
   }
 
   // The space the board keeps around the text as it is written, less where it would be cut
@@ -656,11 +694,13 @@ export class TextEditor {
         this.ahead = { typed: '', ended: false };
         this.formula(field, start, end);
       };
+      field.onPasted = (data) => this.pasteLink(data);
     } else {
       field.addEventListener('paste', this.onPaste);
     }
 
     document.addEventListener('selectionchange', this.onSelectionChange);
+    this.host.addEventListener('pointerdown', this.onAway, { capture: true });
     this.host.appendChild(field);
     this.field = field;
     this.placed = '';
@@ -673,6 +713,7 @@ export class TextEditor {
     field.removeEventListener('blur', this.onBlur);
     field.removeEventListener('wheel', this.onWheel);
     document.removeEventListener('selectionchange', this.onSelectionChange);
+    this.host.removeEventListener('pointerdown', this.onAway, { capture: true });
     field.remove();
     this.mirror?.remove();
     this.mirror = undefined;
@@ -721,7 +762,7 @@ export class TextEditor {
     for (const part of splitRuns(field.value)) {
       const next = at + (typeof part === 'string' ? part.length : runLength(field.value, at));
 
-      if (typeof part !== 'string' && at <= start && end <= next) {
+      if (typeof part !== 'string' && !part.link && at <= start && end <= next) {
         this.formula(field, at, next);
         return;
       }
@@ -831,6 +872,7 @@ export class TextEditor {
     this.field = undefined;
     this.key = undefined;
     this.early = undefined;
+    this.links.close();
     const focused = document.activeElement === field;
     this.unlisten(field);
     this.among = false;
@@ -866,12 +908,135 @@ export class TextEditor {
     // A style applied, or a marker typed at a line's start, makes a brick's text rich; a marker
     // that was there before does not (docs/specs/rich-text.md, Key functionality 3)
     const brick = this.key !== undefined && !isArrowKey(this.key);
+
+    if (brick && !this.styling && this.key !== undefined && this.mayHold(this.key)) {
+      const selection = { text: field.value, start: field.selectionStart, end: field.selectionEnd };
+      const listed = typedList(selection, this.last, this.bricks.fieldsOf(this.key)?.rich === true);
+
+      if (listed) {
+        this.replace(field, listed);
+        return;
+      }
+
+      this.typedLinks(field, selection);
+    }
+
     const rich = brick && (this.styling || markedLines(field.value) > markedLines(this.last));
     const kept = this.selection.write(field.value, this.measure(), rich);
     this.last = kept;
 
     if (kept !== field.value) {
       field.value = kept;
+    }
+  };
+
+  // What is typed leads somewhere: "@" opens the list, or it follows the letters typed after; a space or a line
+  // after a web address makes it a link
+  private typedLinks(field: TextField, { text, start }: TextSelection): void {
+    const asked = askedAt(text, start);
+
+    if (asked === undefined) {
+      this.links.close();
+    } else if (this.links.at === asked || (text[start - 1] === '@' && text !== this.last)) {
+      this.links.at = asked;
+      void this.ask(field);
+    }
+
+    const typed = /\s/u.test(text[start - 1] ?? '') && text.length > this.last.length;
+    const address = typed ? addressAt(text, start - 1) : undefined;
+
+    if (address) {
+      void this.put(address.start, address.end, address.link);
+    }
+  }
+
+  // The list shown at the "@" for what is typed after it, its field one that can hold a link
+  private async ask(was: TextField): Promise<void> {
+    const field = await this.holdRuns().catch(() => undefined);
+    const at = this.links.at;
+    const asked = field && askedAt(field.value, field.selectionStart);
+
+    if (!field || at === undefined || asked !== at) {
+      if (this.field === was || this.field === field) {
+        this.links.close();
+      }
+
+      return;
+    }
+
+    this.links.show(
+      this.host,
+      field.value.slice(at + 1, field.selectionStart),
+      field.rectAt(at),
+      (link) => {
+        void this.put(at, field.selectionStart, `${link} `);
+      },
+    );
+  }
+
+  // A part of the text, as it stood, written over with a link
+  private async put(start: number, end: number, link: string): Promise<void> {
+    const part = this.field?.value.slice(start, end);
+    const field = await this.holdRuns().catch(() => undefined);
+
+    if (!field || field.value.slice(start, end) !== part) {
+      return;
+    }
+
+    const caret = field.selectionStart;
+    // The caret keeps its letter; in what is written over, it goes on after the link
+    const at = caret < start ? caret : start + link.length + Math.max(caret - end, 0);
+    this.replace(field, {
+      text: field.value.slice(0, start) + link + field.value.slice(end),
+      start: at,
+      end: at,
+    });
+  }
+
+  // What is pasted is one web address: a link, over the words chosen when there are some
+  private pasteLink(data: DataTransfer | null): boolean {
+    const field = this.field;
+
+    if (!field || this.key === undefined || isArrowKey(this.key) || !this.mayHold(this.key)) {
+      return false;
+    }
+
+    const { selectionStart: start, selectionEnd: end } = field;
+    const link = pastedLink(data, field.value.slice(start, end));
+
+    if (link === undefined) {
+      return false;
+    }
+
+    void (typeof link === 'string' ? Promise.resolve(link) : link).then((written) =>
+      this.put(start, end, written),
+    );
+    return true;
+  }
+
+  // The text about to close: a web address just typed at the caret is a link too
+  private endAddress(): void {
+    const field = this.field;
+
+    if (!field || this.key === undefined || isArrowKey(this.key) || !this.mayHold(this.key)) {
+      return;
+    }
+
+    const { value, selectionStart: caret } = field;
+    const address = value === this.opened ? undefined : addressAt(value, caret);
+
+    if (address && field.selectionEnd === caret) {
+      const text = value.slice(0, address.start) + address.link + value.slice(address.end);
+      this.last = this.selection.write(text, this.measure(), true);
+      field.value = this.last;
+      this.opened = this.last;
+    }
+  }
+
+  // A press out of the text closes it
+  private readonly onAway = (event: PointerEvent): void => {
+    if (event.target instanceof Node && this.field?.contains(event.target) !== true) {
+      this.endAddress();
     }
   };
 
@@ -986,6 +1151,12 @@ export class TextEditor {
       return;
     }
 
+    if (!event.isComposing && !event.ctrlKey && !event.metaKey && this.links.key(event)) {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+
     // A frame's title is one line: Enter closes it
     const title =
       event.key === 'Enter' &&
@@ -999,6 +1170,7 @@ export class TextEditor {
       (event.key === 'Enter' && (event.ctrlKey || event.metaKey))
     ) {
       event.preventDefault();
+      this.endAddress();
       this.canvas.focus({ preventScroll: true });
       this.selection.close();
       return;
@@ -1052,8 +1224,14 @@ export class TextEditor {
       });
 
       if (next) {
+        // The list goes on by itself, so no line is typed after a web address: it is a link here too
+        const address = addressAt(field.value, field.selectionStart);
         event.preventDefault();
         this.replace(field, next);
+
+        if (address) {
+          void this.put(address.start, address.end, address.link);
+        }
       }
     }
   };
@@ -1066,6 +1244,11 @@ export class TextEditor {
 
   // A text copied with its formulas: they are put with it
   private readonly onPaste = (event: ClipboardEvent): void => {
+    if (this.pasteLink(event.clipboardData)) {
+      event.preventDefault();
+      return;
+    }
+
     const text = runCode?.pasted(event.clipboardData) ?? '';
 
     if (!text.includes(RUN_MARK) || this.key === undefined || !this.mayHold(this.key)) {
@@ -1096,6 +1279,7 @@ export class TextEditor {
   // The window or the page took the keyboard: the text is closed
   private readonly onBlur = (): void => {
     if (this.field && !this.among) {
+      this.endAddress();
       this.selection.close();
     }
   };

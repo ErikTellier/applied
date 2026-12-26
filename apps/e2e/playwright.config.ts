@@ -25,12 +25,18 @@ export default defineConfig({
   use: {
     // Evaluated again in each worker, where E2E is that worker's stand
     baseURL: E2E.baseUrl,
-    // The inspector in Advanced, every setting in it, as the specs drive it; Simplified, the one a
-    // person starts in, is board-modes.spec.ts's (docs/specs/layers-and-modes.md)
+    // The panel and the page's layers open, as the specs drive them; closed, as a person first finds it, is quiet-screen.spec.ts's
+    // (docs/specs/one-simple-app.md)
     storageState: {
       cookies: [],
       origins: [
-        { origin: E2E.baseUrl, localStorage: [{ name: 'applied.mode', value: 'advanced' }] },
+        {
+          origin: E2E.baseUrl,
+          localStorage: [
+            { name: 'applied.panel', value: 'shown' },
+            { name: 'applied.layers', value: 'open' },
+          ],
+        },
       ],
     },
     trace: 'retain-on-failure',

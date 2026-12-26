@@ -22,6 +22,7 @@ import {
   Section,
   Switch,
 } from '../controls.js';
+import { Part } from '../settings.js';
 import { DescriptionSection, Glyph, Labelled, StateRow, TextRow } from './parts.js';
 
 // One row to many is never drawn by the hand, which goes from the row that points: only an agent says so
@@ -66,6 +67,40 @@ export function OnDeleteMenu({
   );
 }
 
+/** How many rows stand at each end of a relation. */
+export function RowCounts({
+  desk,
+  relation: { key, def },
+}: {
+  desk: DatabaseDesk;
+  relation: Relation;
+}): ReactElement {
+  const counts = def.fromEnd === 'one' && def.toEnd === 'many' ? [...COUNTS, ONE_TO_MANY] : COUNTS;
+
+  return (
+    <Section title="Rows">
+      <IconChoices<string>
+        label="Rows"
+        value={
+          counts.find(({ ends }) => ends.fromEnd === def.fromEnd && ends.toEnd === def.toEnd)?.label
+        }
+        choices={counts.map(({ label, icon }) => ({
+          label,
+          value: label,
+          icon: <Glyph name={icon} />,
+        }))}
+        choose={(said) => {
+          const ends = counts.find(({ label }) => label === said)?.ends;
+
+          if (ends) {
+            desk.setRelation(key, ends);
+          }
+        }}
+      />
+    </Section>
+  );
+}
+
 /** The panel of a relation selected. */
 export function RelationPanel({
   desk,
@@ -87,41 +122,21 @@ export function RelationPanel({
     return null;
   }
 
-  const counts = def.fromEnd === 'one' && def.toEnd === 'many' ? [...COUNTS, ONE_TO_MANY] : COUNTS;
-
   return (
     <>
       <Pairs desk={desk} relation={relation} from={from} to={to} set={set} />
-      <Section title="Rows">
-        <IconChoices<string>
-          label="Rows"
-          value={
-            counts.find(({ ends }) => ends.fromEnd === def.fromEnd && ends.toEnd === def.toEnd)
-              ?.label
-          }
-          choices={counts.map(({ label, icon }) => ({
-            label,
-            value: label,
-            icon: <Glyph name={icon} />,
-          }))}
-          choose={(said) => {
-            const ends = counts.find(({ label }) => label === said)?.ends;
-
-            if (ends) {
-              set(ends);
-            }
-          }}
-        />
-      </Section>
+      <RowCounts desk={desk} relation={relation} />
       <Section title="Relation">
-        <TextRow
-          label="Name"
-          value={def.name}
-          hint="None"
-          set={(name) => {
-            set({ name });
-          }}
-        />
+        <Part part="name">
+          <TextRow
+            label="Name"
+            value={def.name}
+            hint="None"
+            set={(name) => {
+              set({ name });
+            }}
+          />
+        </Part>
         <Labelled label="On delete">
           <OnDeleteMenu
             def={def}
@@ -130,20 +145,24 @@ export function RelationPanel({
             }}
           />
         </Labelled>
-        <Switch
-          label="Enforced"
-          tip="Whether a foreign key guarantees it in the database"
-          value={!def.unenforced}
-          set={(enforced) => {
-            set({ unenforced: !enforced });
-          }}
-        />
-        <StateRow
-          value={def.state}
-          set={(state) => {
-            set({ state });
-          }}
-        />
+        <Part part="enforced">
+          <Switch
+            label="Enforced"
+            tip="Whether a foreign key guarantees it in the database"
+            value={!def.unenforced}
+            set={(enforced) => {
+              set({ unenforced: !enforced });
+            }}
+          />
+        </Part>
+        <Part part="state">
+          <StateRow
+            value={def.state}
+            set={(state) => {
+              set({ state });
+            }}
+          />
+        </Part>
       </Section>
       <DescriptionSection
         value={def.purpose}

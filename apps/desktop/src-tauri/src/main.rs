@@ -32,7 +32,8 @@
 // never opens a window.
 //
 // The window's size and place are kept between launches; a second launch shows the first window;
-// the server stops with the app. APPLIED_BOARD opens another file, for the bench: then the window
+// the server stops with the app. Closed, or pointed at another project, the page is left first: what it has not saved is
+// sent and written, for a moment only (docs/specs/live-layer.md, "The page goes"). APPLIED_BOARD opens another file, for the bench: then the window
 // opens at its first size, keeps nothing (no recent project), and runs beside the user's app;
 // APPLIED_WINDOW then says where, and leaves the keyboard to the app in use.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
@@ -40,13 +41,13 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use applied_server::agents::{AgentLink, AgentMode};
 use applied_server::db::{migrate, open};
 use applied_server::project::{
     Desktop, ProjectAction, RecentProject, UpdateState, bake_project, check_project_file,
-    example_project, project_name, write_new_project,
+    example_project, project_name, write_new_project, write_started_project,
 };
 use applied_server::site::{OPEN_PATH, Server, ServerOptions, new_token, start};
 use tauri::webview::NewWindowResponse;
@@ -85,8 +86,29 @@ const FIRST_CHECK: Duration = Duration::from_secs(10);
 /// How often the app asks for a newer version while open.
 const CHECK_EVERY: Duration = Duration::from_secs(6 * 60 * 60);
 
-/// How long the page is given to send what it has not saved, once left, before the server stops.
+/// How long the page is given to send what it has not saved, and the server to write it, before the window goes.
 const LEAVE_WAIT: Duration = Duration::from_millis(800);
+
+/// How long the app, its window gone, still ends the writes its server was given: past it, they are lost. A save took
+/// up to 10 s on a disk kept busy by other programs (docs/specs/session-recorder.md).
+const LAST_WRITES: Duration = Duration::from_secs(10);
+
+// The page told that it goes, while it is still there: it sends all it keeps for that moment (typed text, a view, the
+// changes not saved), counted. Sent as ordinary requests, which have no limit of size: the page stays until they are
+// written
+const TELL_LEAVING: &str = "(() => {
+  const send = window.fetch;
+  window.appliedSent = 0;
+  window.fetch = (url, init = {}) => {
+    window.appliedSent += (init.method ?? 'GET') === 'GET' ? 0 : 1;
+    return send.call(window, url, { ...init, keepalive: false });
+  };
+  window.dispatchEvent(new PageTransitionEvent('pagehide'));
+  return 0;
+})()";
+
+// How many requests it sent, asked in a second turn: some are sent a moment after the event
+const SENT: &str = "window.appliedSent ?? 0";
 
 type Failure = Box<dyn std::error::Error + Send + Sync>;
 
@@ -219,14 +241,17 @@ impl Desktop for Handle {
 impl Projects {
     fn act(self: &Arc<Self>, action: ProjectAction) -> Result<(), Failure> {
         match action {
-            ProjectAction::New => {
-                let Some(path) =
-                    self.ask_where("New project", &format!("{FIRST_PROJECT}.applied"))?
-                else {
+            ProjectAction::New(new) => {
+                let name = if new.name.is_empty() {
+                    FIRST_PROJECT.to_owned()
+                } else {
+                    file_name(&new.name)
+                };
+                let Some(path) = self.ask_where("New project", &format!("{name}.applied"))? else {
                     return Ok(());
                 };
                 remove_project(&path)?;
-                make_project(&path)?;
+                make_project(&path, &new.pages)?;
                 self.switch(&path)
             }
             ProjectAction::Open => {
@@ -371,7 +396,7 @@ impl Projects {
             .and_then(|mut open| open.server.take());
 
         if let Some(server) = server {
-            tauri::async_runtime::block_on(server.stop());
+            stop_server(server);
         }
 
         update.install(bytes)?;
@@ -440,6 +465,7 @@ impl Projects {
         }
 
         let (server, url) = self.serve(path)?;
+        self.leave_page();
         let old = {
             let mut open = self
                 .state
@@ -465,6 +491,32 @@ impl Projects {
         }
 
         Ok(())
+    }
+
+    // The page told that it goes, then waited for while the server writes what it sent: not at all when there is
+    // nothing, LEAVE_WAIT at most, whatever the page or the server does
+    fn leave_page(&self) {
+        let writes = self
+            .state
+            .lock()
+            .ok()
+            .and_then(|open| Some(open.server.as_ref()?.writes.clone()));
+        let (Some(window), Some(writes)) = (self.app.get_webview_window(MAIN), writes) else {
+            return;
+        };
+        let until = Instant::now() + LEAVE_WAIT;
+        let begun = writes.begun();
+
+        if asked(&window, TELL_LEAVING, until).is_none() {
+            return;
+        }
+
+        if let Some(sent) = asked(&window, SENT, until).filter(|sent| *sent > 0) {
+            writes.wait(
+                begun + sent,
+                until.saturating_duration_since(Instant::now()),
+            );
+        }
     }
 
     // A server on a project's file, and the window's first address on it
@@ -608,10 +660,27 @@ fn run() -> Result<(), Failure> {
             let window = window.build()?;
             let handle = app.handle().clone();
             // The app ends with its board: the Session window alone would keep it, and its server, running
-            window.on_window_event(move |event| {
-                if matches!(event, WindowEvent::Destroyed) {
-                    close_session(&handle);
+            let closing = AtomicBool::new(false);
+            window.on_window_event(move |event| match event {
+                // The page leaves first, on a thread of its own: it needs this one to answer. Pressed again
+                // meanwhile, the window closes at once
+                WindowEvent::CloseRequested { api, .. }
+                    if !closing.swap(true, Ordering::SeqCst) =>
+                {
+                    api.prevent_close();
+                    let app = handle.clone();
+                    std::thread::spawn(move || {
+                        if let Some(projects) = app.try_state::<Arc<Projects>>() {
+                            projects.leave_page();
+                        }
+
+                        if let Some(window) = app.get_webview_window(MAIN) {
+                            let _ = window.destroy();
+                        }
+                    });
                 }
+                WindowEvent::Destroyed => close_session(&handle),
+                _ => {}
             });
 
             Ok(())
@@ -625,7 +694,7 @@ fn run() -> Result<(), Failure> {
                 .and_then(|projects| projects.state.lock().ok()?.server.take());
 
             if let Some(server) = server {
-                tauri::async_runtime::block_on(server.stop());
+                stop_server(server);
             }
 
             // Agents reach no server once the app is closed
@@ -643,14 +712,14 @@ fn run() -> Result<(), Failure> {
 
 // What a page asks to open in a window of its own: the Session window, shown and pointed at the recording asked
 // for, made the first time; the board, from the Session window ("Record this session"), in the window it
-// already has. Nothing else, nor any other server's.
+// already has. Nothing else of this server's; another's address goes to the system's browser.
 fn open_beside(app: &AppHandle, url: &Url) -> Result<(), Failure> {
     let Some(main) = app.get_webview_window(MAIN) else {
         return Ok(());
     };
 
     if main.url()?.origin() != url.origin() {
-        return Ok(());
+        return open_outside(url);
     }
 
     if url.path() == "/" {
@@ -702,6 +771,53 @@ fn beside(
     }
 }
 
+// A web address of a text, pressed with Ctrl (docs/specs/one-simple-app.md, item 25): given to the system's browser,
+// never to a window of the app. http and https alone: any other scheme could start a program. The address is one
+// argument of a program started without a shell, so that nothing in it is read as a command
+fn open_outside(url: &Url) -> Result<(), Failure> {
+    if !matches!(url.scheme(), "http" | "https") {
+        return Ok(());
+    }
+
+    let (program, before): (&str, &[&str]) = if cfg!(windows) {
+        ("rundll32.exe", &["url.dll,FileProtocolHandler"])
+    } else if cfg!(target_os = "macos") {
+        ("open", &[])
+    } else {
+        ("xdg-open", &[])
+    };
+    std::process::Command::new(program)
+        .args(before)
+        .arg(url.as_str())
+        .spawn()?;
+
+    Ok(())
+}
+
+// A server stopped as the app ends: what it was given to write is written first, LAST_WRITES at most
+fn stop_server(server: Server) {
+    if !server.writes.wait(0, LAST_WRITES) {
+        eprintln!("applied: the last changes could not be written in time");
+    }
+
+    tauri::async_runtime::block_on(server.stop());
+}
+
+// What a script gives in the window's page, a number; None when the page has not answered by then
+fn asked(window: &tauri::WebviewWindow, script: &str, until: Instant) -> Option<u64> {
+    let (tell, told) = std::sync::mpsc::channel();
+    window
+        .eval_with_callback(script, move |answer| {
+            let _ = tell.send(answer);
+        })
+        .ok()?;
+
+    told.recv_timeout(until.saturating_duration_since(Instant::now()))
+        .ok()?
+        .parse()
+        .ok()
+}
+
 fn close_session(app: &AppHandle) {
     if let Some(window) = app.get_webview_window(SESSION) {
         let _ = window.close();
@@ -735,18 +851,31 @@ fn first_project() -> Result<PathBuf, Failure> {
         .join(format!("{FIRST_PROJECT}.{EXTENSION}"));
 
     if !path.is_file() {
-        make_project(&path)?;
+        make_project(&path, &[])?;
     }
 
     Ok(path)
 }
 
-// A new project's file: migrated, holding a board named after the file, its first page the
-// welcome page
-fn make_project(path: &Path) -> Result<(), Failure> {
+// A project's name as a file may have it: what Windows refuses in one is left out
+fn file_name(name: &str) -> String {
+    name.replace(['<', '>', ':', '"', '/', '\\', '|', '?', '*'], " ")
+        .trim_end_matches(['.', ' '])
+        .to_owned()
+}
+
+// A new project's file: migrated, holding a board named after the file, and the pages it starts
+// with, the welcome page when none is given
+fn make_project(path: &Path, pages: &[serde_json::Value]) -> Result<(), Failure> {
     let mut connection = open(path)?;
     migrate(&mut connection)?;
-    write_new_project(&mut connection, &project_name(path))?;
+
+    if pages.is_empty() {
+        write_new_project(&mut connection, &project_name(path))?;
+    } else {
+        write_started_project(&mut connection, &project_name(path), pages)?;
+    }
+
     drop(connection);
 
     bake_project(path)

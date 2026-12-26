@@ -63,6 +63,12 @@ export const PencilIcon = (): ReactElement => (
   </Icon>
 );
 
+export const RemarkIcon = (): ReactElement => (
+  <Icon>
+    <path d="M3.5 4.5h13v9H9.5L6 17v-3.5H3.5z" />
+  </Icon>
+);
+
 export const TextIcon = (): ReactElement => (
   <Icon>
     <path d="M5 5h10M10 5v11" />
@@ -292,6 +298,14 @@ export const LayoutRowIcon = (): ReactElement => (
     <rect x="2.5" y="6" width="4" height="8" rx="1" />
     <rect x="8" y="6" width="4" height="8" rx="1" />
     <rect x="13.5" y="6" width="4" height="8" rx="1" />
+  </Icon>
+);
+
+/** A small table (docs/specs/one-simple-app.md, item 21): its head and its cells. */
+export const SmallTableIcon = (): ReactElement => (
+  <Icon>
+    <rect x="2.5" y="3" width="11" height="10" rx="1.5" />
+    <path d="M2.5 6.5h11M2.5 9.75h11M7 6.5V13" />
   </Icon>
 );
 

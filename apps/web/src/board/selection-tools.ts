@@ -46,6 +46,7 @@ export interface SelectionToolsHost {
  *
  * Usage:  what selectionTools gives the engine.
  *   - align, distribute: the objects selected lined up or spaced, one step
+ *   - tidy: they are put in rows and columns, one step (docs/specs/one-simple-app.md, item 30)
  *   - selectAll: every object of the level shown selected
  *   - openMenu, closeMenu: the context menu opened at a point of the window, or closed
  *   - detach: the right-click's listener removed
@@ -53,6 +54,7 @@ export interface SelectionToolsHost {
 export interface SelectionTools {
   align: (edge: AlignEdge) => void;
   distribute: (axis: DistributeAxis) => void;
+  tidy: () => Promise<void>;
   selectAll: () => void;
   openMenu: (x: number, y: number, on?: 'selection' | 'board', onRename?: () => void) => void;
   closeMenu: () => void;
@@ -165,6 +167,11 @@ export function selectionTools(host: SelectionToolsHost): SelectionTools {
     distribute: (axis) => {
       const taken = units();
       shift(taken, distributeShifts(taken, axis));
+    },
+    tidy: async () => {
+      const { tidyShifts } = await import('./tidy.js');
+      const taken = units();
+      shift(taken, tidyShifts(taken));
     },
     selectAll: () => {
       if (shell.get().tool === 'select' && !selection.busy) {

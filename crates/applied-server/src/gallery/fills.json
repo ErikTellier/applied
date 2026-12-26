@@ -5,7 +5,7 @@
       "tool": "check_sheet",
       "name": "sheet",
       "title": "Fills, strokes and effects",
-      "lead": "Select an object, then Fill, Stroke and Effects in the inspector, in Advanced mode (Ctrl+Shift+A).",
+      "lead": "Select an object, then Fill, Stroke and Effects in the inspector (Ctrl+I). Add a setting finds the others.",
       "groups": [
         {
           "title": "Fills",

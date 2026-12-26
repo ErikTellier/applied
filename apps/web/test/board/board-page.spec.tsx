@@ -14,9 +14,10 @@ import type { BoardDescription } from '../../src/api/client.js';
 import type { Notebook } from '../../src/api/notebook.js';
 import { BoardEditor } from '../../src/board/board-editor.js';
 import type { BoardEngine } from '../../src/board/board-engine.js';
-import type { BoardPlay } from '../../src/board/board-play.js';
 
-const PLAY_STATE = { playing: false, size: 'fit', canBack: false };
+// The bars follow a real board: the end-to-end tests have them
+vi.mock('../../src/ui/screens/screen-bars.js', () => ({ ScreenBars: () => null }));
+const PLAY_STATE = { playing: false, moved: false, canBack: false };
 import { History } from '../../src/board/history.js';
 import { BlockDesk } from '../../src/board/blocks.js';
 import { InspectorStore } from '../../src/board/inspector-state.js';
@@ -73,6 +74,7 @@ function fakeEngine(): BoardEngine {
   const editor = new BoardEditor(layer, () => new Promise(() => undefined));
 
   return {
+    cells: undefined,
     database: undefined,
     view: { centerX: 10, centerY: 20, scale: 0.5 },
     stats: {
@@ -109,6 +111,7 @@ function fakeEngine(): BoardEngine {
     pencil: new Pencil(),
     toolSettings: new ToolSettingsStore(),
     setToolSetting: vi.fn(),
+    tryColour: vi.fn(),
     shell: new ShellStore({
       tool: 'select',
       zoom: 50,
@@ -142,6 +145,7 @@ function fakeEngine(): BoardEngine {
     rename: vi.fn(() => Promise.resolve()),
     edit: vi.fn(),
     editEach: vi.fn(),
+    objectLink: () => undefined,
     copyLook: vi.fn(() => false),
     pasteLook: vi.fn(),
     lookHeld: vi.fn(() => false),
@@ -171,6 +175,7 @@ function fakeEngine(): BoardEngine {
     pageBounds: vi.fn(() => undefined),
     align: vi.fn(),
     distribute: vi.fn(),
+    tidy: vi.fn(() => Promise.resolve()),
     selectAll: vi.fn(),
     openContextMenu: vi.fn(),
     closeContextMenu: vi.fn(),
@@ -185,12 +190,14 @@ function fakeEngine(): BoardEngine {
     originalProportions: vi.fn(),
     applyTextStyle: vi.fn(),
     openLibrary: vi.fn(),
+    addTable: vi.fn(),
     closeLibrary: vi.fn(),
     placeIcon: vi.fn(),
     replaceIcon: vi.fn(),
     portalAction: vi.fn(),
     notebook: {
       openPage: vi.fn(),
+      replace: vi.fn(() => Promise.resolve(0)),
       addCard: vi.fn(),
       find: vi.fn(),
       back: vi.fn(),
@@ -227,15 +234,16 @@ function fakeEngine(): BoardEngine {
     play: {
       // The same state at every read, as the store's snapshot must be
       get: () => PLAY_STATE,
+      now: () => undefined,
       subscribe: () => () => undefined,
       start: vi.fn(),
       stop: vi.fn(),
       restart: vi.fn(),
       back: vi.fn(),
-      setSize: vi.fn(),
       setLink: vi.fn(),
       setFirst: vi.fn(),
-    } as unknown as BoardPlay,
+    } as unknown as BoardEngine['play'],
+    screens: {} as BoardEngine['screens'],
     blocks: new BlockDesk({
       page: () => 1,
       fieldsOf: () => undefined,
@@ -313,14 +321,34 @@ beforeAll(async () => {
     import('../../src/ui/shell/inspector-panel.js'),
     import('../../src/ui/inspector/page-settings.js'),
     import('../../src/ui/shell/command-palette.js'),
+    import('../../src/ui/shell/command-list.js'),
+    import('../../src/ui/shell/tool-bar.js'),
+    import('../../src/ui/shell/everything.js'),
+    import('../../src/ui/shell/tree-search.js'),
+    import('../../src/ui/shell/layers.js'),
+    import('../../src/ui/shell/shortcuts-list.js'),
+    import('../../src/ui/object-bar/object-bar.js'),
+    import('../../src/ui/inspector/colours-section.js'),
+    import('../../src/ui/colour-picker.js'),
+    import('../../src/ui/zoom-menu-card.js'),
+    import('../../src/ui/new-project.js'),
     import('../../src/ui/shell/context-menu.js'),
+    import('../../src/ui/shell/project-menu-list.js'),
   ]);
 }, 60_000);
 
+beforeEach(() => {
+  // The inspector's being shown is remembered: each test starts with it shown
+  window.localStorage.setItem('applied.panel', 'shown');
+});
+
 afterEach(() => {
   cleanup();
-  // The inspector's being shown is remembered: each test starts with it shown
   window.localStorage.clear();
+});
+
+afterAll(() => {
+  vi.unstubAllGlobals();
 });
 
 describe('BoardPage (criterion 9)', () => {
@@ -461,7 +489,7 @@ describe('BoardPage, the shell (whiteboard-shell.md)', () => {
     const engine = await shown();
 
     fireEvent.click(tree().getByRole('button', { name: 'Project Architecture du paiement' }));
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Rename project' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Rename project' }));
     const project = screen.getByRole('textbox', { name: 'Project name' });
     fireEvent.change(project, { target: { value: 'Flux' } });
     fireEvent.keyDown(project, { key: 'Enter' });
@@ -534,13 +562,12 @@ describe('BoardPage, the shell (whiteboard-shell.md)', () => {
     expect(engine.notebook.deletePage).toHaveBeenCalledWith(3);
   });
 
-  it('has the tree, Back, Forward, Undo and Redo in the top bar; Alt+Left, Alt+Right, Ctrl+Alt+N and Ctrl+Shift+\\', async () => {
+  it('has the tree, Back and Undo in the top bar; Alt+Left, Alt+Right, Ctrl+Alt+N and Ctrl+Shift+\\', async () => {
     const engine = await shown();
     const back = topBar().getByRole('button', { name: 'Back (Alt+Left)' });
-    const forward = topBar().getByRole('button', { name: 'Forward (Alt+Right)' });
 
     expect(back.hasAttribute('disabled')).toBe(true);
-    expect(forward.hasAttribute('disabled')).toBe(true);
+    expect(topBar().queryByRole('button', { name: /^(Forward|Redo|Play|Advanced)/u })).toBeNull();
     act(() => {
       engine.shell.set({ canBack: true, canForward: true });
     });
@@ -549,17 +576,13 @@ describe('BoardPage, the shell (whiteboard-shell.md)', () => {
     });
     fireEvent.click(back);
     expect(engine.notebook.back).toHaveBeenCalledOnce();
-    fireEvent.click(forward);
-    expect(engine.notebook.forward).toHaveBeenCalledOnce();
     fireEvent.click(topBar().getByRole('button', { name: 'Undo (Ctrl+Z)' }));
     expect(engine.undo).toHaveBeenCalledOnce();
-    fireEvent.click(topBar().getByRole('button', { name: 'Redo (Ctrl+Y)' }));
-    expect(engine.redo).toHaveBeenCalledOnce();
 
     fireEvent.keyDown(window, { key: 'ArrowLeft', altKey: true });
     expect(engine.notebook.back).toHaveBeenCalledTimes(2);
     fireEvent.keyDown(window, { key: 'ArrowRight', altKey: true });
-    expect(engine.notebook.forward).toHaveBeenCalledTimes(2);
+    expect(engine.notebook.forward).toHaveBeenCalledOnce();
     fireEvent.keyDown(window, { key: 'n', code: 'KeyN', ctrlKey: true, altKey: true });
     expect(engine.notebook.addPage).toHaveBeenCalledWith(1, 1);
 
@@ -580,7 +603,7 @@ describe('BoardPage, the shell (whiteboard-shell.md)', () => {
     expect(screen.getByRole('button', { name: 'Select (V)' }).getAttribute('aria-pressed')).toBe(
       'true',
     );
-    fireEvent.click(screen.getByRole('button', { name: 'Shapes (R, O, D)' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Shape (R, O, D)' }));
 
     expect(engine.setTool).toHaveBeenCalledWith('rectangle');
     expect(engine.focus).toHaveBeenCalledOnce();
@@ -740,7 +763,9 @@ describe('BoardPage, the shell (whiteboard-shell.md)', () => {
       engine.shell.set({ empty: true });
     });
 
-    expect(await screen.findByText(/^An empty whiteboard\. Draw with /)).toBeDefined();
+    expect(
+      await screen.findByText(/^An empty whiteboard\. Click anywhere and write/),
+    ).toBeDefined();
     act(() => {
       engine.shell.set({ empty: false });
     });
@@ -848,7 +873,7 @@ describe('BoardPage, the shell (whiteboard-shell.md)', () => {
     // Ctrl+I hides it, and shows it again, remembered
     fireEvent.keyDown(window, { key: 'i', code: 'KeyI', ctrlKey: true });
     expect(screen.queryByRole('complementary', { name: 'Inspector' })).toBeNull();
-    expect(window.localStorage.getItem('applied.inspector')).toBe('hidden');
+    expect(window.localStorage.getItem('applied.panel')).toBe('hidden');
     fireEvent.click(topBar().getByRole('button', { name: 'Show the inspector (Ctrl+I)' }));
     expect(await screen.findByRole('complementary', { name: 'Inspector' })).toBeDefined();
 
@@ -865,9 +890,9 @@ describe('BoardPage, the shell (whiteboard-shell.md)', () => {
     });
   });
 
-  it('opens Insert in the inspector from + › Icon, a hidden inspector shown for it and hidden again on back', async () => {
-    // The inspector hidden, as the person left it
-    window.localStorage.setItem('applied.inspector', 'hidden');
+  it('opens Insert in the inspector from Everything else, a hidden inspector shown for it and hidden again on back', async () => {
+    // The inspector hidden, as it is at first
+    window.localStorage.removeItem('applied.panel');
     const engine = await shown();
     engine.openLibrary = vi.fn(() => {
       engine.shell.set({ library: 'add' });
@@ -877,8 +902,8 @@ describe('BoardPage, the shell (whiteboard-shell.md)', () => {
     });
     expect(screen.queryByRole('complementary', { name: 'Inspector' })).toBeNull();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Insert' }));
-    fireEvent.click(screen.getByRole('menuitem', { name: /Icon/u }));
+    fireEvent.click(screen.getByRole('button', { name: 'Everything else (/)' }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Icon/u }));
     expect(engine.openLibrary).toHaveBeenCalledWith('add');
     const aside = await screen.findByRole('complementary', { name: 'Inspector' });
     expect(within(aside).getByRole('region', { name: 'Insert' })).toBeDefined();
@@ -891,7 +916,7 @@ describe('BoardPage, the shell (whiteboard-shell.md)', () => {
     await waitFor(() => {
       expect(screen.queryByRole('complementary', { name: 'Inspector' })).toBeNull();
     });
-    expect(window.localStorage.getItem('applied.inspector')).toBe('hidden');
+    expect(window.localStorage.getItem('applied.panel')).toBe('hidden');
   });
 
   it('shows Insert in a shown inspector, then the page again once it closes', async () => {

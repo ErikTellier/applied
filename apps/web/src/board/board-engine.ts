@@ -26,6 +26,7 @@ import {
   SHAPE_NOTE,
   SHAPE_RECTANGLE,
   SHAPE_FRAME,
+  SHAPE_GRID,
   SHAPE_STROKE,
   SHAPE_TEXT,
 } from '@applied/contracts/brick';
@@ -52,6 +53,8 @@ import type { DatabaseDesk } from '../database/editing/desk.js';
 import type { BoardEditor, EditChange } from './board-editor.js';
 import { iconBrick } from './icon-set.js';
 import { keyOf } from './live-layer.js';
+import { type LinkPlace, objectAddress } from '../api/links.js';
+import { TextParts } from './text-parts.js';
 import { BlockDesk, lineOfBrick } from './blocks.js';
 import { boardArrows, boardCases, boardSections, lineActions, type LineActions } from './lines.js';
 import { boardVariables, variableActions, type VariableActions } from './variables.js';
@@ -152,13 +155,19 @@ import {
 import { ownNumber } from './count.js';
 import { copyLook, pasteLookEdits, type CopiedLook } from './look-copy.js';
 import type { RulerLayer } from './ruler-layer.js';
+import type { GridDesk } from './grid-desk.js';
+import type { WritingLine } from './writing-line.js';
 import { guideLines } from './rulers.js';
 import { childEdits, isChildProperty, isLayoutProperty, layoutEdits } from './layout-edits.js';
 import { type Restyle, styleEdits } from './style-edits.js';
 import { isPinProperty, pinEdits } from './pin-edits.js';
-import { BoardPlay } from './board-play.js';
+import { AwaitedField } from './awaited-field.js';
+import { LatePlay } from './late-play.js';
+import { keepKeys } from './kept-keys.js';
+import { remarkAsks } from './remark-asks.js';
+import type { RemarksHost } from './remark-pins.js';
 import { lookStateOf } from './look-state.js';
-import { mode } from '../ui/shell/mode.js';
+import { blockColourEdits, ColourPreview, type TriedColour } from './colour-preview.js';
 import { newPageTarget } from '../ui/shell/page-tree-rows.js';
 import { setPipetteBoard } from '../ui/pipette-board.js';
 import { arrowKeyOf, arrowTarget, isArrowKey } from './arrows.js';
@@ -176,7 +185,13 @@ import {
   quickConnectChanges,
   type Place as QuickPlace,
 } from './quick-connect.js';
-import { movedArrow, target, type PointerInput, type Selection } from './selection.js';
+import {
+  DRAG_THRESHOLD_PX,
+  movedArrow,
+  target,
+  type PointerInput,
+  type Selection,
+} from './selection.js';
 import { newBrick } from './creation.js';
 import { contentsIn } from './containers.js';
 import { arrowPlace, crosses, stackOrders, type StackCommand, type Stacked } from './stacking.js';
@@ -192,6 +207,7 @@ import {
 } from './tool-settings.js';
 import type { RawPoint } from './stroke-shape.js';
 import { fetchHidden } from '../api/layers.js';
+import { viewedVersion } from '../api/versions.js';
 import { registerColour, reserveGroups, saveTitle, type BoardDescription } from '../api/client.js';
 import {
   createPage,
@@ -212,6 +228,7 @@ import {
   type PageSettings,
   type PageTextStyle,
 } from '../api/notebook.js';
+import type { ReplaceAsk } from '../api/replace.js';
 import {
   arranged,
   boardNotebook,
@@ -236,6 +253,7 @@ import { textStyleEdits } from './text-style-edits.js';
 import { GroupIds } from './group-ids.js';
 import { grouped, remapped, ungrouped, unitsOf } from './groups.js';
 import type { AlignEdge, DistributeAxis } from './align.js';
+import type { Eraser, EraserHost } from './eraser.js';
 import { selectionTools } from './selection-tools.js';
 import { PrefabActions } from './prefab-actions.js';
 import { copySources } from './prefab-parts.js';
@@ -285,6 +303,8 @@ const REACH_EVERY_MS = 30;
 const SAVED_EVERY_MS = 30;
 const REACH_MS = 15_000;
 
+const eraserCode = (): Promise<typeof import('./eraser.js')> => import('./eraser.js');
+
 // The tools' shortcuts (letters, any case, without Ctrl)
 const TOOL_KEYS: Record<string, Tool> = {
   v: 'select',
@@ -298,6 +318,8 @@ const TOOL_KEYS: Record<string, Tool> = {
   a: 'arrow',
   l: 'line',
   p: 'pencil',
+  c: 'remark',
+  e: 'eraser',
 };
 
 // Those of a database page, whose shapes give way to its tables (docs/specs/database-diagram.md, item 4)
@@ -312,6 +334,7 @@ const DATABASE_KEYS: Record<string, Tool> = {
   e: 'enum',
   y: 'type',
   g: 'group',
+  c: 'remark',
 };
 
 // Whether a tool draws a brick (a rectangle, an ellipse, a diamond, a note, a free text or a
@@ -414,10 +437,16 @@ export interface BoardEngine {
   setUiHidden: (hidden: boolean) => void;
   rename: (title: string) => Promise<void>;
   edit: (property: InspectorProperty, value: number | boolean) => void;
+  /** A colour property tried on the objects selected, given back without a paint: nothing is sent
+   * (docs/specs/one-simple-app.md, item 5). */
+  tryColour: (property: TriedColour, paint?: number) => void;
   /** Ctrl+Alt+C: the look of the object selected alone copied, false when there is none;
    * Ctrl+Alt+V: that look put on every brick selected, one step; whether a look is held
    * (docs/specs/variables-and-prefabs.md, item 7). */
   copyLook: () => boolean;
+  /** The address of the object selected alone, undefined for none, several or an arrow
+   * (docs/specs/one-simple-app.md, item 26). */
+  objectLink: () => string | undefined;
   pasteLook: () => void;
   lookHeld: () => boolean;
   /** Ctrl+Alt+R: the rulers and the page's guides shown or hidden (the same spec, item 8). */
@@ -474,6 +503,7 @@ export interface BoardEngine {
    */
   align: (edge: AlignEdge) => void;
   distribute: (axis: DistributeAxis) => void;
+  tidy: () => Promise<void>;
   selectAll: () => void;
   openContextMenu: (
     x: number,
@@ -499,6 +529,10 @@ export interface BoardEngine {
    * selected; closed.
    */
   openLibrary: (mode: 'add' | 'replace') => void;
+  /** The cells chosen of the small table worked on, 'writing' while one is; undefined for none. */
+  readonly cells: string | undefined;
+  /** A small table added at the view's centre, its first cell opened. */
+  addTable: () => void;
   closeLibrary: () => void;
   /** An icon placed at a point of the screen (a drop), or the view's centre; selected. */
   placeIcon: (name: string, point?: Point) => void;
@@ -519,7 +553,9 @@ export interface BoardEngine {
    * (docs/specs/variables-and-prefabs.md, steps 3 and 4). */
   readonly prefabs: PrefabActions;
   /** Play and the links (docs/specs/variables-and-prefabs.md, step 5). */
-  readonly play: BoardPlay;
+  readonly play: LatePlay;
+  /** What the bars above the screens ask of the board (docs/specs/one-simple-app.md, C). */
+  readonly screens: RemarksHost;
   focus: () => void;
   stop: () => void;
 }
@@ -574,6 +610,8 @@ interface NotebookActions {
   moveLines: (from: number, to: number) => Promise<boolean>;
   arrange: (order: NotebookOrder) => void;
   foldPage: (id: number, folded: boolean) => void;
+  /** Words replaced on a page or on all (docs/specs/one-simple-app.md, item 31): how many times. */
+  replace: (ask: ReplaceAsk) => Promise<number>;
   /**
    * A page's settings set, those given alone (docs/specs/page-settings.md), as one step of the
    * history; nothing when each is so already.
@@ -826,10 +864,22 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   // brick is), hidden while they move
   // Whether an undo is being applied: it selects its bricks next, which refreshes the inspector
   let reverting = false;
+  const preview = new ColourPreview({
+    fieldsOf: (key) => editor.fieldsOf(editor.keyNow(key)),
+    arrowOf: (key) => editor.arrowOf(key),
+    show: (key, fields) => {
+      editor.show(key, fields);
+    },
+    showArrow: (key, fields) => {
+      editor.showArrow(key, fields);
+    },
+  });
   const refreshInspector = (): void => {
-    if (reverting) {
+    if (reverting || preview.on) {
       return;
     }
+
+    grids?.follow();
 
     // The Pencil's card shows its settings while it is on (docs/specs/pencil.md)
     if (shell.get().tool === 'pencil') {
@@ -868,6 +918,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
         ...(child ? { child } : {}),
         ...(covered && 'lineStyles' in shown && shown.lineStyles ? { lineStyles: covered } : {}),
         ...grouping(bricks),
+        ...(grids && 'tables' in shown && shown.tables ? { cells: grids.look() } : {}),
         ...(selection.locked ? { locked: true } : {}),
         ...(selection.hidden ? { hidden: true } : {}),
       },
@@ -1133,6 +1184,19 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     });
   };
 
+  // The line written on the empty board (docs/specs/one-simple-app.md, items 9 to 12), once its code is there
+  let writing: WritingLine | undefined;
+  // The small table worked on (docs/specs/one-simple-app.md, item 21), once its code is there
+  let grids: GridDesk | undefined;
+  let stopped = false;
+  // What was asked of them before that
+  const lineAwaited = new AwaitedField<WritingLine>('.writing-line input');
+  const cellAwaited = new AwaitedField<GridDesk>('.grid-field');
+  // A press on the empty board, before the line's code is there
+  let pressedEarly: PointerInput | undefined;
+  // Gives the keys back to the board, while they wait for the field of the text opened
+  let giveTextKeys: (() => void) | undefined;
+
   // The view set, kept within its level, the zoom and the path shown
   const setView = (next: View): void => {
     view = keepInLevel(next, level);
@@ -1140,6 +1204,8 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     renderer.setView(view);
     shell.set({ zoom: zoomPercent(view.scale) });
     showRulers();
+    writing?.place();
+    grids?.place();
   };
 
   // What the page shown holds: the board's bounds for the board's page, else its region's, which the
@@ -1241,6 +1307,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     const url = new URL(window.location.href);
     url.searchParams.set('page', String(page.id));
     url.searchParams.delete('in');
+    url.searchParams.delete('object');
     return url.pathname + url.search + url.hash;
   };
 
@@ -1365,9 +1432,45 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     shell.set({ canBack: depth > 0, canForward: depth < top });
     const asked = notebook.pages.find((candidate) => candidate.id === Number(params.get('page')));
     leaving = false;
-    showPage(asked ?? notebook.pages[0] ?? page, { back: true });
+    const next = asked ?? notebook.pages[0] ?? page;
+
+    // Within a page, between the places a link led from and to (goTo)
+    if (next.id === page.id) {
+      const { from, to } = (event.state ?? {}) as { from?: View; to?: LinkPlace };
+
+      if (from) {
+        setView(from);
+      } else if (to) {
+        showTarget(to);
+      }
+    }
+
+    showPage(next, { back: true });
   };
   window.addEventListener('popstate', onPop);
+
+  // The page goes: what is not saved is sent, what is typed with it; asked about first when that may not be enough
+  // (leaving.ts)
+  const onAsk = (event: BeforeUnloadEvent): void => {
+    if (renderer.asksToStay) {
+      event.preventDefault();
+    }
+  };
+  const onLeave = (): void => {
+    writing?.end();
+    // The cell written, in a step of its own
+    grids?.end();
+    renderer.leave();
+  };
+  // Shown again as it was left (Back), it would neither save nor know what was saved: it starts over
+  const onShown = (event: PageTransitionEvent): void => {
+    if (event.persisted) {
+      window.location.reload();
+    }
+  };
+  window.addEventListener('beforeunload', onAsk);
+  window.addEventListener('pagehide', onLeave);
+  window.addEventListener('pageshow', onShown);
 
   // The view kept on the page left, in the file: Back and Forward show the page there after a
   // reload
@@ -1393,6 +1496,11 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       page = next;
       return;
     }
+
+    writing?.end();
+    grids?.end();
+    lineAwaited.forget();
+    cellAwaited.forget();
 
     if (flight !== undefined) {
       cancelAnimationFrame(flight);
@@ -1642,6 +1750,27 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   // (docs/specs/page-tree-nesting.md)
   const childPlace = (): { section: number; parent?: number } =>
     page.id > 0 ? { section: page.section, parent: page.id } : { section: page.section };
+
+  // Where a link of a text leads (docs/specs/one-simple-app.md, item 24): Back comes back, on the same page too, whose
+  // address does not change: the place left is kept in the entry left
+  const showTarget = ({ page: on, box, object }: LinkPlace): void => {
+    notebookActions.find(
+      on,
+      box && { x: box[0], y: box[1], width: box[2], height: box[3] },
+      object === undefined ? undefined : keyOf(object),
+    );
+  };
+  const goTo = (to: LinkPlace): void => {
+    if (to.page === page.id && to.box) {
+      window.history.replaceState({ page: page.id, depth, from: view }, '');
+      depth += 1;
+      top = depth;
+      window.history.pushState({ page: page.id, depth, to }, '');
+      shell.set({ canBack: true, canForward: false });
+    }
+
+    showTarget(to);
+  };
 
   const notebookActions: NotebookActions = {
     openPage,
@@ -1981,7 +2110,13 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
               // The server gives the tables their size at another level: once it has the edits made before
               .then(() => (to.level === undefined ? undefined : saved()))
               .then(() => updatePage(id, to))
-              .then(() => (to.level === undefined ? undefined : renderer.syncNow()));
+              // The page's styles are variables too, as the server makes them: applied before the next
+              // description, a text would get the values it had, and an undo not give back the others
+              .then(() =>
+                to.level === undefined && to.textStyles === undefined
+                  ? undefined
+                  : renderer.syncNow(),
+              );
             return settingsSent;
           });
         }
@@ -1996,6 +2131,24 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
         },
       );
     },
+    replace: async (ask) =>
+      (await import('./replacing.js')).replaceOn(
+        {
+          saved,
+          sync: () => renderer.syncNow(),
+          idOf: (key) => {
+            const now = history.resolve(key);
+            return editor.arrowIdOf(now) ?? editor.idOf(now);
+          },
+          recordOn: (on, step) => {
+            history.recordOn(String(on), step);
+          },
+          refuse: (message) => {
+            renderer.uploads.notice(message);
+          },
+        },
+        ask,
+      ),
     foldPage: (id, folded) => {
       const now = notebook.pages.find((candidate) => candidate.id === id);
 
@@ -2120,6 +2273,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     const description = renderer.description;
     // The page's copies' links, read again when the prefabs moved (docs/specs/variables-and-prefabs.md)
     prefabs.sync(description.prefabRev ?? 0);
+    remarkAsks.described(description.remarkRev ?? 0);
     // The board's own colours, numbered by this page or another (docs/specs/free-values.md)
     boardPaints.setOwn(description.colours ?? []);
 
@@ -2172,6 +2326,16 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     prefabs.selectionChanged();
     refreshInspector();
     tellObjects();
+
+    // A text opened before its field's code is there: what is typed is for it
+    if (selection.editing === undefined) {
+      giveTextKeys?.();
+      giveTextKeys = undefined;
+    } else if (!renderer.textField) {
+      giveTextKeys ??= keepKeys('.brick-text-field', () => {
+        selection.close();
+      });
+    }
   };
 
   // A pointer's place, as the tools read it
@@ -2207,6 +2371,26 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     }
   };
 
+  // The Eraser (docs/specs/one-simple-app.md, item 32), once its tool is taken
+  let eraser: Eraser | undefined;
+  const rubbed: EraserHost = {
+    source: renderer.live,
+    fieldsOf: (key) => editor.fieldsOf(key),
+    groupsOf: (key) => editor.groupsOf(key),
+    inGroup: (group) => editor.inGroup(group),
+    // A copy of a prefab keeps its strokes, as from the Delete key
+    kept: (key) => selection.isLocked(key) || selection.isHidden(key) || !selection.guard([key]),
+    begin: () => {
+      history.begin();
+    },
+    end: () => {
+      history.end();
+    },
+    remove: (keys) => {
+      history.apply(keys.map((key) => ({ op: 'delete', id: editor.idOf(key) ?? key })));
+    },
+  };
+
   const setTool = (tool: Tool): void => {
     if (tool === shell.get().tool) {
       return;
@@ -2216,9 +2400,22 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     arrowCreation.cancel();
     pencil.cancel();
     applyArrowStyle(tool);
+    eraser?.release();
+
+    if (tool === 'eraser') {
+      void eraserCode().then(({ eraserOf }) => {
+        eraser ??= eraserOf(rubbed);
+      });
+    }
+
     selection.connectable = tool === 'select';
     selection.leave();
     shell.set({ tool });
+
+    if (tool === 'remark') {
+      remarkAsks.ready();
+    }
+
     renderer.canvas.style.cursor = cursorOf(tool, selection.cursor);
     refreshInspector();
   };
@@ -2434,6 +2631,8 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   };
 
   const edit = (property: InspectorProperty, value: number | boolean): void => {
+    preview.clear();
+
     // The Pencil's card sets what its next line takes
     if (shell.get().tool === 'pencil') {
       const settings = pencil.settings;
@@ -2588,6 +2787,11 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       return;
     }
 
+    if (property === 'cellFill' || property === 'cellAlign') {
+      grids?.set(property, Number(value));
+      return;
+    }
+
     // A box's shape and outline together (docs/specs/inspector-per-element.md, items 2 and 3)
     if (property === 'form') {
       const changes = formEdits(picked(), Number(value), renderer.measure);
@@ -2648,6 +2852,24 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     if (changes.length > 0) {
       history.apply(changes);
     }
+  };
+
+  // A colour tried while the pointer is over it, given back without one (colour-preview.ts)
+  const tryColour = (property: TriedColour, paint?: number): void => {
+    if (paint === undefined) {
+      preview.clear();
+      refreshInspector();
+      return;
+    }
+
+    preview.show(
+      property === 'block'
+        ? blockColourEdits(picked(), paint)
+        : [
+            ...inspectorEdits(picked(), property, paint, renderer.measure),
+            ...arrowInspectorEdits(pickedArrows(), property, paint),
+          ],
+    );
   };
 
   // A text style's values copied into the texts selected, in one step
@@ -3166,7 +3388,8 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     }
 
     const keys = carried();
-    const only = selection.selected.size === 1 ? [...selection.selected][0] : undefined;
+    const only =
+      selection.selected.size === 1 ? selection.selected.values().next().value : undefined;
     const single = only === undefined ? undefined : editor.fieldsOf(only);
     const framing =
       only !== undefined && single?.shape === SHAPE_FRAME && (single.inside ?? 0) === 0
@@ -3862,10 +4085,23 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       return false;
     }
 
-    const at = pointer
-      ? screenToBoard(view, renderer.viewport, pointer.point)
-      : { x: view.centerX, y: view.centerY };
+    const at =
+      writing?.at ??
+      (pointer
+        ? screenToBoard(view, renderer.viewport, pointer.point)
+        : { x: view.centerX, y: view.centerY });
     const clipped = readClipboard(text);
+
+    // The cells of a spreadsheet: a small table (item 21)
+    if (!clipped && grids?.paste(text, at)) {
+      return true;
+    }
+
+    // Several short lines: an object each (docs/specs/one-simple-app.md, item 12)
+    if (!clipped && writing?.paste(text, at)) {
+      return true;
+    }
+
     const made = clipped
       ? pastedWith(
           {
@@ -4287,15 +4523,9 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
         return true;
       }
 
-      // Ctrl+Alt+P: Play, in Advanced alone as its button is (docs/specs/variables-and-prefabs.md,
-      // item 34); elsewhere it says so
+      // Ctrl+Alt+P: the chosen screen played where it is (docs/specs/one-simple-app.md, item 20)
       if (pressed.alt && (letter === 'p' || pressed.code === 'KeyP')) {
-        if (mode() === 'advanced') {
-          play.start();
-        } else {
-          renderer.uploads.notice('Play is in Advanced: press Ctrl+Shift+A first.');
-        }
-
+        play.start();
         return true;
       }
 
@@ -4391,6 +4621,11 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     // I opens and closes the icon library (docs/specs/icon-library.md); Escape closes it
     if (letter === 'i' && !pressed.shift && !creation.busy && !selection.busy) {
       if (shell.get().library === 'closed') {
+        // Its panel is slow to come the first time
+        if (!shell.get().uiHidden) {
+          keepKeys('.insert-search input', closeLibrary);
+        }
+
         openLibrary('add');
       } else {
         closeLibrary();
@@ -4466,11 +4701,34 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       return false;
     }
 
-    return selectionKey(pressed);
+    // Tab on an object of the page writes the next one, linked (docs/specs/one-simple-app.md, item 11)
+    return (
+      selectionKey(pressed) ||
+      (pressed.key === 'Tab' && !pressed.shift && !selection.busy && nextLine())
+    );
+  };
+
+  const nextLine = (): boolean => {
+    if (writing || selection.alone === undefined) {
+      return writing?.next() === true;
+    }
+
+    lineAwaited.ask((line) => line.next());
+    return true;
   };
 
   // A key the selection takes
-  const selectionKey = (pressed: KeyInput): boolean => selection.key(pressed.key, pressed.shift);
+  const aloneIsTable = (): boolean =>
+    selection.alone !== undefined && editor.fieldsOf(selection.alone)?.shape === SHAPE_GRID;
+
+  const selectionKey = (pressed: KeyInput): boolean => {
+    if (!grids && (pressed.key === 'Enter' || pressed.key === 'F2') && aloneIsTable()) {
+      cellAwaited.ask((cells) => cells.key('Enter'));
+      return true;
+    }
+
+    return grids?.key(pressed.key) === true || selection.key(pressed.key, pressed.shift);
+  };
 
   const zoomTo = (scale: number): void => {
     zoomCentred(scale / view.scale);
@@ -4568,17 +4826,49 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   showLooks();
 
   // Play and the links (docs/specs/variables-and-prefabs.md, step 5)
-  const play = new BoardPlay({
+  const followers = new Set<() => void>();
+  const screensHost: RemarksHost = {
     host,
+    follow: (drawn) => {
+      followers.add(drawn);
+      renderer.requestFrame();
+
+      return () => {
+        followers.delete(drawn);
+      };
+    },
     clips: renderer.clips,
     hitSource: renderer.hitSource,
     viewport: () => renderer.viewport,
     view: () => view,
     setView,
-    requestFrame: () => {
-      renderer.requestFrame();
+    picture: (box, width, around) => renderer.picture(box, width, around),
+    revision: () => renderer.revision,
+    chunks: () => renderer.chunksRevision,
+    editing: () => selection.editing,
+    closeText: () => {
+      selection.close();
     },
-    snapshot: (rect) => renderer.snapshot(rect),
+    pageLoaded: () => {
+      const bounds = pageBounds();
+      return !bounds || renderer.loadedWithin(bounds);
+    },
+    fonts: () => renderer.whenMeasure(),
+    ground: () => (renderer.stats.textsMode === 'gpu' ? renderer.ground : undefined),
+    keyNow: (key) => editor.keyNow(key),
+    notice: (text) => {
+      renderer.uploads.notice(text);
+    },
+    addressOf: (id) => {
+      const url = new URL(addressOf(), window.location.href);
+      url.searchParams.set('object', String(id));
+      return url.href;
+    },
+    duplicate: (key) => {
+      setTool('select');
+      selection.selectOnly([editor.keyNow(key)]);
+      duplicate();
+    },
     fieldsOf: (key) => editor.fieldsOf(key),
     childrenOf: (frame) => editor.childrenOf(frame),
     frameOf: (key) => editor.frameOf(key),
@@ -4587,8 +4877,6 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     select: (keys) => {
       selection.selectOnly(keys);
     },
-    uiHidden: () => shell.get().uiHidden,
-    setUiHidden,
     page: () => ({ id: page.id, region: page.region }),
     pages: () => notebook.pages.map(({ id, title, region }) => ({ id, title, region })),
     openPage: (id) => {
@@ -4606,7 +4894,31 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     anyPrefab: () => editor.prefabs.any,
     focusBoard,
     onObjects,
-  });
+    isDeleted: (key) => editor.isDeleted(key),
+    saved: () => editor.seq,
+    go: goTo,
+  };
+  const play = new LatePlay(screensHost);
+  renderer.onDrawn = () => {
+    play.drawn();
+
+    for (const follower of followers) {
+      follower();
+    }
+  };
+  // An address that names an object opens on it (its copied link)
+  const linked = Number(new URLSearchParams(window.location.search).get('object'));
+
+  if (linked > 0) {
+    void import('./open-on-object.js').then(({ openOnObject }) => {
+      openOnObject(linked, screensHost, (box, key) => {
+        // Said once: the address is the page's again
+        window.history.replaceState(window.history.state, '', addressOf());
+        notebookActions.find(page.id, box, key);
+      });
+    });
+  }
+
   // A link set on an original is its copies' too: the links read again with the prefabs
   prefabs.subscribe(() => {
     play.prefabsMoved(prefabs.state.list?.rev);
@@ -4669,6 +4981,34 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     return true;
   };
 
+  // The checkboxes and the links of the texts (docs/specs/one-simple-app.md, items 23 to 25)
+  const textParts = new TextParts({
+    canvas: renderer.canvas,
+    view: () => view,
+    viewport: () => renderer.viewport,
+    hitSource: renderer.hitSource,
+    chooses: () => shell.get().tool === 'select' && selection.editing === undefined,
+    // One chosen is not hovered
+    hovered: () => selection.hovered ?? [...selection.selected][0],
+    fieldsOf: (key) => editor.fieldsOf(key),
+    isLocked: (key) => selection.isLocked(key),
+    measure: () => renderer.measure,
+    write: (key, text) => {
+      history.apply([{ op: 'update', id: editor.idOf(key) ?? key, fields: { text } }]);
+    },
+    go: goTo,
+    notice: (text) => {
+      renderer.uploads.notice(text);
+    },
+  });
+
+  // Before the text field's code can come, which is not in this turn
+  renderer.linkPages = {
+    page: () => page.id,
+    pages: () => notebook.pages,
+    written: () => (selection.editing === undefined ? undefined : editor.idOf(selection.editing)),
+  };
+
   const detach = attachControls(renderer.canvas, {
     pan: (dx, dy) => {
       setView(pan(view, dx, dy));
@@ -4677,11 +5017,18 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     zoom: zoomed,
     leftPans: () => shell.get().tool === 'hand',
     press: (point, shift, ink, ctrl = false) => {
+      if (shell.get().tool === 'remark') {
+        remarkAsks.pressed();
+        return;
+      }
+
       if (desk?.press(input(point, shift, false, ctrl))) {
         return;
       }
 
-      if (shell.get().tool === 'pencil') {
+      if (shell.get().tool === 'eraser') {
+        eraser?.press(input(point, shift).board, view.scale);
+      } else if (shell.get().tool === 'pencil') {
         pencil.press(inkOf(ink ?? { ...point, pressure: undefined, time: performance.now() }));
       } else if (drawsBricks(shell.get().tool)) {
         const drawing = shell.get().tool;
@@ -4698,7 +5045,13 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       } else if (blocks.placing || blocks.taking) {
         blocks.placeAt(point);
       } else {
-        selection.press(input(point, shift, false, ctrl));
+        const at = input(point, shift, false, ctrl);
+        writing?.press(at);
+        pressedEarly =
+          !writing && selection.selected.size === 0 && selection.editing === undefined
+            ? at
+            : undefined;
+        selection.press(at);
       }
     },
     move: (point, shift, alt, trail, ctrl = false) => {
@@ -4708,7 +5061,9 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
         return;
       }
 
-      if (shell.get().tool === 'pencil') {
+      if (shell.get().tool === 'eraser') {
+        eraser?.move(input(point, shift).board, view.scale);
+      } else if (shell.get().tool === 'pencil') {
         if (pencil.busy) {
           pencil.add(
             (trail ?? [{ ...point, pressure: undefined, time: performance.now() }]).map(inkOf),
@@ -4724,18 +5079,45 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       }
     },
     release: (point, shift, alt, ctrl = false) => {
+      // A remark goes where the press ends, on the object there (docs/specs/one-simple-app.md, item 27)
+      if (shell.get().tool === 'remark') {
+        const at = input(point, shift).board;
+        setTool('select');
+        remarkAsks.ask({ place: { ...at, key: brickAt(renderer.hitSource, at.x, at.y)?.key } });
+        return;
+      }
+
       if (desk?.release(input(point, shift, alt, ctrl))) {
         return;
       }
 
-      if (shell.get().tool === 'pencil') {
+      if (shell.get().tool === 'eraser') {
+        eraser?.release();
+      } else if (shell.get().tool === 'pencil') {
         draw();
       } else if (drawsBricks(shell.get().tool)) {
         create(input(point, shift, alt, ctrl));
       } else if (drawsArrows(shell.get().tool)) {
         createArrow(input(point, shift));
       } else {
-        selection.release(input(point, shift, alt, ctrl));
+        const at = input(point, shift, alt, ctrl);
+        selection.release(at);
+        writing?.release(at);
+        const from = pressedEarly;
+        pressedEarly = undefined;
+
+        if (
+          from &&
+          !writing &&
+          selection.selected.size === 0 &&
+          selection.hovered === undefined &&
+          Math.hypot(at.screen.x - from.screen.x, at.screen.y - from.screen.y) <= DRAG_THRESHOLD_PX
+        ) {
+          lineAwaited.ask((line) => {
+            line.press(from);
+            line.release(at);
+          });
+        }
       }
     },
     doubleClick: (point) => {
@@ -4759,9 +5141,20 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
 
       selection.doubleClick(input(point, false));
 
+      const { board } = input(point, false);
+
+      if (!grids && aloneIsTable()) {
+        cellAwaited.ask((cells) => cells.open(board));
+        return;
+      }
+
+      if (grids?.open(board)) {
+        return;
+      }
+
       // A picture is cropped where a box's text is written, and a box it fills that has no text yet;
       // Enter writes there still (docs/specs/inspector-looks.md, item 5)
-      const [under] = mode() === 'advanced' ? picked() : [];
+      const [under] = picked();
 
       if (
         under &&
@@ -4783,7 +5176,8 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       }
     },
     key,
-    cursor: () => desk?.cursor ?? cursorOf(shell.get().tool, selection.cursor),
+    cursor: () =>
+      desk?.cursor ?? textParts.cursor() ?? cursorOf(shell.get().tool, selection.cursor),
     copy,
     cut,
     paste,
@@ -4806,6 +5200,8 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     },
   });
 
+  // After the controls: an object pressed is chosen first
+  textParts.listen();
   const lines = lineActions({
     record: (step) => {
       history.record(step);
@@ -5107,6 +5503,96 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     lastStep: () => history.last,
   });
   renderer.blocks = blocks;
+  void untilLoaded(() => import('./writing-line.js'), lineAwaited.forget).then((code) => {
+    if (stopped) {
+      return;
+    }
+
+    writing = new code.WritingLine({
+      element: host,
+      view: () => view,
+      viewport: () => renderer.viewport,
+      setView,
+      page: () =>
+        isVariablesPage(page) || viewedVersion() !== undefined || play.get().playing
+          ? undefined
+          : (page.kind ?? 'whiteboard') === 'database'
+            ? 'database'
+            : 'whiteboard',
+      selection,
+      fieldsOf: (key) => editor.fieldsOf(key),
+      keyNow: (key) => editor.keyNow(key),
+      apply: (changes) => {
+        history.apply(changes);
+      },
+      ref: nextRef,
+      route: () => arrowCreation.route,
+      measure: () => renderer.measure,
+      tables: () => tables,
+      blocks,
+      select: (keys) => {
+        setTool('select');
+        selection.selectOnly(keys);
+      },
+      focus: focusBoard,
+      notice: (message) => {
+        renderer.uploads.notice(message);
+      },
+    });
+    lineAwaited.come(writing);
+  });
+  void untilLoaded(() => import('./grid-desk.js'), cellAwaited.forget).then((code) => {
+    // The board gone meanwhile
+    if (stopped) {
+      return;
+    }
+
+    grids = new code.GridDesk({
+      element: host,
+      canvas: renderer.canvas,
+      view: () => view,
+      viewport: () => renderer.viewport,
+      writes: () =>
+        shell.get().tool === 'select' &&
+        (page.kind ?? 'whiteboard') === 'whiteboard' &&
+        viewedVersion() === undefined &&
+        !play.get().playing,
+      selection,
+      fieldsOf: (key) => editor.fieldsOf(key),
+      keyNow: (key) => editor.keyNow(key),
+      apply: (changes) => {
+        history.apply(changes);
+      },
+      begin: () => {
+        history.begin();
+      },
+      end: () => {
+        history.end();
+      },
+      undo: () => {
+        revert('undo');
+      },
+      redo: () => {
+        revert('redo');
+      },
+      ref: nextRef,
+      measure: () => renderer.measure,
+      measured: () => renderer.whenMeasure(),
+      settle: (changes) => {
+        editor.apply(changes);
+      },
+      select: (keys) => {
+        setTool('select');
+        selection.selectOnly(keys);
+      },
+      focus: focusBoard,
+      shown: refreshInspector,
+      notice: (message) => {
+        renderer.uploads.notice(message);
+      },
+    });
+    cellAwaited.come(grids);
+  });
   void blocks.spell(board.variableComma === true);
 
   const variableActionsOf = variableActions({
@@ -5236,8 +5722,14 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       }
     },
     edit,
+    tryColour,
     editEach,
     copyLook: copyLookOf,
+    objectLink: () => {
+      const [key, ...others] = [...selection.selected];
+      const id = key === undefined || isArrowKey(key) ? undefined : editor.idOf(key);
+      return others.length > 0 || id === undefined ? undefined : objectAddress(addressOf(), id);
+    },
     pasteLook,
     lookHeld: () => copiedLook !== undefined,
     toggleRulers,
@@ -5266,6 +5758,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     pageBounds: levelBounds,
     align: tools.align,
     distribute: tools.distribute,
+    tidy: tools.tidy,
     selectAll: tools.selectAll,
     openContextMenu: tools.openMenu,
     closeContextMenu: tools.closeMenu,
@@ -5277,6 +5770,21 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     },
     redo: () => {
       revert('redo');
+    },
+    get cells() {
+      return grids?.chosen;
+    },
+    addTable: () => {
+      setTool('select');
+      const middle = { x: view.centerX, y: view.centerY };
+
+      if (grids) {
+        grids.add(middle);
+      } else {
+        cellAwaited.ask((cells) => {
+          cells.add(middle);
+        });
+      }
     },
     addImages: (files) => {
       addFiles(files);
@@ -5300,14 +5808,25 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
       return tables;
     },
     play,
+    screens: screensHost,
     focus: focusBoard,
     stop: () => {
+      writing?.end();
+      stopped = true;
+      lineAwaited.forget();
+      cellAwaited.forget();
+      giveTextKeys?.();
+      grids?.destroy();
       play.dispose();
       desk?.destroy();
       keepPageView();
       window.removeEventListener('popstate', onPop);
+      window.removeEventListener('beforeunload', onAsk);
+      window.removeEventListener('pagehide', onLeave);
+      window.removeEventListener('pageshow', onShown);
       host.removeEventListener('pointerdown', onPress, { capture: true });
       detach();
+      textParts.destroy();
       tools.detach();
       rulersOn = false;
       rulerLayer?.destroy();

@@ -4,7 +4,7 @@
 // its rules; the order of its key when several columns are of it; and what docs/specs/database-behaviour.md adds,
 // its triggers, who may touch it and which rows each may see. A condition and a rule are kept as they are written:
 // nothing reads them.
-import { useState, type ReactElement } from 'react';
+import { useContext, useState, type ReactElement } from 'react';
 import type { IndexDef, TableDef, TypeDef } from '@applied/contracts/database';
 import { typeLabel } from '@applied/contracts/database-layout';
 import type { DatabaseDesk } from '../../../database/editing/desk.js';
@@ -14,7 +14,9 @@ import { keyOf, moveKey, setIndex, setRule } from '../../../database/table-edits
 import { IconButton, IconChoices, MinusIcon, PlusIcon, Section, Switch } from '../controls.js';
 import { colourOf } from '../shared.js';
 import { Swatches } from '../swatches.js';
+import { TryColourContext } from '../try-colour.js';
 import { AccessSection } from './access.js';
+import { Part } from '../settings.js';
 import { useOpenLine } from './open-line.js';
 import {
   Arrow,
@@ -24,6 +26,7 @@ import {
   Labelled,
   levels,
   None,
+  SchemaRow,
   StateRow,
   TextRow,
 } from './parts.js';
@@ -45,10 +48,15 @@ export function BlockColour({
   desk: DatabaseDesk;
   block: { key: string; color: number };
 }): ReactElement {
+  const tryColour = useContext(TryColourContext);
+
   return (
     <Swatches
       {...colourOf(block.color, () => undefined)}
+      tries="block"
       set={(color) => {
+        // The one tried given back first: the page writes what differs from what it has
+        tryColour?.('block');
         desk.setColour(block.key, color);
       }}
     />
@@ -84,53 +92,65 @@ export function TablePanel({
         }}
       />
       <Section title="Table">
-        <TextRow
-          label="Schema"
+        <SchemaRow
           value={def.schema}
-          hint="None"
           set={(schema) => {
             desk.setNamed(key, { schema });
           }}
         />
-        <Labelled label="Shows">
-          <IconChoices
-            label="Shows"
-            value={def.level ?? model.level}
-            choices={LEVELS}
-            choose={(level) => {
-              desk.setTable(key, (now) => ({ ...now, level }));
-            }}
-          />
-          {def.level !== null && (
-            <IconButton
-              label="Shown as the page"
-              icon={<MinusIcon />}
-              press={() => {
-                desk.setTable(key, (now) => ({ ...now, level: null }));
+        <Part part="level">
+          <Labelled label="Shows">
+            <IconChoices
+              label="Shows"
+              value={def.level ?? model.level}
+              choices={LEVELS}
+              choose={(level) => {
+                desk.setTable(key, (now) => ({ ...now, level }));
               }}
             />
-          )}
-        </Labelled>
-        <StateRow
-          value={def.state}
-          set={(state) => {
-            desk.setNamed(key, { state });
-          }}
-        />
+            {def.level !== null && (
+              <IconButton
+                label="Shown as the page"
+                icon={<MinusIcon />}
+                press={() => {
+                  desk.setTable(key, (now) => ({ ...now, level: null }));
+                }}
+              />
+            )}
+          </Labelled>
+        </Part>
+        <Part part="state">
+          <StateRow
+            value={def.state}
+            set={(state) => {
+              desk.setNamed(key, { state });
+            }}
+          />
+        </Part>
         <BlockColour desk={desk} block={block} />
       </Section>
-      <Indexes desk={desk} table={key} def={def} />
-      <Rules desk={desk} table={key} def={def} />
-      <Triggers {...lines} />
-      <AccessSection
-        desk={desk}
-        of={{ block: key }}
-        rights={def.rights}
-        columns={def.columns.map(({ id, name }) => ({ value: id, name }))}
-        open={open}
-        toggle={toggle}
-      />
-      <Rows {...lines} />
+      <Part part="indexes">
+        <Indexes desk={desk} table={key} def={def} />
+      </Part>
+      <Part part="rules">
+        <Rules desk={desk} table={key} def={def} />
+      </Part>
+      <Part part="triggers">
+        <Triggers {...lines} />
+      </Part>
+      <Part part="access">
+        <AccessSection
+          desk={desk}
+          of={{ block: key }}
+          rights={def.rights}
+          columns={def.columns.map(({ id, name }) => ({ value: id, name }))}
+          open={open}
+          toggle={toggle}
+        />
+      </Part>
+      <Part part="rows">
+        <Rows {...lines} />
+      </Part>
     </>
   );
 }

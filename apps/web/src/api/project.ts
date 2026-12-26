@@ -62,6 +62,26 @@ export async function projectCommand(command: ProjectCommand, path?: string): Pr
   });
 }
 
+/** A page a new project starts with. */
+export interface NewPage {
+  title: string;
+  kind: 'whiteboard' | 'database' | 'variables';
+}
+
+/**
+ * makeProject
+ *
+ * Args:    name: the new project's, "" when it is not named yet; pages: those it starts with
+ * Purpose: handed to the desktop app, which asks where its file goes, the name filled in, then opens it
+ */
+export async function makeProject(name: string, pages: readonly NewPage[]): Promise<void> {
+  await fetch('/v1/project/new', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name, pages }),
+  });
+}
+
 /**
  * Found
  *

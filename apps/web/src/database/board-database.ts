@@ -31,7 +31,7 @@ import type { Lighting } from './focus.js';
 import { Lanes } from './lanes.js';
 import { linkedColumns, type DatabaseModel } from './model.js';
 import { PageDefinition } from './page-definition.js';
-import { placeOfMark, slipsOf, type Slips } from './slips.js';
+import { placeOfMark, slipsOf, type MarkPlace, type Slips } from './slips.js';
 import type { Shown } from './states.js';
 import { DatabaseView } from './view.js';
 
@@ -97,6 +97,7 @@ export class BoardDatabase {
   private baked = 0;
   private following = false;
   private marksTimer: ReturnType<typeof setTimeout> | undefined;
+  private left = false;
   private slipsFor:
     | { marks: readonly PageMark[]; model: DatabaseModel; by: ReadonlyMap<string, Slips> }
     | undefined;
@@ -246,6 +247,12 @@ export class BoardDatabase {
   // The marks after an edit, once it is saved: the server alone works them out
   private marksSoon(): void {
     clearTimeout(this.marksTimer);
+
+    // An edit still on its way as the board goes is answered after it
+    if (this.left) {
+      return;
+    }
+
     const { page } = this;
     this.marksTimer = setTimeout(() => {
       void this.host
@@ -294,39 +301,9 @@ export class BoardDatabase {
     this.tell();
   }
 
-  /** What a mark is on, as its line says it: `orders`, `orders.site_id`, `orders touch` for what has no place of
-   * its own there, `touch` for what is the page's; '' once it is gone. */
-  nameOfMark(mark: PageMark): string {
-    const { tables, types, views, relations } = this.model;
-    const place = placeOfMark(mark, this.model, this.arrowId);
-    const relation = place && relations.get(place.key);
-    const table = place && tables.get(relation?.from ?? place.key)?.def;
-    const column = relation?.def.pairs[0]?.[0] ?? place?.column;
-    const name = table?.columns.find(({ id }) => id === column)?.name;
-    const said = mark.name ?? '';
-    const block =
-      table ?? (place && (views.get(place.key) ?? types.get(place.key))?.def) ?? undefined;
-
-    return block
-      ? block.name + (name === undefined ? '' : `.${name}`) + (said === '' ? '' : ` ${said}`)
-      : mark.brick === undefined && mark.arrow === undefined
-        ? said
-        : '';
-  }
-
-  /** The view moved to a mark, what it is on selected. */
-  goTo(mark: PageMark): void {
-    const { model } = this;
-    const place = placeOfMark(mark, model, this.arrowId);
-    const relation = place && model.relations.get(place.key);
-    const boxes = (relation ? [relation.from, relation.to] : [place?.key ?? '']).flatMap((key) => {
-      const block = model.tables.get(key) ?? model.views.get(key) ?? model.types.get(key);
-      return block ? [block] : [];
-    });
-
-    if (place && boxes.length > 0) {
-      this.host.go(place.key, around(boxes), place.column);
-    }
+  /** Where a mark is, undefined once what it is on is gone. */
+  placeOfMark(mark: PageMark): MarkPlace | undefined {
+    return placeOfMark(mark, this.model, this.arrowId);
   }
 
   /**
@@ -524,6 +501,7 @@ export class BoardDatabase {
   }
 
   destroy(): void {
+    this.left = true;
     clearTimeout(this.marksTimer);
     this.reading?.abort();
     this.listeners.clear();

@@ -20,9 +20,10 @@ export default defineConfig({
   test: {
     globals: true,
     // One worker per file spent ~1.3 s starting 128 times (35 s against 8 s with workers reused).
-    // The files share no module state: all tests pass either way, and a leak between files would
-    // show here first. The tests that set a global restore it.
+    // So the files share their modules, their page and their globals: what one leaves behind fails
+    // another, by which one comes next. setupFiles fails the file that leaves it.
     isolate: false,
+    setupFiles: ['test/leaves-nothing.ts'],
     // A busy PC is the normal condition: a panel's test takes 1 s alone, and went past the 5 s
     // given by default while the rest was built beside it. So did the plots' code, asked for before
     // theirs: 1 s alone, past the 10 s given

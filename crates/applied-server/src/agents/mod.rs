@@ -23,6 +23,7 @@
 // - layout.rs:  the layout frames placed again after an agent's change
 // - pins.rs:    the pinned bricks placed again when their frame's size changes
 // - journal.rs: the agent journal and its undo
+// - remarks.rs: the remarks listed, pinned, answered and settled
 // - routes.rs:  the HTTP routes (/mcp, /v1/agents)
 // - relay.rs:   the stdio relay `applied.exe mcp` runs
 
@@ -31,6 +32,7 @@ pub mod database;
 pub mod diagram;
 pub mod effects;
 pub mod formulas;
+pub mod grids;
 pub mod journal;
 pub mod layout;
 pub mod layout_args;
@@ -42,6 +44,7 @@ mod pins;
 pub mod play_args;
 pub mod prefab_tools;
 pub mod relay;
+pub mod remarks;
 pub mod routes;
 pub mod text_looks;
 pub mod tools;

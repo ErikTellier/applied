@@ -289,4 +289,89 @@ describe('ChangeQueue', () => {
     expect(send).toHaveBeenCalledTimes(2);
     expect(ready).toHaveBeenCalledOnce();
   });
+
+  it('gives what is not saved as the page goes: what the request in flight creates by its reference', async () => {
+    const page = host();
+    page.states.set('new-1', { id: undefined, fields: brick(5) });
+    page.states.set('new-2', { id: undefined, fields: brick(6) });
+    page.states.set('#7', { id: 7, fields: brick(7) });
+    const queue = new ChangeQueue(() => new Promise(() => undefined), page, timers);
+
+    expect(queue.leaving()).toBeUndefined();
+    queue.mark('new-1');
+    queue.mark('new-2');
+    expect(queue.leaving()).toMatchObject({
+      unanswered: false,
+      changes: [{ op: 'create' }, { op: 'create' }],
+    });
+    await vi.advanceTimersByTimeAsync(SEND_EVERY_MS);
+    expect(queue.leaving()).toMatchObject({ unanswered: true, changes: [], held: false });
+
+    // Behind it: one moved, the other deleted, a third made, one already saved moved
+    page.states.set('new-1', { id: undefined, fields: brick(50) });
+    page.states.set('new-2', { id: undefined, fields: null });
+    page.states.set('new-3', { id: undefined, fields: brick(8) });
+
+    for (const key of ['#7', 'new-1', 'new-2', 'new-3']) {
+      queue.mark(key);
+    }
+
+    expect(queue.leaving()?.changes).toEqual([
+      { op: 'update', ref: 'new-1', fields: brick(50) },
+      { op: 'delete', ref: 'new-2' },
+      { op: 'create', ref: 'new-3', brick: brick(8) },
+      { op: 'update', id: 7, fields: brick(7) },
+    ]);
+    queue.stop();
+    expect(queue.leaving()).toBeUndefined();
+  });
+
+  it('says nothing is left of a batch given up, nor of a refused one, as the page goes', async () => {
+    const page = host();
+    page.states.set('new-1', { id: undefined, fields: brick(5) });
+    const send = vi.fn(() => Promise.reject(new Error('offline')));
+    const queue = new ChangeQueue(send, page, timers);
+
+    queue.mark('new-1');
+    await vi.advanceTimersByTimeAsync(SEND_EVERY_MS);
+    // To be tried again: nothing says whether it was written
+    expect(queue.leaving()).toMatchObject({ unanswered: true, changes: [] });
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(page.failedKeys).toEqual([['new-1']]);
+    expect(queue.leaving()).toBeUndefined();
+  });
+
+  it('says a brick the server writes is held, as the page goes', () => {
+    const page = host();
+    page.states.set('#1', { id: 1, fields: brick(1) });
+    const queue = new ChangeQueue(vi.fn(), page, timers);
+    queue.keep('#1');
+    queue.mark('#1');
+    expect(queue.leaving()).toMatchObject({ changes: [], held: true });
+  });
+
+  it('tries the same request again, what changed meanwhile after it, so a brick is created once', async () => {
+    const page = host();
+    page.states.set('new-1', { id: undefined, fields: brick(5) });
+    const sent: BoardChange[][] = [];
+    const send = vi.fn((changes: BoardChange[]) => {
+      sent.push(changes);
+      return sent.length === 1
+        ? Promise.reject(new Error('cut'))
+        : Promise.resolve({ seq: sent.length, ids: sent.length === 2 ? { 'new-1': 40 } : {} });
+    });
+    const queue = new ChangeQueue(send, page, timers);
+
+    queue.mark('new-1');
+    await vi.advanceTimersByTimeAsync(SEND_EVERY_MS);
+    expect(queue.pending).toBe(1);
+    page.states.set('new-1', { id: undefined, fields: brick(6) });
+    queue.mark('new-1');
+    await vi.advanceTimersByTimeAsync((RETRY_DELAYS_MS[0] ?? 0) + SEND_EVERY_MS);
+
+    expect(sent[1]).toBe(sent[0]);
+    expect(sent[1]).toEqual([{ op: 'create', ref: 'new-1', brick: brick(5) }]);
+    expect(sent[2]).toEqual([{ op: 'update', id: 40, fields: brick(6) }]);
+    expect(queue.pending).toBe(0);
+  });
 });
