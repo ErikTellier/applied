@@ -325,7 +325,8 @@ const CX_OFFSET = 12;
 const CY_OFFSET = 16;
 
 const encoder = new TextEncoder();
-const decoder = new TextDecoder('utf-8', { fatal: true });
+// A text's own first character may be U+FEFF, which a decoder drops unless told
+const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
 /**
  * Chunk
@@ -2079,7 +2080,9 @@ function parentColumns(
         const wide = bit === PLACING_DEFINED;
         const from = textAt + (wide ? 4 : 2);
         textAt = from + (wide ? view.getUint32(textAt, true) : view.getUint16(textAt, true));
-        texts[n] = new TextDecoder().decode(new Uint8Array(buffer, from, textAt - from));
+        texts[n] = new TextDecoder('utf-8', { ignoreBOM: true }).decode(
+          new Uint8Array(buffer, from, textAt - from),
+        );
       }
     }
   });

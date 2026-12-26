@@ -58,6 +58,21 @@ describe('the chunk format', () => {
       RUNS,
     );
   });
+
+  it('keeps the mark U+FEFF a text starts with', async () => {
+    const text = '\uFEFFMarked';
+    await fc.assert(
+      fc.property(chunkArbitrary(), ({ cx, cy, rows }) => {
+        const marked = rows.map((row) => ({ ...row, text }));
+        const bytes = Uint8Array.from(
+          Buffer.from(chunkOf('drawn', cx, cy, marked).bytes, 'base64'),
+        );
+        const read = chunkBricks(decodeChunk(bytes.buffer)).text;
+        expect([...read]).toEqual(rows.map(() => text));
+      }),
+      { numRuns: 10 },
+    );
+  });
 });
 
 // A place that float32 keeps exactly
