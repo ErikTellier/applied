@@ -108,6 +108,10 @@ through a development hook.
   for them after), encoded again at zlib level 3; the whole atlas from every brick when nothing
   is recorded or the board grew out of it. The painting and encoding run in a worker thread, so
   the API keeps answering. Off the request path: a batch's answer never waits for a bake.
+- What tells the baker is that a change was numbered, not which route made it: a page deleted
+  (the boxes that read its lines), a page renamed and an agent's rename or its undo (the page's
+  cards) write bricks too. Untold, the baker sees the file changed by itself, but only once no
+  preview waits, up to ten seconds later.
 - The seed keeps baking the whole board; a bake of some chunks gives bytes identical to the
   seed's for the same bricks.
 

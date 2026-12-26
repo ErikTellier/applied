@@ -606,9 +606,12 @@ pub fn undo_last(connection: &Connection) -> Result<Undone, ToolError> {
 
     super::remarks::undo_remarks(&transaction, &undo)?;
 
+    let undo_to = change_counter(&transaction)?;
+    // A page's name given back is written on its cards
+    board |= undo_to != undo_from;
     transaction.execute(
         "UPDATE agent_step SET undone = 1, undo_from = ?2, undo_to = ?3 WHERE id = ?1",
-        params![id, undo_from, change_counter(&transaction)?],
+        params![id, undo_from, undo_to],
     )?;
     transaction.commit()?;
 

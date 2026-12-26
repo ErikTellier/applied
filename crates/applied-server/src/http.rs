@@ -1080,13 +1080,24 @@ async fn title(State(app): State<Arc<App>>, body: Bytes) -> Answer {
 }
 
 // A change of the notebook (docs/specs/notebook.md), written by the writer: its answer, or its
-// refusal with its status
+// refusal with its status. One that wrote bricks (the boxes that read a deleted page's lines, the
+// cards of a page renamed) tells the baker, as a batch does; a page's view moved wakes nothing
 async fn notebook_change(
     app: &Arc<App>,
     work: impl FnOnce(&Connection) -> Outcome + Send + 'static,
 ) -> Answer {
     let writer = app.writer.clone();
-    let outcome = blocking(move || work(&*writing(&writer)?)).await?;
+    let (outcome, wrote) = blocking(move || {
+        let connection = writing(&writer)?;
+        let before = change_counter(&connection)?;
+        let outcome = work(&connection)?;
+        Ok((outcome, change_counter(&connection)? != before))
+    })
+    .await?;
+
+    if wrote {
+        app.baker.changed();
+    }
 
     match outcome {
         Ok(value) => Ok(json_response(
