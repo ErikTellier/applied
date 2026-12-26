@@ -3,16 +3,32 @@
 // the browser ends without it (keepalive). That request holds the batch in flight again, then what waits behind it: each
 // batch has a name, so the server writes it once whichever request comes first. Nothing is kept on this PC to be sent
 // later: it could go over newer work. What such a request cannot take, the browser asks about before the page goes.
+// The formulas not sent yet go last in it (docs/specs/formulas.md, step 3): their boxes may have no number yet, which only
+// the server can give them. Too long for it all, the formulas give way, the last ones typed kept first: never the changes.
 import { MAX_BATCH, type BoardChange } from '@applied/contracts/change';
 import {
   ChangesRefused,
   postChanges,
   sendLeaving,
   type ChangesBody,
+  type LeavingBlock,
   type LeavingBody,
 } from '../api/client.js';
 import { KEEPALIVE_MAX } from '../api/typed-numbers.js';
 import type { Leaving, Send } from './change-queue.js';
+
+const NOTHING: Pick<Leaving, 'changes' | 'parts' | 'links' | 'arrows'> = {
+  changes: [],
+  parts: {},
+  links: {},
+  arrows: {},
+};
+
+const fits = (body: LeavingBody | undefined): boolean =>
+  body === undefined || new TextEncoder().encode(JSON.stringify(body)).length <= KEEPALIVE_MAX;
+
+// The desktop app keeps the page while it sends (main.rs, TELL_LEAVING), so no request is too large there
+const staysWhileSending = (): boolean => 'appliedSent' in globalThis;
 
 /**
  * Saver
@@ -64,44 +80,64 @@ export class Saver {
   /**
    * asks
    *
-   * Args:    leaving: what is not saved yet; retrying: whether the last request failed
+   * Args:    leaving: what is not saved yet; retrying: whether the last request failed; blocks: the formulas not sent
    * Returns: whether the page's last request may not save it all: too large for one, waiting for the server to write
    *          its brick, or the server out of reach
    */
-  asks(leaving: Leaving | undefined, retrying: boolean): boolean {
-    if (!leaving) {
-      return false;
-    }
-
-    return (
-      retrying ||
-      leaving.held ||
-      leaving.changes.length > MAX_BATCH ||
-      new TextEncoder().encode(JSON.stringify(this.bodyOf(leaving))).length > KEEPALIVE_MAX
-    );
+  asks(
+    leaving: Leaving | undefined,
+    retrying: boolean,
+    blocks: readonly LeavingBlock[] = [],
+  ): boolean {
+    const behind = leaving && (retrying || leaving.held || leaving.changes.length > MAX_BATCH);
+    return behind === true || !fits(this.bodyOf(leaving, blocks));
   }
 
   /**
    * leave
    *
-   * Args:    leaving: what is not saved yet
+   * Args:    leaving: what is not saved yet; blocks: the formulas not sent yet, in the order typed
    * Returns: once it is given to the browser to send, nothing known of the answer
    */
-  leave(leaving: Leaving): void {
-    const body = this.bodyOf(leaving);
+  leave(leaving: Leaving | undefined, blocks: readonly LeavingBlock[] = []): void {
+    let body = this.bodyOf(leaving, blocks);
+
+    if (!staysWhileSending() && !fits(body)) {
+      const kept: LeavingBlock[] = [];
+
+      for (const block of blocks.toReversed()) {
+        if (fits(this.bodyOf(leaving, [block, ...kept]))) {
+          kept.unshift(block);
+        }
+      }
+
+      body = this.bodyOf(leaving, kept);
+    }
 
     if (body) {
       sendLeaving(this.version(), body);
     }
   }
 
-  private bodyOf({ unanswered, changes, parts, links, arrows }: Leaving): LeavingBody | undefined {
-    const before = unanswered ? this.unanswered : undefined;
+  private bodyOf(
+    leaving: Leaving | undefined,
+    blocks: readonly LeavingBlock[],
+  ): LeavingBody | undefined {
+    const before = leaving?.unanswered ? this.unanswered : undefined;
+    const { changes, parts, links, arrows } = leaving ?? NOTHING;
 
     // Nothing behind the batch in flight: that one again, in case the first request never got there
-    return changes.length === 0
+    return changes.length === 0 && blocks.length === 0
       ? before
-      : { batch: this.named(), ...(before && { before }), changes, parts, links, arrows };
+      : {
+          batch: this.named(),
+          ...(before && { before }),
+          changes,
+          parts,
+          links,
+          arrows,
+          ...(blocks.length > 0 && { blocks: [...blocks] }),
+        };
   }
 
   private named(): string {

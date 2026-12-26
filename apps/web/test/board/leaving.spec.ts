@@ -80,4 +80,41 @@ describe('Saver', () => {
       saver.asks(leaving({ changes: [{ op: 'update', id: 2, fields: { text } }] }), false),
     ).toBe(true);
   });
+
+  it('sends the formulas last, alone when nothing else waits', () => {
+    const saver = new Saver(() => 3);
+    const blocks = [{ ref: 'a', input: '= 1 +' }];
+    void saver.send([{ op: 'delete', id: 1 }]);
+    saver.leave(leaving({ unanswered: true, changes: [] }), blocks);
+    saver.leave(undefined, blocks);
+    saver.leave(undefined);
+
+    const [first, last, alone, ...others] = calls();
+    expect(last?.body).toMatchObject({ before: first?.body, changes: [], blocks });
+    expect(alone?.body).toMatchObject({ changes: [], blocks });
+    expect(others).toEqual([]);
+  });
+
+  it('gives way with the formulas typed first, never with the changes, and asks before', () => {
+    const saver = new Saver(() => 3);
+    const long = (ref: string) => ({ ref, input: `= ${'1 + '.repeat(3_000)}1` });
+    const blocks = [long('a'), long('b'), { ref: 'c', input: '= 2' }];
+    const text = 'x'.repeat(10_000);
+    const waits = leaving({ changes: [{ op: 'update', id: 2, fields: { text } }] });
+    expect(saver.asks(waits, false)).toBe(false);
+    expect(saver.asks(waits, false, blocks)).toBe(true);
+    expect(saver.asks(undefined, false, [{ ref: 'c', input: '= 2' }])).toBe(false);
+    saver.leave(waits, blocks);
+
+    const [sent] = calls();
+    expect(sent?.body['changes']).toEqual(waits.changes);
+    expect((sent?.body['blocks'] as { ref: string }[]).map(({ ref }) => ref)).toEqual(['b', 'c']);
+  });
+
+  it('sends it all where the page stays while it sends, in the desktop app', () => {
+    vi.stubGlobal('appliedSent', 0);
+    const blocks = [{ ref: 'a', input: 'x'.repeat(40_000) }];
+    new Saver(() => 3).leave(undefined, blocks);
+    expect(calls()[0]?.body['blocks']).toEqual(blocks);
+  });
 });

@@ -564,7 +564,8 @@ export class UnreadableChunk extends Error {
   override readonly name = 'UnreadableChunk';
 }
 
-const decoder = new TextDecoder();
+// A text's own first character may be U+FEFF, which a decoder drops unless told
+const decoder = new TextDecoder('utf-8', { ignoreBOM: true });
 
 /**
  * hasText, textAt

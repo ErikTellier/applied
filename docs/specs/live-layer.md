@@ -108,6 +108,10 @@ through a development hook.
   for them after), encoded again at zlib level 3; the whole atlas from every brick when nothing
   is recorded or the board grew out of it. The painting and encoding run in a worker thread, so
   the API keeps answering. Off the request path: a batch's answer never waits for a bake.
+- What tells the baker is that a change was numbered, not which route made it: a page deleted
+  (the boxes that read its lines), a page renamed and an agent's rename or its undo (the page's
+  cards) write bricks too. Untold, the baker sees the file changed by itself, but only once no
+  preview waits, up to ten seconds later.
 - The seed keeps baking the whole board; a bake of some chunks gives bytes identical to the
   seed's for the same bricks.
 
@@ -144,8 +148,14 @@ through a development hook.
   again (`before`), then what waited behind it. Each batch has a name (`batch`), and the server remembers the last 256: whichever
   request comes first writes it, the other gets the same answer. What waited names by its reference what the batch before it
   created. Nothing is kept on the PC to be sent later, so nothing can go over newer work.
+  The formulas not sent yet come last in it, the one being typed with them (`blocks`): the entries of `POST /v1/blocks`, read by
+  the same code (`set_blocks`), but that an object the page has no id for is named by its reference (`ref`, with `kind: "arrow"`
+  for an arrow). They are written after the changes, each in a transaction of its own: one refused, or whose `ref` nobody knows,
+  costs neither the changes nor the others, and is said in the answer (`blocks: [{} or { error }]`). They are written once by the
+  batch's name, remembered apart from the batch, which may have come before without them. `changes` may be empty with them.
   The browser asks before leaving only when that request may not save it all: over 30 000 bytes, the server out of reach, or a
-  brick the server is writing (a formula's block).
+  brick the server is writing (a formula's block). Left all the same, it is the formulas that give way, those typed last kept
+  first; the changes are always sent.
 - **The desktop app's window closes, or shows another project** (`main.rs`, `leave_page`; `writes.rs`): the app tells the page that it
   goes while it is still there, and counts the requests that write it sends then. None: the window goes at once. Else it waits for
   the server to have written them, 800 ms at most (`LEAVE_WAIT`); the cross pressed again closes it at once. The window gone, the

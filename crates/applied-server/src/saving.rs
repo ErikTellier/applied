@@ -2,17 +2,19 @@
 // goes"). A page that goes cannot wait for the answer to the batch in flight, nor know whether it was written: it sends
 // one last request holding that batch again (`before`), then what was waiting behind it. Whichever of the two requests
 // is first writes the batch, under the writer's lock; the other finds it by its name and is answered the same.
+// The formulas it had not sent come last (`blocks`), as POST /v1/blocks takes them, for a box may be numbered by this very
+// request: it is named by its reference then. Each is written apart, so that one refused costs nothing else.
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::Mutex;
 
 use applied_contracts::change::{BoardChange, parse_changes};
-use rusqlite::Connection;
+use rusqlite::{Connection, TransactionBehavior};
 use serde_json::{Map, Value, json};
 
 use crate::changes::{BatchError, SavedBatch, refused, save_changes_with};
 use crate::colours::{names_colours, resolve_colours};
-use crate::db::DbError;
+use crate::db::{DbError, board_version};
 use crate::http::lock;
 use crate::prefabs::Parts;
 
@@ -28,7 +30,11 @@ const MAX_NAME: usize = 64;
 /// Usage:  the last batches written that had a name, with their answers; the server's, read and changed only while
 ///         the writer is held.
 #[derive(Default)]
-pub struct SavedOnce(Mutex<VecDeque<(String, SavedBatch)>>);
+pub struct SavedOnce(
+    Mutex<VecDeque<(String, SavedBatch)>>,
+    // Those whose formulas are written, with what each was answered: apart, as a batch may have come before without them
+    Mutex<VecDeque<(String, Vec<Value>)>>,
+);
 
 impl SavedOnce {
     fn answer(&self, name: &str) -> Result<Option<SavedBatch>, DbError> {
@@ -39,15 +45,29 @@ impl SavedOnce {
     }
 
     fn remember(&self, name: String, saved: &SavedBatch) -> Result<(), DbError> {
-        let mut known = lock(&self.0)?;
-
-        if known.len() == REMEMBERED {
-            known.pop_front();
-        }
-
-        known.push_back((name, saved.clone()));
+        keep(&mut *lock(&self.0)?, name, saved.clone());
         Ok(())
     }
+
+    fn blocks(&self, name: &str) -> Result<Option<Vec<Value>>, DbError> {
+        Ok(lock(&self.1)?
+            .iter()
+            .find(|(known, _)| known == name)
+            .map(|(_, answers)| answers.clone()))
+    }
+
+    fn remember_blocks(&self, name: String, answers: &[Value]) -> Result<(), DbError> {
+        keep(&mut *lock(&self.1)?, name, answers.to_vec());
+        Ok(())
+    }
+}
+
+fn keep<T>(known: &mut VecDeque<(String, T)>, name: String, answer: T) {
+    if known.len() == REMEMBERED {
+        known.pop_front();
+    }
+
+    known.push_back((name, answer));
 }
 
 /// Batch
@@ -80,13 +100,7 @@ pub fn checked(body: &Value) -> Result<Batch, DbError> {
                 .collect()
         })
         .unwrap_or_default();
-    let name = match body.get("batch") {
-        None => None,
-        Some(Value::String(name)) if !name.is_empty() && name.len() <= MAX_NAME => {
-            Some(name.clone())
-        }
-        Some(_) => return Err(refused("batch: not a name".into())),
-    };
+    let name = name_of(body)?;
 
     Ok(Batch {
         name,
@@ -96,6 +110,16 @@ pub fn checked(body: &Value) -> Result<Batch, DbError> {
         parts: crate::prefab_routes::parts_of(body),
         updated,
     })
+}
+
+fn name_of(body: &Value) -> Result<Option<String>, DbError> {
+    match body.get("batch") {
+        None => Ok(None),
+        Some(Value::String(name)) if !name.is_empty() && name.len() <= MAX_NAME => {
+            Ok(Some(name.clone()))
+        }
+        Some(_) => Err(refused("batch: not a name".into())),
+    }
 }
 
 /// write_once
@@ -131,28 +155,141 @@ pub fn write_once(
     Ok(saved)
 }
 
+/// Left
+///
+/// Usage:  what a page's last request wrote: its batch's answer, and one entry for each of its formulas, `{}` or
+///         `{ "error" }`, why that one alone was refused.
+pub struct Left {
+    pub saved: SavedBatch,
+    pub blocks: Vec<Value>,
+}
+
 /// write_leaving
 ///
-/// Args:    connection, once, version: as write_once; before: the batch the page had no answer to; body: what waited
-///          behind it, which names by its reference what that batch created
-/// Returns: the last batch's answer; as write_once when it is refused
+/// Args:    connection, once, version: as write_once; before: the batch the page had no answer to, if any; body: what
+///          waited behind it, which names by its reference what that batch created; its changes may be none when there
+///          are blocks; blocks: the formulas not sent yet, each as an entry of POST /v1/blocks (crate::blocks::set_blocks),
+///          its object named by `ref` (and `kind: "arrow"`) when the page did not know its id
+/// Returns: what was written; as write_once when the batch is refused, the formulas written all the same
 /// Purpose: the whole in one go, for a page that is gone cannot send the rest
 pub fn write_leaving(
     connection: &mut Connection,
     once: &SavedOnce,
     version: i64,
-    before: Value,
+    before: Option<Value>,
     mut body: Value,
-) -> Result<SavedBatch, DbError> {
-    let ids = match write_body(connection, once, version, before) {
-        Ok(saved) => saved.ids.into_iter().collect(),
-        // Refused, it was written by neither request: what waited is written without it
-        Err(error) if error.is::<BatchError>() => HashMap::new(),
-        Err(error) => return Err(error),
+    blocks: Option<Value>,
+) -> Result<Left, DbError> {
+    let mut ids: HashMap<String, i64> = HashMap::new();
+    let mut saved = SavedBatch {
+        seq: 0,
+        ids: Vec::new(),
     };
-    name_by_id(&mut body, &ids);
 
-    write_body(connection, once, version, body)
+    if let Some(before) = before {
+        match write_body(connection, once, version, before) {
+            Ok(written) => {
+                ids.extend(written.ids.iter().cloned());
+                saved.seq = written.seq;
+            }
+            // Refused, it was written by neither request: what waited is written without it
+            Err(error) if error.is::<BatchError>() => {}
+            Err(error) => return Err(error),
+        }
+    }
+
+    let name = name_of(&body)?;
+    let only_blocks = blocks.is_some()
+        && body
+            .get("changes")
+            .and_then(Value::as_array)
+            .is_some_and(Vec::is_empty);
+    let written = if only_blocks {
+        Ok(saved)
+    } else {
+        name_by_id(&mut body, &ids);
+        write_body(connection, once, version, body)
+    };
+
+    if let Ok(written) = &written {
+        ids.extend(written.ids.iter().cloned());
+    }
+
+    let blocks = match blocks {
+        Some(blocks) => write_blocks_once(connection, once, version, name, &blocks, &ids)?,
+        None => Vec::new(),
+    };
+
+    Ok(Left {
+        saved: written?,
+        blocks,
+    })
+}
+
+// The formulas of a last request, each in a transaction of its own, in the order they were typed. One that is refused, or
+// cannot be read, is said and left; a fault of the file's own too, for the changes before it are written and answered
+fn write_blocks_once(
+    connection: &mut Connection,
+    once: &SavedOnce,
+    version: i64,
+    name: Option<String>,
+    blocks: &Value,
+    ids: &HashMap<String, i64>,
+) -> Result<Vec<Value>, DbError> {
+    if let Some(name) = &name
+        && let Some(answers) = once.blocks(name)?
+    {
+        return Ok(answers);
+    }
+
+    let Some(blocks) = blocks.as_array() else {
+        return Ok(vec![json!({ "error": "blocks: not a list" })]);
+    };
+    let answers: Vec<Value> = blocks
+        .iter()
+        .map(
+            |block| match write_block(connection, version, block.clone(), ids) {
+                Ok(()) => json!({}),
+                Err(error) => json!({ "error": error.to_string() }),
+            },
+        )
+        .collect();
+
+    if let Some(name) = name {
+        once.remember_blocks(name, &answers)?;
+    }
+
+    Ok(answers)
+}
+
+fn write_block(
+    connection: &mut Connection,
+    version: i64,
+    mut block: Value,
+    ids: &HashMap<String, i64>,
+) -> Result<(), DbError> {
+    if let Some(block) = block.as_object_mut()
+        && let Some(reference) = block.remove("ref")
+    {
+        let id = reference
+            .as_str()
+            .and_then(|name| ids.get(name))
+            .ok_or_else(|| refused("ref: no such object".into()))?;
+        let arrow = block.remove("kind") == Some(json!("arrow"));
+        block.insert(if arrow { "arrow" } else { "brick" }.into(), json!(id));
+    }
+
+    let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+
+    // Another board since: its ids are other objects'
+    if board_version(&transaction)? != Some(version) {
+        return Err(refused("Not the board’s current version.".into()));
+    }
+
+    crate::blocks::set_blocks(&transaction, &json!({ "blocks": [block] }))?;
+    transaction.commit()?;
+
+    Ok(())
 }
 
 fn write_body(

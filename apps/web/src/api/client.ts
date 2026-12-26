@@ -1,4 +1,5 @@
 // The client of the API: the only place of the front that calls it, or names its URLs.
+import type { BlockChange } from './blocks.js';
 import { decodeArrowColumns, type ArrowColumns, type ArrowFields } from '@applied/contracts/arrow';
 import { hexOf, ORDER_START, parseHex } from '@applied/contracts/brick';
 import {
@@ -317,12 +318,22 @@ export interface ChangesBody {
  * LeavingBody
  *
  * Usage:  the last request of a page that goes: as any batch, `before` the one that had no answer yet, whose bricks
- *         its changes name by their references.
+ *         its changes name by their references; `blocks`, the formulas not sent yet, with which it may have no change.
  */
 export interface LeavingBody extends Omit<ChangesBody, 'changes'> {
   before?: ChangesBody;
   changes: LeavingChange[];
+  blocks?: LeavingBlock[];
 }
+
+/**
+ * LeavingBlock
+ *
+ * Usage:  a formula the page had not sent as it goes: a change of a block as POST /v1/blocks takes it, its brick or arrow
+ *         named by its reference while the page does not know its id. Written after the changes, each on its own: one the
+ *         server refuses costs nothing else.
+ */
+export type LeavingBlock = BlockChange & { ref?: string; kind?: 'arrow' };
 
 /**
  * sendLeaving

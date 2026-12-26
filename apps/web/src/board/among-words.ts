@@ -25,7 +25,8 @@ export async function amongDraft(key: string, among: Among): Promise<BlockDraft>
     unit: line?.unit ?? '',
     loose: line?.loose === true,
     was: { text: '', rich: false },
-    among,
+    // Its line by its number: one just made may not be among those the page has read
+    among: known?.line === undefined ? among : { ...among, line: known.line },
   };
 }
 

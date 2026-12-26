@@ -113,6 +113,7 @@ import { boardStyles } from './styles-glsl.js';
 import { brickAt, bricksMeeting, bricksWithin, type Hit, type HitSource } from './hit-test.js';
 import type { ClipTable } from './clips.js';
 import { Saver } from './leaving.js';
+import type { LeavingBlock } from '../api/client.js';
 import { LiveLayer, writeLiveInstance } from './live-layer.js';
 import type { Rect } from './rect.js';
 import { Creation } from './creation.js';
@@ -829,22 +830,20 @@ export class BoardRenderer {
   }
 
   /** Whether something is not saved that the page's last request may not save either (leaving.ts). */
-  get asksToStay(): boolean {
-    return this.saver.asks(this.editor.leaving(), this.editor.retrying);
+  asksToStay(blocks: readonly LeavingBlock[]): boolean {
+    return this.saver.asks(this.editor.leaving(), this.editor.retrying, blocks);
   }
 
   /**
    * leave
    *
+   * Args:    blocks: the formulas not sent yet
    * Purpose: the page goes: it is sent in one last request, and nothing after it (leaving.ts)
    */
-  leave(): void {
+  leave(blocks: readonly LeavingBlock[] = []): void {
     const leaving = this.editor.leaving();
     this.editor.stop();
-
-    if (leaving) {
-      this.saver.leave(leaving);
-    }
+    this.saver.leave(leaving, blocks);
   }
 
   /**

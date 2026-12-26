@@ -197,6 +197,17 @@ Approved by the user on 2026-12-24.
   So do a text, a cell of a small table and the line of the empty board (`awaited-field.ts`): what is typed before their
   field is there is typed in it.
 
+### A formula being written when the page goes (2026-12-26)
+
+- It was lost whenever the page still waited for anything: its box not numbered yet, another formula or change on its way.
+  It now goes in the page's last request, with the changes and after them (`blocks`, `live-layer.md`, "The page goes"), kept as
+  typed, ended or not, and written once.
+- A variables page sends at once, as it goes, the changes that waited for the one before them, each line as it was last left.
+- Among the words of a text, one that was there is changed; a new one not ended stays as words, as its number must come
+  from the server before the text can hold it.
+- The letters nobody has made get no box when the formula that reads them is kept this way: the page that draws them is gone.
+- What is left: an undo or a redo of a formula, or lines put on the whiteboard, still waiting for an answer as the page goes.
+
 ### Writing first (B, items 9 to 13)
 
 - The object is made when the line is left, in one step of the history with its arrow. Nothing is chosen after, so that the

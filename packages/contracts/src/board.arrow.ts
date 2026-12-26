@@ -554,7 +554,8 @@ function layerColumns(
 // The line's kind's bit marking a dotted line (version 11)
 const DOTTED_LINE = 1;
 
-const decoder = new TextDecoder();
+// A text's own first character may be U+FEFF, which a decoder drops unless told
+const decoder = new TextDecoder('utf-8', { ignoreBOM: true });
 
 // The POCs' four columns of a snapshot of version 11, views on its buffer
 function pocColumns(

@@ -39,7 +39,7 @@ use crate::notebook::{
     write_order,
 };
 use crate::readers::Readers;
-use crate::saving::{SavedOnce, checked, write_leaving, write_once};
+use crate::saving::{Left, SavedOnce, checked, write_leaving, write_once};
 use crate::session_routes::{record, session_routes};
 use crate::sessions::{LIMITS, Sessions};
 use crate::store::{
@@ -738,12 +738,15 @@ async fn change(
 ) -> Answer {
     let version = integer(&version)?;
     let mut body = json_body(&body)?;
-    let before = body.as_object_mut().and_then(|body| body.remove("before"));
+    let (before, blocks) = match body.as_object_mut() {
+        Some(body) => (body.remove("before"), body.remove("blocks")),
+        None => (None, None),
+    };
     let state = app.clone();
 
-    // A page that goes: the batch it had no answer to, then what waited behind it, in one task that ends even though
-    // nobody waits for its answer any more
-    let saved = if let Some(before) = before {
+    // A page that goes: the batch it had no answer to, then what waited behind it and its formulas, in one task that ends
+    // even though nobody waits for its answer any more
+    let left = if before.is_some() || blocks.is_some() {
         spawn_working(move || {
             write_leaving(
                 &mut *writing(&state.writer)?,
@@ -751,6 +754,7 @@ async fn change(
                 version,
                 before,
                 body,
+                blocks,
             )
         })
         .await
@@ -777,21 +781,37 @@ async fn change(
                 version,
                 batch,
             )
+            .map(|saved| Left {
+                saved,
+                blocks: Vec::new(),
+            })
         })
         .await
     }
     .map_err(|error| HttpError::from(DbError::from(error.to_string())))?
     .map_err(batch_error)?;
     app.baker.changed();
-    let ids: Map<String, Value> = saved
+    // A formula written may show in a page's picture, as after POST /v1/blocks
+    if !left.blocks.is_empty() {
+        app.baker.page_painted();
+    }
+
+    let ids: Map<String, Value> = left
+        .saved
         .ids
         .into_iter()
         .map(|(reference, id)| (reference, json!(id)))
         .collect();
 
+    let mut answer = json!({ "seq": left.saved.seq, "ids": ids });
+
+    if !left.blocks.is_empty() {
+        answer["blocks"] = json!(left.blocks);
+    }
+
     Ok(json_response(
         StatusCode::OK,
-        serde_json::to_vec(&json!({ "seq": saved.seq, "ids": ids })).unwrap_or_default(),
+        serde_json::to_vec(&answer).unwrap_or_default(),
     ))
 }
 
@@ -1060,13 +1080,24 @@ async fn title(State(app): State<Arc<App>>, body: Bytes) -> Answer {
 }
 
 // A change of the notebook (docs/specs/notebook.md), written by the writer: its answer, or its
-// refusal with its status
+// refusal with its status. One that wrote bricks (the boxes that read a deleted page's lines, the
+// cards of a page renamed) tells the baker, as a batch does; a page's view moved wakes nothing
 async fn notebook_change(
     app: &Arc<App>,
     work: impl FnOnce(&Connection) -> Outcome + Send + 'static,
 ) -> Answer {
     let writer = app.writer.clone();
-    let outcome = blocking(move || work(&*writing(&writer)?)).await?;
+    let (outcome, wrote) = blocking(move || {
+        let connection = writing(&writer)?;
+        let before = change_counter(&connection)?;
+        let outcome = work(&connection)?;
+        Ok((outcome, change_counter(&connection)? != before))
+    })
+    .await?;
+
+    if wrote {
+        app.baker.changed();
+    }
 
     match outcome {
         Ok(value) => Ok(json_response(

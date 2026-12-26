@@ -11,6 +11,7 @@
 use rusqlite::Connection;
 use serde_json::{Value, json};
 
+use super::journal::change_counter;
 use super::layout_args;
 use super::looks;
 use super::text_looks::text_looks_schema;
@@ -1258,18 +1259,13 @@ pub fn call(app: &App, name: &str, args: &Value) -> ToolResult {
     } else if tool.writes {
         let writer = writing(&app.writer)?;
         let transaction = writer.unchecked_transaction()?;
+        let before = change_counter(&transaction)?;
         let value = run(&transaction, name, args, &project)?;
+        let wrote = change_counter(&transaction)? != before;
         transaction.commit()?;
 
-        if matches!(
-            name,
-            "draw_diagram"
-                | "edit_whiteboard"
-                | "edit_database"
-                | "place_page_card"
-                | "set_variables"
-                | "make_prefab"
-        ) {
+        // Whatever the tool: a page renamed writes its cards
+        if wrote {
             app.baker.changed();
         }
 
