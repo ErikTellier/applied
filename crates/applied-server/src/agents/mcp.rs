@@ -26,15 +26,13 @@ use applied_contracts::brick::{FONT_FAMILIES, FONT_WEIGHTS, MAX_NAME_LENGTH, MAX
 pub const PROTOCOL_VERSIONS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 
 /// What agents are told when applied is not open.
-pub const NOT_OPEN: &str =
-    "applied is not open: ask the person to open it and turn agents on (File â€º Agents).";
+pub const NOT_OPEN: &str = "applied is not open: ask the person to open it and turn agents on (the menu under the project's name, Agents).";
 
 /// What agents are told when the person has not let them in.
-pub const AGENTS_OFF: &str =
-    "Agents are off in applied: ask the person to turn them on (File â€º Agents).";
+pub const AGENTS_OFF: &str = "Agents are off in applied: ask the person to turn them on (the menu under the project's name, Agents).";
 
 /// What agents are told when they may only read.
-pub const READ_ONLY: &str = "applied lets agents read only: ask the person to choose Read and write in File â€º Agents to let you write.";
+pub const READ_ONLY: &str = "applied lets agents read only: ask the person to choose Read and write to let you write (the menu under the project's name, Agents).";
 
 /// The guidance sent at the start (the initialize answer's instructions).
 pub const INSTRUCTIONS: &str = "applied is the person's whiteboard notebook, open on their computer: a project of sections, each \
@@ -46,7 +44,7 @@ Good practice: call outline first to see the project. Search before writing, and
 Draw structure (architectures, flows, org charts, mind maps, data models) with draw_diagram, one diagram per idea, and let its \
 layout place the boxes rather than giving coordinates. Keep box texts short (a few words; a brick holds 5 000 characters); put longer \
 explanations in sticky notes or free texts beside the diagram. Prefer edit_whiteboard to redrawing a page whole. Coordinates are a \
-page's own, in units (a box is about 120 Ã— 56); a brick is 1 to 32 000 units a side.\n\
+page's own, in units (a box is about 120 × 56); a brick is 1 to 32 000 units a side.\n\
 A visual proof of concept (a screen, a slide, a card) is drawn with edit_whiteboard as a designer would in Figma: set_page_style \
 first (background, colours, text styles), then a frame for the screen and frames with a column or row layout nested in it, each \
 brick added into its frame by the frame's key, sized fixed, hug or fill (one that only arranges takes stroke \"none\" and opacity 0), and given a name for what it is (Header, \
