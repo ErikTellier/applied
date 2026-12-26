@@ -6,6 +6,7 @@ import {
   useCallback,
   useMemo,
   useRef,
+  useState,
   useSyncExternalStore,
   type ReactElement,
   type ReactNode,
@@ -97,6 +98,16 @@ export function ObjectBar({
   const { playing } = useSyncExternalStore(engine.play.subscribe, engine.play.get);
   const draft = useSyncExternalStore(engine.blocks.subscribe, engine.blocks.get);
 
+  // What was just made goes from the page's reference to the server's number once it is baked: it is still what is
+  // chosen, whose bar keeps its bubble open
+  const chosen = [...engine.selection.selected].join(' ');
+  const [barOf, setBarOf] = useState(chosen);
+  const same = barOf === chosen || sameObjects(engine, barOf, chosen);
+
+  if (!same) {
+    setBarOf(chosen);
+  }
+
   // Where what is chosen is, worked out again only when it changed: the view alone moves the bar then
   const box = useMemo<Box | undefined>(
     () => (state ? boxAround(boxesOf(engine)) : undefined),
@@ -166,7 +177,7 @@ export function ObjectBar({
               />
             ) : (
               <Bar
-                key={[...engine.selection.selected].join(' ')}
+                key={same ? barOf : chosen}
                 items={[...itemsOf(state, actions), ...linkItem(state, actions)]}
                 place={place}
                 onSettings={onSettings}
@@ -177,6 +188,19 @@ export function ObjectBar({
       </RestyleContext.Provider>
     </TryColourContext>
   );
+}
+
+// Whether two lists of keys are of the same objects, by the keys the page holds them by now, in any order: those
+// baked first are listed last
+function sameObjects({ editor }: BarEngine, before: string, after: string): boolean {
+  const [was, now] = [before.split(' '), after.split(' ')];
+
+  if (was.length !== now.length) {
+    return false;
+  }
+
+  const held = new Set(was.map((key) => editor.keyNow(key)));
+  return now.every((key) => held.has(editor.keyNow(key)));
 }
 
 // The boxes of what is chosen, an arrow's being that of its path
