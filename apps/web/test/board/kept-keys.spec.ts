@@ -50,6 +50,41 @@ describe('keepKeys', () => {
     expect(gaveUp).not.toHaveBeenCalled();
   });
 
+  it('leaves a key pressed in the field to it, what was kept written first', () => {
+    const made = field('textarea', 'awaited');
+    const own = vi.fn(() => made.value);
+    made.addEventListener('keydown', own);
+    ['a', 'Enter', 'b'].forEach((key) => press(key));
+    made.focus();
+    const enter = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+    made.dispatchEvent(enter);
+    expect(enter.defaultPrevented).toBe(false);
+    expect(own).toHaveReturnedWith('a\nb');
+    // Once, whatever comes later
+    vi.runAllTimers();
+    expect(made.value).toBe('a\nb');
+
+    stop = keepKeys('.awaited', gaveUp);
+    press('c');
+    made.blur();
+    made.focus();
+    made.dispatchEvent(new Event('paste', { bubbles: true, cancelable: true }));
+    expect(made.value).toBe('a\nbc');
+  });
+
+  it('keeps the keys from a field of the same kind left for the one waited for', () => {
+    stop();
+    const was = field('input', 'awaited');
+    was.focus();
+    stop = keepKeys('.awaited', gaveUp);
+    was.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', bubbles: true }));
+    expect(was.value).toBe('');
+    const made = field('input', 'awaited');
+    made.focus();
+    made.dispatchEvent(new KeyboardEvent('keydown', { key: 'b', bubbles: true }));
+    expect(made.value).toBe('a');
+  });
+
   it('writes in the field made again, not in the one it replaces', () => {
     press('a');
     const first = field('input', 'awaited');

@@ -54,9 +54,9 @@ async function agents(mode: 'off' | 'read' | 'write'): Promise<void> {
   });
 }
 
-// Every remark deleted: those of a test
+// Every remark deleted: those of a test, the agents' too, which a test stopped half way leaves
 async function forget(): Promise<void> {
-  const texts = await query<{ id: number }>("SELECT id FROM remark_text WHERE author = ''", []);
+  const texts = await query<{ id: number }>('SELECT id FROM remark_text', []);
 
   for (const { id } of texts) {
     await fetch(`${E2E.apiUrl}/v1/remark-texts/${String(id)}`, { method: 'DELETE' });
