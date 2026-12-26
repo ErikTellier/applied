@@ -3,6 +3,7 @@
 // cannot be fetched gives the keys back:
 // - the remark pinned by a press; the palette of Ctrl+K; the card of "/"; the icons of I; the words to write in place of others;
 // - the text of a box, a cell of a small table and the line written on the empty board, whose code comes as the board starts.
+// A key pressed as soon as the field has the keyboard is the field's own, however late the busy page writes what was kept.
 // Only the built front has its code in files of these names. Each test works on bricks of its own.
 import { expect, test, type Page } from '../support/test.js';
 import { query, savedChanges, viewAt } from '../support/board-view.js';
@@ -26,6 +27,18 @@ async function held(page: Page, file: string): Promise<() => void> {
   return go;
 }
 
+// A page so busy that what it puts off, as the writing of what was kept, is done long after the field has the keyboard
+async function busy(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    const later = window.setTimeout.bind(window);
+    window.setTimeout = ((done: () => void, ms?: number) =>
+      later(done, ms ?? 4_000)) as typeof window.setTimeout;
+  });
+}
+
+// Soon enough that nothing put off by a busy page is done
+const SOON = { timeout: 2_000 };
+
 // An object of its own, chosen, which a key of the board would change
 async function chosen(page: Page) {
   const corner = await emptyCorner();
@@ -40,6 +53,33 @@ async function chosen(page: Page) {
 const field = (page: Page) => page.getByRole('textbox', { name: 'Remark' });
 const tool = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
 const kept = (id: number) => query('SELECT text FROM brick WHERE id = ?1', [id]);
+
+// A remark another file left would have their code fetched as the page opens
+test.beforeEach(async () => {
+  for (const { id } of await query<{ id: number }>('SELECT id FROM remark_text', [])) {
+    await fetch(`${E2E.apiUrl}/v1/remark-texts/${String(id)}`, { method: 'DELETE' });
+  }
+});
+
+test('sends a remark on the Enter pressed as soon as its field is there', async ({ page }) => {
+  await busy(page);
+  const go = await held(page, 'remark-layer');
+  const { id, middle } = await chosen(page);
+
+  try {
+    await page.keyboard.press('c');
+    await page.mouse.click(middle.x, middle.y);
+    await page.keyboard.type('Which ');
+    go();
+    await expect(field(page)).toBeFocused();
+    await page.keyboard.type('one?');
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('article')).toContainText('Which one?', SOON);
+    expect(await query('SELECT text FROM remark_text', [])).toEqual([{ text: 'Which one?' }]);
+  } finally {
+    await remove(page, [id]);
+  }
+});
 
 test('types in a remark what was typed before its field was there', async ({ page }) => {
   const go = await held(page, 'remark-layer');
@@ -133,6 +173,7 @@ for (const { name, file, keys, into } of [
   { name: 'the icons', file: 'inspector-panel', keys: 'i', into: '.insert-search input' },
 ]) {
   test(`types in ${name} what was typed before its field was there`, async ({ page }) => {
+    await busy(page);
     const go = await held(page, file);
     // The panel closed, as a person first finds it: it is the icons' own code that is waited for
     await page.addInitScript(() => {
@@ -148,7 +189,7 @@ for (const { name, file, keys, into } of [
       go();
       await expect(page.locator(into)).toBeFocused();
       await page.keyboard.type('s');
-      await expect(page.locator(into)).toHaveValue('notes');
+      await expect(page.locator(into)).toHaveValue('notes', SOON);
       await page.keyboard.press('Escape');
       await savedChanges(page);
       expect(await kept(id)).toEqual([{ text: 'Stays as it is' }]);
@@ -178,18 +219,20 @@ test('closes the palette when its code cannot be fetched', async ({ page }) => {
 test('types in the words to write what was typed before their field was there', async ({
   page,
 }) => {
+  await busy(page);
   const go = await held(page, 'replace-panel');
   await page.goto(E2E.baseUrl);
   await page.keyboard.press('Control+f');
   await page.getByRole('button', { name: 'Replace words' }).click();
-  await page.keyboard.type('new words');
+  await page.keyboard.type('new ');
   go();
   await expect(page.locator('.replace-field')).toBeFocused();
-  await expect(page.locator('.replace-field')).toHaveValue('new words');
+  await page.keyboard.type('words');
+  await expect(page.locator('.replace-field')).toHaveValue('new words', SOON);
 });
 
 // The code that comes as the board starts: nothing waits for it, so the page is opened again with it held back
-for (const { name, file, shape, text, into, typed, first, stored } of [
+for (const { name, file, shape, text, into, typed, whole, stored } of [
   {
     name: "a box's text",
     file: 'text-editor',
@@ -198,7 +241,7 @@ for (const { name, file, shape, text, into, typed, first, stored } of [
     into: '.brick-text-field',
     // Its text is chosen whole as it opens: what is typed takes its place
     typed: 'vend',
-    first: 've',
+    whole: 'vend',
     stored: 'vend',
   },
   {
@@ -208,7 +251,7 @@ for (const { name, file, shape, text, into, typed, first, stored } of [
     text: `${GRID_MARK}100 100\nHeld\t\n\t`,
     into: '.grid-field',
     typed: ' vend',
-    first: 'Held ve',
+    whole: 'Held vend',
     stored: `${GRID_MARK}100 100\nHeld vend\t\n\t`,
   },
 ]) {
@@ -217,6 +260,7 @@ for (const { name, file, shape, text, into, typed, first, stored } of [
     const id = [
       ...(await create(page, [brick(corner.x, corner.y, 200, 70, text, shape)])).values(),
     ][0];
+    await busy(page);
     const go = await held(page, file);
 
     try {
@@ -238,8 +282,8 @@ for (const { name, file, shape, text, into, typed, first, stored } of [
       await expect(page.locator(into)).toHaveCount(0);
       go();
       await expect(page.locator(into)).toBeFocused();
-      await expect(page.locator(into)).toHaveValue(first);
       await page.keyboard.type(typed.slice(-2));
+      await expect(page.locator(into)).toHaveValue(whole, SOON);
       await page.keyboard.press('Escape');
       await expect(tool(page, 'Select (V)')).toHaveAttribute('aria-pressed', 'true');
       await savedChanges(page);
@@ -274,6 +318,7 @@ test('gives the keys back when the code of a cell cannot be fetched', async ({ p
 
 test('opens the line of the empty board pressed before its code was there', async ({ page }) => {
   const corner = await emptyCorner();
+  await busy(page);
   const go = await held(page, 'writing-line');
   const screen = await viewAt(page, corner.x, corner.y, { texts: false });
   const at = onScreen(screen, corner.x, corner.y);
@@ -285,8 +330,8 @@ test('opens the line of the empty board pressed before its code was there', asyn
     await expect(page.locator('.writing-line')).toHaveCount(0);
     go();
     await expect(page.locator('.writing-line input')).toBeFocused();
-    await expect(page.locator('.writing-line input')).toHaveValue('Never');
     await page.keyboard.type(' lost');
+    await expect(page.locator('.writing-line input')).toHaveValue('Never lost', SOON);
     await page.keyboard.press('Enter');
     await page.keyboard.press('Escape');
     await savedChanges(page);
