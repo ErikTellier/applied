@@ -109,6 +109,10 @@ const sectionBack = (section: VariableSection): SectionChange => ({
   ...(section.copyOf === undefined ? {} : { copyOf: section.copyOf }),
 });
 
+// A change of a line less what a later one of the same line sets again
+const without = (change: VariableChange, later: VariableChange): VariableChange =>
+  Object.fromEntries(Object.entries(change).filter(([key]) => key === 'id' || !(key in later)));
+
 /**
  * lineActionsOf
  *
@@ -123,6 +127,44 @@ export function lineActionsOf(host: LinesHost): LineActions {
     queue = asked.catch(() => undefined);
     return asked;
   };
+
+  // The changes asked for and not sent yet, in that order. The page that goes gets no more answers: each leaves at once
+  // then, by a request that outlives it, and none after waits (docs/specs/live-layer.md, "The page goes")
+  const waiting = new Set<LinesChange>();
+  let leaving = false;
+  const sendAtOnce = (): void => {
+    const changes = [...waiting];
+    waiting.clear();
+
+    for (const [at, change] of changes.entries()) {
+      const { deleted = [], sections = [], deletedSections = [], cases, fill } = change;
+      // A line changed again since: only what it holds last, as the server may read these requests in another order
+      const later = changes.slice(at + 1).flatMap((next) => next.lines ?? []);
+      const lines = (change.lines ?? []).flatMap((line) => {
+        const kept = later
+          .filter(({ id }) => id !== undefined && id === line.id)
+          .reduce<VariableChange>(without, line);
+        return Object.keys(kept).some((key) => key !== 'id') ? [kept] : [];
+      });
+
+      if (
+        lines.length + deleted.length + sections.length + deletedSections.length > 0 ||
+        cases !== undefined
+      ) {
+        saveVariables(
+          lines,
+          deleted.map(({ id }) => id),
+          { set: sections, delete: deletedSections.map(({ id }) => id) },
+          cases ? [cases] : [],
+          fill === true,
+        ).catch(() => undefined);
+      }
+    }
+  };
+  window.addEventListener('pagehide', () => {
+    leaving = true;
+    sendAtOnce();
+  });
 
   // A set sent, what it answered kept
   const send = async (
@@ -156,7 +198,19 @@ export function lineActionsOf(host: LinesHost): LineActions {
     const deletedSections = change.deletedSections ?? [];
     let made: { undo: () => Promise<unknown>; redo: () => Promise<unknown> } | undefined;
 
+    waiting.add(change);
+
+    if (leaving) {
+      sendAtOnce();
+      return Promise.resolve([]);
+    }
+
     const asked = inTurn(async () => {
+      // Sent already, the page about to go
+      if (!waiting.delete(change)) {
+        return [];
+      }
+
       // What the lines and sections changed were
       const before = lines.flatMap((line) => {
         const known = line.id === undefined ? undefined : boardVariables.byId(line.id);

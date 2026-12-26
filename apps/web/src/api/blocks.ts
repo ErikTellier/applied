@@ -125,12 +125,13 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 
 const isInteger = (value: unknown): value is number => Number.isInteger(value);
 
-// A change's numbers as the server reads them; a state it answered goes back as it is
-function asSent(block: BlockChange | BlockState): BlockChange | BlockState {
-  if ('state' in block) {
-    return block;
-  }
-
+/**
+ * asSent
+ *
+ * Args:    block: a change, its numbers as typed
+ * Returns: it with its numbers as the server reads them
+ */
+export function asSent(block: BlockChange): BlockChange {
   const { input, inputs } = block;
 
   return {
@@ -249,7 +250,7 @@ export async function saveBlocks(
   const answer = await post(
     '/v1/blocks',
     {
-      blocks: blocks.map(asSent),
+      blocks: blocks.map((block) => ('state' in block ? block : asSent(block))),
       ...(fill ? { fill } : {}),
       ...(known ? { known: known.stamp } : {}),
     },

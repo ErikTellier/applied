@@ -145,4 +145,39 @@ describe('BlockDesk', () => {
     expect(await refused).toEqual(new Error('no'));
     expect(stored.box).toMatchObject({ x: 500, width: 160 });
   });
+
+  it('gives what it has not sent to the last request, once, in the order typed', async () => {
+    const { editor, desk } = board();
+    void desk.set([{ key: 'made', change: formula }]);
+    desk.draft = {
+      key: 'made',
+      line: undefined,
+      name: '',
+      input: '= 1 +',
+      unit: '',
+      loose: false,
+      was: formula.was,
+    };
+    const inputs = [
+      { ref: 'made', input: 'f(x) = x^3' },
+      { ref: 'made', input: '= 1 +' },
+    ];
+    expect(desk.unsaved()).toMatchObject(inputs);
+    expect(desk.goWith()).toMatchObject(inputs);
+    expect(desk.goWith()).toEqual([]);
+
+    // The desktop app's page stays a moment: its changes are answered, and nothing is sent again
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(editor.idOf('made')).toBe(7);
+    expect(asked).not.toHaveBeenCalled();
+  });
+
+  it('names a box saved by its number, and leaves out a formula on its way', async () => {
+    const { desk } = board();
+    void desk.set([{ key: 'made', change: formula }]);
+    await vi.advanceTimersByTimeAsync(SEND_EVERY_MS + 150);
+    expect(asked).toHaveBeenCalledOnce();
+    void desk.set([{ key: 'made', change: { input: '= 2' } }]);
+    expect(desk.goWith()).toEqual([{ brick: 7, input: '= 2' }]);
+  });
 });

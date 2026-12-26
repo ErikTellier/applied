@@ -1452,7 +1452,7 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
   // The page goes: what is not saved is sent, what is typed with it; asked about first when that may not be enough
   // (leaving.ts)
   const onAsk = (event: BeforeUnloadEvent): void => {
-    if (renderer.asksToStay) {
+    if (renderer.asksToStay(blocks.unsaved())) {
       event.preventDefault();
     }
   };
@@ -1460,7 +1460,8 @@ export async function startBoard(host: HTMLElement, board: BoardDescription): Pr
     writing?.end();
     // The cell written, in a step of its own
     grids?.end();
-    renderer.leave();
+    // The formula too, ended or not, with those that wait for an answer
+    renderer.leave(blocks.goWith());
   };
   // Shown again as it was left (Back), it would neither save nor know what was saved: it starts over
   const onShown = (event: PageTransitionEvent): void => {

@@ -39,7 +39,7 @@ use crate::notebook::{
     write_order,
 };
 use crate::readers::Readers;
-use crate::saving::{SavedOnce, checked, write_leaving, write_once};
+use crate::saving::{Left, SavedOnce, checked, write_leaving, write_once};
 use crate::session_routes::{record, session_routes};
 use crate::sessions::{LIMITS, Sessions};
 use crate::store::{
@@ -738,12 +738,15 @@ async fn change(
 ) -> Answer {
     let version = integer(&version)?;
     let mut body = json_body(&body)?;
-    let before = body.as_object_mut().and_then(|body| body.remove("before"));
+    let (before, blocks) = match body.as_object_mut() {
+        Some(body) => (body.remove("before"), body.remove("blocks")),
+        None => (None, None),
+    };
     let state = app.clone();
 
-    // A page that goes: the batch it had no answer to, then what waited behind it, in one task that ends even though
-    // nobody waits for its answer any more
-    let saved = if let Some(before) = before {
+    // A page that goes: the batch it had no answer to, then what waited behind it and its formulas, in one task that ends
+    // even though nobody waits for its answer any more
+    let left = if before.is_some() || blocks.is_some() {
         spawn_working(move || {
             write_leaving(
                 &mut *writing(&state.writer)?,
@@ -751,6 +754,7 @@ async fn change(
                 version,
                 before,
                 body,
+                blocks,
             )
         })
         .await
@@ -777,21 +781,37 @@ async fn change(
                 version,
                 batch,
             )
+            .map(|saved| Left {
+                saved,
+                blocks: Vec::new(),
+            })
         })
         .await
     }
     .map_err(|error| HttpError::from(DbError::from(error.to_string())))?
     .map_err(batch_error)?;
     app.baker.changed();
-    let ids: Map<String, Value> = saved
+    // A formula written may show in a page's picture, as after POST /v1/blocks
+    if !left.blocks.is_empty() {
+        app.baker.page_painted();
+    }
+
+    let ids: Map<String, Value> = left
+        .saved
         .ids
         .into_iter()
         .map(|(reference, id)| (reference, json!(id)))
         .collect();
 
+    let mut answer = json!({ "seq": left.saved.seq, "ids": ids });
+
+    if !left.blocks.is_empty() {
+        answer["blocks"] = json!(left.blocks);
+    }
+
     Ok(json_response(
         StatusCode::OK,
-        serde_json::to_vec(&json!({ "seq": saved.seq, "ids": ids })).unwrap_or_default(),
+        serde_json::to_vec(&answer).unwrap_or_default(),
     ))
 }
 

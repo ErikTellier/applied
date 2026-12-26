@@ -16,6 +16,7 @@ import {
 } from '@applied/contracts/brick';
 import type { BrickFields } from '@applied/contracts/change';
 import {
+  asSent,
   saveBlocks,
   type ArrowFace,
   type BlockChange,
@@ -23,9 +24,15 @@ import {
   type BlockState,
   type SavedBlocks,
 } from '../api/blocks.js';
+import type { LeavingBlock } from '../api/client.js';
 import type { VariableSection } from '../api/lines.js';
 import { comma } from '../api/typed-numbers.js';
-import type { LineBlock, Variable, VariableChange } from '../api/variables.js';
+import {
+  saveVariables,
+  type LineBlock,
+  type Variable,
+  type VariableChange,
+} from '../api/variables.js';
 import { arrowKeyOf, isArrowKey } from './arrows.js';
 import { boxContent, numberIn } from './box-values.js';
 import type { Keeping } from './change-queue.js';
@@ -80,6 +87,8 @@ export interface BlockDraft {
  */
 export interface Among {
   of?: number;
+  /** The line of that one, once read. */
+  line?: number;
   typed?: string;
   opened: () => { typed: string; ended: boolean } | undefined;
   place: () => { x: number; y: number; top: number } | undefined;
@@ -163,6 +172,12 @@ export interface Letters {
   fields: readonly BrickFields[];
   names: readonly string[];
   start?: string | undefined;
+}
+
+// A change of blocks asked for and not sent yet, by their objects' keys, with what lets those kept for it go
+interface Unsent {
+  blocks: readonly { key: string; change: Omit<BlockChange, 'brick' | 'arrow'> }[];
+  kept: readonly Keeping[];
 }
 
 // The code of the boxes formulas make by themselves, fetched the first time one does
@@ -272,6 +287,9 @@ const titleOfLine = (line: Variable): string => line.title ?? line.line ?? line.
 // Nothing typed but the "=" that opened the editor
 const emptied = (draft: BlockDraft): boolean => ['', '='].includes(draft.input.trim());
 
+// What was typed among the words, as words
+const asWords = (draft: BlockDraft): string => draft.input.replace(/^\s*=\s*/u, '');
+
 /** Whether a brick's text may be a formula: not a frame's title nor a card's name. */
 export const mayCalculate = (fields: Pick<BrickFields, 'shape'> | undefined): boolean =>
   fields !== undefined && fields.shape !== SHAPE_FRAME && fields.shape !== SHAPE_CARD;
@@ -300,6 +318,10 @@ export class BlockDesk {
   private readonly sent = new Map<string, BlockDraft>();
   // The formulas that draw, sent and not answered yet, by their object: what is asked of it waits for its plot
   private readonly drawing = new Map<string, Promise<unknown>>();
+  // The changes that wait for their turn, for their object to be saved or for its changes to be, in the order asked
+  private readonly unsent = new Set<Unsent>();
+  // The formulas among the words of a text ended, and not in it yet
+  private readonly wording = new Map<Among, BlockDraft>();
   /** The calculation in hand: a copy of it is placed by each press on the board, until Escape. */
   placing: VariableSection | undefined;
   /** The lines of a variables page in hand, put down whole by one press. */
@@ -701,19 +723,47 @@ export class BlockDesk {
     among.ended();
 
     if (kept) {
+      this.wording.set(among, draft);
       void this.inTurn(async () => {
         const { amongText } = await import('./among-words.js');
         await this.textsKept();
         const text = await amongText(draft, among, this.host.page());
 
-        if (text !== undefined) {
+        // The page about to go: put there already
+        if (this.wording.delete(among) && text !== undefined) {
           among.put(text);
         }
       }).catch((error: unknown) => {
         // Not lost: it stays as words
-        among.put(draft.input.replace(/^\s*=\s*/u, ''));
-        this.refused(error);
+        if (this.wording.delete(among)) {
+          among.put(asWords(draft));
+          this.refused(error);
+        }
       });
+    }
+  }
+
+  // One of them as the page goes, which has no time to have it made: a new one stays as words, one there already has its
+  // line changed
+  private leaveAmong(draft: BlockDraft, among: Among): void {
+    if (among.line !== undefined && !emptied(draft)) {
+      // "= Area = 12 * 3": the title typed with it, apart
+      const typed = typedOf(draft).replace(/^=\s*/u, '');
+      const [, title, rest] = /^(\p{L}[^=<>\n]{0,40}?)\s*=\s*([^=\n]+)$/u.exec(typed) ?? [];
+      const unit = draft.unit.trim();
+      saveVariables([
+        {
+          id: among.line,
+          input: `= ${rest ?? typed}`,
+          unit: unit === '' ? null : unit,
+          loose: draft.loose,
+          ...(title === undefined || (draft.line && title === nameOf(draft.line))
+            ? {}
+            : { line: title }),
+        },
+      ]).catch(() => undefined);
+    } else if (among.of === undefined && !emptied(draft)) {
+      among.put(asWords(draft));
     }
   }
 
@@ -827,6 +877,73 @@ export class BlockDesk {
     this.draft = undefined;
     this.tell();
     this.keep(this.answered(draft));
+  }
+
+  /** The formulas not sent yet, the one being typed with them, as the page's last request would hold them (leaving.ts). */
+  unsaved(): LeavingBlock[] {
+    const { draft } = this;
+    const typed =
+      draft && !draft.among
+        ? [
+            {
+              key: draft.key,
+              change: draft.copy
+                ? { inputs: draft.copy.inputs }
+                : { input: draft.input, name: draft.name, was: draft.was },
+            },
+          ]
+        : [];
+    return [...[...this.unsent].flatMap(({ blocks }) => blocks), ...typed].map(
+      ({ key, change }) => ({ ...asSent(change), ...this.namedNow(key) }),
+    );
+  }
+
+  /**
+   * goWith
+   *
+   * Returns: the formulas not sent yet, the one being typed kept with them, in the order they were typed, for the page's
+   *          last request
+   * Purpose: the page goes, and gets no more answers: nothing here is sent after that, nor twice
+   */
+  goWith(): LeavingBlock[] {
+    const { draft } = this;
+
+    if (draft?.among) {
+      this.draft = undefined;
+      this.tell();
+      draft.among.ended();
+      this.wording.set(draft.among, draft);
+    } else {
+      this.close();
+    }
+
+    for (const [among, typed] of this.wording) {
+      this.leaveAmong(typed, among);
+    }
+
+    this.wording.clear();
+    const left = this.unsaved();
+
+    // The changes their objects had since go before them, in the same request
+    for (const { kept } of this.unsent) {
+      for (const { free } of kept) {
+        free();
+      }
+    }
+
+    this.unsent.clear();
+    return left;
+  }
+
+  // An object as that request names it: by its id, by its reference while the page does not know it
+  private namedNow(of: string): Pick<LeavingBlock, 'brick' | 'arrow' | 'ref' | 'kind'> {
+    const key = this.host.resolve(of);
+    const id = this.host.idOf(key);
+    return id !== undefined
+      ? named(key, id)
+      : isArrowKey(key)
+        ? { ref: key, kind: 'arrow' }
+        : { ref: key };
   }
 
   // A draft opened again before its line was answered, with that line when it came since
@@ -963,6 +1080,8 @@ export class BlockDesk {
     let made: { before: BlockState[]; after: BlockState[] } | undefined;
     let letters: Letters | undefined;
     const keys = blocks.map(({ key }) => key);
+    const unsent: Unsent = { blocks, kept: [] };
+    this.unsent.add(unsent);
     const asked = this.inTurn(async () => {
       const ids = await Promise.all(keys.map((key) => this.saved(key)));
       // The texts just written first: the formula may read them
@@ -973,6 +1092,7 @@ export class BlockDesk {
           return id === undefined ? [] : [{ ...change, ...named(keys[at], id) }];
         }),
         fill,
+        unsent,
       );
       made = saved;
       await this.erase(drops);
@@ -1048,6 +1168,8 @@ export class BlockDesk {
 
       return true;
     } catch (error) {
+      this.unsent.delete(unsent);
+
       for (const { key, change } of blocks) {
         // What was typed is not lost: it stays as a text
         if (change.was && change.input !== undefined) {
@@ -1100,12 +1222,21 @@ export class BlockDesk {
     });
 
     if (wanted.length > 0) {
+      const unsent: Unsent = {
+        blocks: wanted.map((key) => ({ key, change: { read: true } })),
+        kept: [],
+      };
+      this.unsent.add(unsent);
       this.reads = this.inTurn(async () => {
         const ids = await Promise.all(wanted.map((key) => this.saved(key)));
         await this.send(
           ids.flatMap((brick) => (brick === undefined ? [] : [{ brick, read: true as const }])),
+          false,
+          unsent,
         );
-      }).catch(() => undefined);
+      }).catch(() => {
+        this.unsent.delete(unsent);
+      });
     }
   }
 
@@ -1133,7 +1264,11 @@ export class BlockDesk {
   // A set sent, what it answered kept and shown. The changes its objects had before are saved first, and
   // those made meanwhile after its answer: the page sends an object whole, which would undo what the server
   // wrote in it, its size with it
-  async send(blocks: readonly (BlockChange | BlockState)[], fill = false): Promise<SavedBlocks> {
+  async send(
+    blocks: readonly (BlockChange | BlockState)[],
+    fill = false,
+    unsent?: Unsent,
+  ): Promise<SavedBlocks> {
     const keys = new Set(
       blocks.flatMap(({ brick, arrow }) =>
         brick !== undefined ? [keyOf(brick)] : arrow !== undefined ? [arrowKeyOf(arrow)] : [],
@@ -1141,8 +1276,18 @@ export class BlockDesk {
     );
     const kept = [...keys].map((key) => this.host.keep(key));
 
+    if (unsent) {
+      unsent.kept = kept;
+    }
+
     try {
       await answered(Promise.all(kept.map(({ ready }) => ready)));
+
+      // The page's last request had it: the page goes, and nothing waits for this any more
+      if (unsent && !this.unsent.delete(unsent)) {
+        return await new Promise<never>(() => undefined);
+      }
+
       const saved = await saveBlocks(blocks, fill);
       keepLines(saved);
       this.shown(saved.changed, saved.labels, saved.seq);

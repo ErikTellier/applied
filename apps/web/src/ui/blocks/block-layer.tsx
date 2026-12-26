@@ -225,21 +225,6 @@ export function BlockLayer({ engine, hidden, page, pages }: BlockLayerProps): Re
     }
   }, [blocks, chosen, entered, off]);
 
-  // The page gone while a formula is typed: it is kept, ended or not
-  useEffect(() => {
-    if (!open) {
-      return undefined;
-    }
-
-    const keep = (): void => {
-      blocks.close();
-    };
-    window.addEventListener('pagehide', keep);
-    return () => {
-      window.removeEventListener('pagehide', keep);
-    };
-  }, [blocks, open]);
-
   useEffect(() => {
     if (!busy) {
       return undefined;
